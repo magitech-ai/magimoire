@@ -1457,6 +1457,8 @@ def test_cli_help_snapshot_and_version() -> None:
     """The parser's help is a checked-in snapshot; --version reports the package version."""
     from magitech_harness.cli import build_parser
 
+    # build_parser pins both formatter width and the usage string so this
+    # snapshot is byte-identical under Python 3.12 (CI) and 3.14.
     snapshot = Path(__file__).parent / "expected" / "cli-help.txt"
     assert build_parser().format_help() == snapshot.read_text(encoding="utf-8")
     with pytest.raises(SystemExit) as exc:

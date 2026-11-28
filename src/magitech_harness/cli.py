@@ -555,11 +555,26 @@ async def run_repl(
                 pass
 
 
+class _HelpFormatter(argparse.HelpFormatter):
+    """Terminal-width-independent formatter for the checked-in help snapshot."""
+
+    def __init__(self, prog: str) -> None:
+        super().__init__(prog, width=120)
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Constructs the CLI argument parser for mth."""
     parser = argparse.ArgumentParser(
         prog="mth",
+        usage=(
+            "mth [-h] [--version] [--storage STORAGE] [--profile PROFILE] "
+            "[--model MODEL]\n"
+            "           [--patch PATCH] [--from-default-profile FROM_DEFAULT_PROFILE]\n"
+            "           [--dump-config | --dump-default-config | --dump-config-schema]\n"
+            "           {repl,headless,session,plugin,component} ..."
+        ),
         description="Magitech Harness: Composable Agent Runtime by Magitech",
+        formatter_class=_HelpFormatter,
     )
     parser.add_argument(
         "--version",
