@@ -1039,6 +1039,15 @@ async def test_timezone_helpers_and_command_edges(
     monkeypatch.setenv("TZ", "US/Eastern")
     assert server_module._timezone(None, omitted=True) == "America/New_York"
     monkeypatch.delenv("TZ")
+
+    class _FixedLocaltimeLink(Path):
+        def is_symlink(self) -> bool:
+            return True
+
+        def resolve(self) -> Path:
+            return Path("/usr/share/zoneinfo/US/Eastern")
+
+    monkeypatch.setattr(server_module, "Path", _FixedLocaltimeLink)
     assert server_module._timezone(None, omitted=True) == "America/New_York"
 
     class _NoLocaltimeLink(Path):
