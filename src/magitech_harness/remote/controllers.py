@@ -12,6 +12,7 @@ import inspect
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, cast
 
+from magitech_harness.agent.cancellation import AbortSignal
 from magitech_harness.llm.message import create_user_message
 from magitech_harness.session.events import EventType
 
@@ -32,6 +33,7 @@ class RemoteControllers:
         self.ctx = ctx
         self._agents: dict[str, Any] = {}
         self._locks: dict[str, asyncio.Lock] = {}
+        self._change_feeds: dict[str, dict[str, Any]] = {}
         self.handlers: dict[str, Callable[[dict[str, Any]], Awaitable[Any]]] = {
             "session/list": self.session_list,
             "session/get": self.session_get,
@@ -45,6 +47,8 @@ class RemoteControllers:
             "workspace/read": self.workspace_read,
             "workspace/list": self.workspace_list,
             "workspace/changes": self.workspace_changes,
+            "workspace/changes/close": self.workspace_changes_close,
+            "workspace/changes/events": self.workspace_changes_events,
             "job/list": self.job_list,
             "job/get": self.job_get,
             "job/read": self.job_read,
@@ -109,6 +113,10 @@ class RemoteControllers:
             result = handle["dispose"]()
             if inspect.isawaitable(result):
                 await result
+        for key in [
+            key for key in self._change_feeds if key.startswith(f"{session_id}:")
+        ]:
+            await self._close_feed(key)
         return {"closed": bool(handle is not None or detached)}
 
     async def session_prompt(self, params: dict[str, Any]) -> dict[str, str]:
@@ -254,7 +262,101 @@ class RemoteControllers:
         }
 
     async def workspace_changes(self, params: dict[str, Any]) -> dict[str, Any]:
-        """Read the durable workspace-change feed for one session."""
+        """Observe one absolute path and return its version/absent frames."""
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        path_value = params.get("path")
+        if path_value is not None and (
+            not isinstance(path_value, str) or not path_value
+        ):
+            raise ValueError("path must be a non-empty string")
+        since = params.get("sinceSeq", 0)
+        if isinstance(since, bool) or not isinstance(since, int) or since < 0:
+            raise ValueError("sinceSeq must be a non-negative integer")
+        session = self.ctx.sessions.read(session_id)
+        if session is None:
+            raise ValueError(f"session not found: {session_id}")
+        header = getattr(session, "header", {})
+        cwd = header.get("cwd") if isinstance(header, dict) else None
+        root = await self.ctx.fs.resolve(str(cwd or "."))
+        target = await self.ctx.fs.resolve(path_value or str(cwd or "."))
+        if not self.ctx.fs.contains(root, target):
+            raise ValueError("path lies outside the session workspace")
+        absolute = str(self.ctx.fs.process_path(target))
+        key = f"{session_id}:{absolute}"
+
+        async def _snapshot() -> dict[str, Any]:
+            info = await self.ctx.fs.stat(target)
+            if info is None:
+                return {"kind": "absent", "absolutePath": absolute}
+            return {
+                "kind": "present",
+                "absolutePath": absolute,
+                "version": info.get("version"),
+            }
+
+        async with self._session_lock(session_id):
+            feed = self._change_feeds.get(key)
+            if feed is None:
+                feed = {
+                    "seq": 0,
+                    "frames": [],
+                    "signal": AbortSignal(),
+                    "stop": None,
+                    "last": None,
+                }
+                self._change_feeds[key] = feed
+                loop = asyncio.get_running_loop()
+
+                def _changed(_error: Exception | None) -> None:
+                    async def _append() -> None:
+                        if feed["signal"].aborted:
+                            return
+                        frame = await _snapshot()
+                        self._append_change(feed, frame)
+
+                    loop.create_task(_append())
+
+                stop = await self.ctx.fs.watch(target, _changed, feed["signal"])
+                feed["stop"] = stop
+                self._append_change(feed, await _snapshot())
+        frames = [frame for frame in feed["frames"] if frame["seq"] >= since]
+        return {"sessionId": session_id, "absolutePath": absolute, "changes": frames}
+
+    @staticmethod
+    def _append_change(feed: dict[str, Any], frame: dict[str, Any]) -> None:
+        if feed["signal"].aborted:
+            return
+        last = feed["last"]
+        if last is not None and {k: v for k, v in last.items() if k != "seq"} == {
+            k: v for k, v in frame.items() if k != "seq"
+        }:
+            return
+        feed["seq"] += 1
+        feed["frames"].append({**frame, "seq": feed["seq"]})
+        feed["last"] = frame
+
+    async def _close_feed(self, key: str) -> bool:
+        feed = self._change_feeds.pop(key, None)
+        if feed is None:
+            return False
+        feed["signal"].abort()
+        stop = feed.get("stop")
+        if callable(stop):
+            result = stop()
+            if hasattr(result, "__await__"):
+                await result
+        return True
+
+    async def workspace_changes_close(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Stop one owned filesystem observation."""
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        absolute = _require_string(params, "absolutePath")
+        return {"closed": await self._close_feed(f"{session_id}:{absolute}")}
+
+    async def workspace_changes_events(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Read the durable session-event change log (legacy feed)."""
         self._require_owner(params)
         session_id = _require_string(params, "sessionId")
         session = self.ctx.sessions.read(session_id)
