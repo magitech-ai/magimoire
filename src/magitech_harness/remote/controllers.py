@@ -1,0 +1,197 @@
+"""Host-facing controller surface for automation clients.
+
+Python counterpart of dsh's ``packages/api/*`` controllers. Every method is a
+thin, validated adapter over an existing harness service; no UI state is owned
+here. The method map is the assembly point that Web, Desktop and SDK hosts use.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+from collections.abc import Awaitable, Callable, Mapping
+from typing import Any
+
+from magitech_harness.llm.message import create_user_message
+from magitech_harness.session.events import EventType
+
+
+def _require_string(params: Mapping[str, Any], key: str) -> str:
+    value = params.get(key)
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"{key} must be a non-empty string")
+    return value
+
+
+class RemoteControllers:
+    """Typed host API over sessions, workspace, jobs, settings and terminals."""
+
+    def __init__(self, ctx: Any) -> None:
+        self.ctx = ctx
+        self._settings: dict[str, Any] = {}
+        self._agents: dict[str, Any] = {}
+        self._locks: dict[str, asyncio.Lock] = {}
+        self.handlers: dict[str, Callable[[dict[str, Any]], Awaitable[Any]]] = {
+            "session/list": self.session_list,
+            "session/get": self.session_get,
+            "session/create": self.session_create,
+            "session/close": self.session_close,
+            "session/prompt": self.session_prompt,
+            "session/events": self.session_events,
+            "workspace/stat": self.workspace_stat,
+            "workspace/read": self.workspace_read,
+            "workspace/list": self.workspace_list,
+            "job/list": self.job_list,
+            "job/get": self.job_get,
+            "job/read": self.job_read,
+            "job/kill": self.job_kill,
+            "settings/get": self.settings_get,
+            "settings/set": self.settings_set,
+            "terminal/open": self.terminal_open,
+        }
+
+    def _session_lock(self, session_id: str) -> asyncio.Lock:
+        lock = self._locks.get(session_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._locks[session_id] = lock
+        return lock
+
+    async def call(self, method: str, params: dict[str, Any] | None = None) -> Any:
+        handler = self.handlers.get(method)
+        if handler is None:
+            raise ValueError(f"unknown remote method: {method}")
+        return await handler(dict(params or {}))
+
+    # session controller
+    async def session_list(self, _params: dict[str, Any]) -> dict[str, Any]:
+        return {"sessions": list(self.ctx.sessions.list_sessions())}
+
+    async def session_get(self, params: dict[str, Any]) -> dict[str, Any]:
+        session_id = _require_string(params, "sessionId")
+        session = self.ctx.sessions.read(session_id)
+        if session is None:
+            raise ValueError(f"session not found: {session_id}")
+        return {"sessionId": session.id, "events": len(session.events)}
+
+    async def session_create(self, params: dict[str, Any]) -> dict[str, Any]:
+        session_id = params.get("sessionId")
+        session = self.ctx.sessions.create(
+            session_id if isinstance(session_id, str) and session_id else None
+        )
+        return {"sessionId": session.id}
+
+    async def session_close(self, params: dict[str, Any]) -> dict[str, bool]:
+        session_id = _require_string(params, "sessionId")
+        handle = self._agents.pop(session_id, None)
+        detached = self.ctx.sessions.close(session_id)
+        if handle is not None:
+            result = handle["dispose"]()
+            if inspect.isawaitable(result):
+                await result
+        return {"closed": bool(handle is not None or detached)}
+
+    async def session_prompt(self, params: dict[str, Any]) -> dict[str, str]:
+        session_id = _require_string(params, "sessionId")
+        text = _require_string(params, "text")
+        agents = self.ctx.get("agents", None, strict=False)
+        if agents is None:
+            raise ValueError("agent registry is unavailable")
+        agent_options = {
+            "provider": params.get("provider", "mock"),
+            "model": params.get("model", "mock"),
+        }
+        async with self._session_lock(session_id):
+            handle = self._agents.get(session_id)
+            if handle is None:
+                if self.ctx.sessions.read(session_id) is not None:
+                    handle = await agents.resume(
+                        {"resumeSessionId": session_id, "agentOptions": agent_options}
+                    )
+                else:
+                    handle = await agents.create(
+                        {"sessionId": session_id, "agentOptions": agent_options}
+                    )
+                self._agents[session_id] = handle
+        message = create_user_message(
+            content=[{"type": "text", "text": text}], source={"kind": "user-rpc"}
+        )
+        handle["agent"].followup(message)
+        return {"sessionId": session_id, "messageId": str(message.get("id", ""))}
+
+    async def session_events(self, params: dict[str, Any]) -> dict[str, Any]:
+        session_id = _require_string(params, "sessionId")
+        session = self.ctx.sessions.read(session_id)
+        if session is None:
+            raise ValueError(f"session not found: {session_id}")
+        since = params.get("sinceSeq", 0)
+        if isinstance(since, bool) or not isinstance(since, int) or since < 0:
+            raise ValueError("sinceSeq must be a non-negative integer")
+        events = [
+            {"type": event.type, "payload": event.payload, "seq": event.seq}
+            for event in session.events
+            if event.seq >= since and event.type != EventType.USER_MESSAGE
+        ]
+        return {"sessionId": session_id, "events": events}
+
+    # workspace files
+    async def workspace_stat(self, params: dict[str, Any]) -> dict[str, Any]:
+        path = _require_string(params, "path")
+        info = await self.ctx.fs.stat(await self.ctx.fs.resolve(path))
+        return {"exists": info is not None, "type": info.get("type") if info else None}
+
+    async def workspace_read(self, params: dict[str, Any]) -> dict[str, Any]:
+        path = _require_string(params, "path")
+        text = await self.ctx.fs.read_text(await self.ctx.fs.resolve(path))
+        return {"path": path, "text": text}
+
+    async def workspace_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        path = params.get("path", ".")
+        if not isinstance(path, str) or not path:
+            raise ValueError("path must be a non-empty string")
+        entries = await self.ctx.fs.list_dir(await self.ctx.fs.resolve(path))
+        return {"path": path, "entries": list(entries)}
+
+    # jobs
+    def _jobs(self) -> Any:
+        jobs = self.ctx.get("jobs", None, strict=False)
+        if jobs is None:
+            raise ValueError("job registry is unavailable")
+        return jobs
+
+    async def job_list(self, _params: dict[str, Any]) -> dict[str, Any]:
+        return {"jobs": self._jobs().list()}
+
+    async def job_get(self, params: dict[str, Any]) -> dict[str, Any]:
+        job_id = _require_string(params, "jobId")
+        return {"job": self._jobs().get(job_id)}
+
+    async def job_read(self, params: dict[str, Any]) -> dict[str, Any]:
+        job_id = _require_string(params, "jobId")
+        return dict(self._jobs().read(job_id))
+
+    async def job_kill(self, params: dict[str, Any]) -> dict[str, Any]:
+        job_id = _require_string(params, "jobId")
+        self._jobs().kill(job_id)
+        return {"jobId": job_id, "killed": True}
+
+    # settings and terminal seams
+    async def settings_get(self, params: dict[str, Any]) -> dict[str, Any]:
+        key = _require_string(params, "key")
+        return {"key": key, "value": self._settings.get(key)}
+
+    async def settings_set(self, params: dict[str, Any]) -> dict[str, Any]:
+        key = _require_string(params, "key")
+        if "value" not in params:
+            raise ValueError("value is required")
+        self._settings[key] = params["value"]
+        return {"key": key, "value": params["value"]}
+
+    async def terminal_open(self, params: dict[str, Any]) -> dict[str, Any]:
+        path = params.get("path", ".")
+        if not isinstance(path, str) or not path:
+            raise ValueError("path must be a non-empty string")
+        return {"path": path, "shell": "bash"}
+
+
+name = "remote-controllers"

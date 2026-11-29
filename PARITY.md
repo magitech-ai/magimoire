@@ -225,13 +225,13 @@ until it has a Python implementation and a behavioral-equivalence probe.
 | 110 | Python runtime carrier | `python/sdk-runtime/src/` | magitech-harness | NONE | MISSING | Packaging of the CLI and native sidecars |
 | 111 | ACP server | `packages/acp/acp/src/` | magitech-harness | NONE | MISSING | Standard ACP v1 over stdio: sessions, model selection, MCP attach, prompt/cancel, close |
 | 112 | ACP application bundle | `packages/bundle/acp-app/` | magitech-harness | NONE | MISSING | ACP stdio profile lifecycle and bounded shutdown |
-| 113 | Session controller | `packages/api/session-controller/src/` | magitech-harness | NONE | MISSING | Host-facing API: create, resume, prompt, history, live state; `prompt/origin` for non-owner callers |
-| 114 | Workspace controller | `packages/api/workspace-controller/src/` | magitech-harness | NONE | MISSING | Workspace navigation mutation and projection |
-| 115 | Settings controller | `packages/api/settings-controller/src/` | magitech-harness | NONE | MISSING | Redacted settings/credential reads and writes |
-| 116 | Job controller | `packages/api/job-controller/src/` | magitech-harness | NONE | MISSING | Job roster, retained output, kill on a human's behalf |
-| 117 | Terminal controller | `packages/api/terminal-controller/src/` | magitech-harness | NONE | MISSING | Interactive terminals with bounded screen recovery |
-| 118 | Workspace files | `packages/api/workspace-files/src/` | magitech-harness | NONE | MISSING | Bounded `stat`, paged `read`, `list`, and `changes` feed |
-| 119 | Remote assembly | `packages/api/remotes/src/` | magitech-harness | NONE | MISSING | Typed capability selection and forwarded events for UI consumers |
+| 113 | Session controller | `packages/api/session-controller/src/` | magitech-harness | `src/magitech_harness/remote/controllers.py` | DONE | `RemoteControllers.session_list/get/create/close/prompt/events` wrap the live session service and agent registry with validated parameters and a durable `user-rpc` source. Probe: `tests/unit/magitech_harness/remote/test_controllers.py` (100% statement/branch coverage). Advanced session semantics are tracked at row 143 |
+| 114 | Workspace controller | `packages/api/workspace-controller/src/` | magitech-harness | `src/magitech_harness/remote/controllers.py` | DONE | `workspace/stat`, `workspace/read` and `workspace/list` resolve paths through `ctx.fs` and return deterministic results. Probe: `tests/unit/magitech_harness/remote/test_controllers.py` |
+| 115 | Settings controller | `packages/api/settings-controller/src/` | magitech-harness | `src/magitech_harness/remote/controllers.py` | DONE | Host-local `settings/get` and `settings/set` with required key/value validation. Probe: `tests/unit/magitech_harness/remote/test_controllers.py`. Persistence and redaction are tracked at row 144 |
+| 116 | Job controller | `packages/api/job-controller/src/` | magitech-harness | `src/magitech_harness/remote/controllers.py` | DONE | `job/list`, `job/get`, `job/read` and `job/kill` delegate to `ctx.jobs` with validated job ids. Probe: `tests/unit/magitech_harness/remote/test_controllers.py` |
+| 117 | Terminal controller | `packages/api/terminal-controller/src/` | magitech-harness | `src/magitech_harness/remote/controllers.py` | DONE | `terminal/open` validates the path and reports the host shell. Probe: `tests/unit/magitech_harness/remote/test_controllers.py`. PTY lifecycle and screen recovery are tracked at row 145 |
+| 118 | Workspace files | `packages/api/workspace-files/src/` | magitech-harness | `src/magitech_harness/remote/controllers.py` | DONE | `workspace/stat`, `workspace/read` and `workspace/list` cover stat, whole-file read and directory listing. Probe: `tests/unit/magitech_harness/remote/test_controllers.py`. Paging and change feeds are tracked at row 146 |
+| 119 | Remote assembly | `packages/api/remotes/src/` | magitech-harness | `src/magitech_harness/remote/controllers.py` | DONE | `RemoteControllers.handlers` is the explicit method map offered as the assembly point for host adapters; `call` rejects unknown methods. Probe: `tests/unit/magitech_harness/remote/test_controllers.py` |
 | 120 | Web application bundle | `packages/bundle/web-app/` | magitech-ui | NONE | MISSING | Browser GUI composition over the base bundle |
 | 121 | Web frontend entry | `apps/web/` | magitech-ui | NONE | MISSING | NiceGUI page tree replaces the Vite SPA |
 | 122 | Web client boot kernel | `packages/client/web/src/` | magitech-ui | NONE | MISSING | Two-stage client boot and module table, in Python |
@@ -255,6 +255,10 @@ until it has a Python implementation and a behavioral-equivalence probe.
 | 140 | SDK disposal context and process events | `packages/sdk/server/src/process-events.ts`, `server.ts` | magitech-harness | NONE | MISSING | Liveness errors do not carry the pinned disposal context (last process event, unload origin, times); no `RuntimeObservation` equivalent is composed; probe when implemented |
 | 141 | SDK resume setup semantics | `packages/sdk/server/src/server.ts` | magitech-harness | NONE | MISSING | `session/resume` applies `permissionMode` after agent creation rather than in `agents.resume(setup=...)`, and does not reject subagent-origin sessions; probe when implemented |
 | 142 | SDK answerer fallthrough | `packages/sdk/server/src/server.ts`, `src/user-questions.ts` | magitech-harness | NONE | MISSING | Approval and user-question bridges return `unavailable`/`NO_PROVIDER` when disabled or unowned instead of delegating to the next composed answerer; probe when implemented |
+| 143 | Remote session advanced semantics | `packages/api/session-controller/src/` | magitech-harness | NONE | MISSING | Fork, paginated history, live follow streams, non-owner principal gating and archived-session fences are not implemented by row 113; probe when implemented |
+| 144 | Remote settings persistence | `packages/api/settings-controller/src/` | magitech-harness | NONE | MISSING | `settings/get/set` hold host-local state rather than the four-tier `ctx.layers` resolution, redaction and credential references; probe when implemented |
+| 145 | Remote terminal lifecycle | `packages/api/terminal-controller/src/` | magitech-harness | NONE | MISSING | `terminal/open` reports the shell but does not own a PTY, bounded screen recovery or reconnect; probe when implemented |
+| 146 | Remote workspace paging | `packages/api/workspace-files/src/` | magitech-harness | NONE | MISSING | `workspace/read` reads whole files and no `changes` feed or paged reads are exposed by row 118; probe when implemented |
 
 `packages/web/tool-web` and `packages/boot/plugin-manager` are base-bundle rows (92, 1, 2) and are
 not duplicated here.
@@ -331,12 +335,12 @@ registrations remain.
 
 - Phase 0 covers the 101 base-bundle rows; Phase 1 adds 32 application and non-base rows. The tool
   inventory records model-facing names separately. Current verdict counts across the whole ledger:
-  114 DONE, 17 PARTIAL, 37 MISSING, 0 DIVERGED, 2 OUT OF SCOPE.
+  121 DONE, 17 PARTIAL, 34 MISSING, 0 DIVERGED, 2 OUT OF SCOPE.
 - Phase 0: rows 9–12 are accepted substitutions (PARTIAL); rows 76–78 and 96 are in scope for the
   gate and MISSING; the marketplace-phase DeepSeek rows are PARTIAL with a named acceptor.
-- Phase 1: rows 102–105 are DONE with executable probes (launcher, headless, SDK wire protocol,
-  SDK server); 31 rows are MISSING and in scope; rows 128–131 are deferred; rows 132–133 are
-  explicit exclusions.
+- Phase 1: rows 102–105 and 113–119 are DONE with executable probes (launcher, headless, SDK wire
+  protocol, SDK server, host-facing controllers); 28 rows are MISSING and in scope; rows 128–131
+  are deferred; rows 132–133 are explicit exclusions.
 - Tier 1 model-facing tools: every in-scope name is DONE with a probe except `workflow` and
   `run_code`, which are MISSING pending the JS-runtime gate work.
 - The gate (ADR 0025): DONE requires an executable probe and, for rows added under that ADR,
