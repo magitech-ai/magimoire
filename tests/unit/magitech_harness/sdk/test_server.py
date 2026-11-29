@@ -1474,15 +1474,14 @@ async def test_resume_setup_and_subagent_origin_fence(
     captured["setup"](None, child)
     assert perms.calls == [(child.session, "preset")]
 
-    class _OriginSession:
-        header = SimpleNamespace(origin="subagent")
-
+    subagent_session = ctx.sessions.create("origin-child")
+    subagent_session.header["origin"] = "subagent"
     original_get_2 = ctx.get
     monkeypatch.setattr(
         ctx,
         "get",
         lambda key, *a, **k: (
-            SimpleNamespace(read=lambda _id: _OriginSession())
+            SimpleNamespace(read=lambda _id: subagent_session)
             if key == "sessions"
             else original_get_2(key, *a, **k)
         ),

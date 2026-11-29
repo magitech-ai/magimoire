@@ -330,7 +330,7 @@ class SubagentService(Service):
         if member is None:
             return caller
         agents = self.ctx.get("agents", None, strict=False)
-        if agents is None or member.parent_id in (None, ROOT_AGENT_NAME):
+        if agents is None:
             raise SubagentError(
                 "root agent is not live in this registry", "UNAUTHORIZED"
             )
@@ -349,20 +349,13 @@ class SubagentService(Service):
                 break
             seen.add(parent.child_id)
             current = parent
-        root = (
-            agents.get(current.parent_id)
-            if current.parent_id and current.parent_id != ROOT_AGENT_NAME
-            else None
-        )
-        if root is None:
-            root = agents.get(current.child_id)
-        if root is None and current.session_id is not None:
-            root = agents.get(current.session_id)
-        if root is None:
-            raise SubagentError(
-                "root agent is not live in this registry", "UNAUTHORIZED"
-            )
-        return root
+        for key in (current.parent_id, current.child_id, current.session_id):
+            if not key:
+                continue
+            root = agents.get(key)
+            if root is not None:
+                return root
+        raise SubagentError("root agent is not live in this registry", "UNAUTHORIZED")
 
     def names_of(self, agent: Any) -> dict[str, str | None]:
         """Return ``self`` and ``parent`` names for one live agent."""

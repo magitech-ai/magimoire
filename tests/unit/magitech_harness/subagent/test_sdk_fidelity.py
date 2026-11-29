@@ -35,6 +35,7 @@ def test_root_of_returns_live_root_agent() -> None:
     class _Registry:
         def get(self, agent_id: str) -> Any:
             return {
+                "root": root_agent,
                 "root-agent": root_agent,
                 "child-agent": child,
                 "top": root_agent,
@@ -47,6 +48,12 @@ def test_root_of_returns_live_root_agent() -> None:
         child_id="child-agent", name="child", parent_id="root-agent", depth=1
     )
     assert service.root_of(child) is root_agent
+
+    # A direct child with the reserved parent id resolves a live registry root.
+    service._members["direct"] = _Member(
+        child_id="direct", name="direct", parent_id=ROOT_AGENT_NAME, depth=1
+    )
+    assert service.root_of(SimpleNamespace(id="direct")) is root_agent
 
     # A caller outside the tree is itself the root.
     outsider = SimpleNamespace(id="outsider")

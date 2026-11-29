@@ -783,7 +783,12 @@ class SdkJsonRpcServer:
         sessions = self.ctx.get("sessions", None, strict=False)
         persisted = sessions.read(session_id) if sessions is not None else None
         header = getattr(persisted, "header", None)
-        if getattr(header, "origin", None) == "subagent":
+        origin = (
+            header.get("origin")
+            if isinstance(header, dict)
+            else getattr(header, "origin", None)
+        )
+        if origin == "subagent":
             raise ValueError("subagent-origin sessions cannot be resumed by the SDK")
         setup: Callable[[Any, Any], Any] | None = None
         if present:
