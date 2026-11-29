@@ -258,7 +258,7 @@ until it has a Python implementation and a behavioral-equivalence probe.
 | 143 | Remote session advanced semantics | `packages/api/session-controller/src/` | magitech-harness | `src/magitech_harness/remote/controllers.py` | DONE | `session/fork` and `session/history` require an explicit owner principal, reject archived sessions and validate atSeq/boundary, sinceSeq and limit. Probe: `tests/unit/magitech_harness/remote/test_advanced_controllers.py` with pinned `advanced.json` |
 | 144 | Remote settings persistence | `packages/api/settings-controller/src/` | magitech-harness | NONE | MISSING | `settings/get/set` hold host-local state rather than the four-tier `ctx.layers` resolution, redaction and credential references; probe when implemented |
 | 145 | Remote terminal lifecycle | `packages/api/terminal-controller/src/` | magitech-harness | NONE | MISSING | `terminal/open` reports the shell but does not own a PTY, bounded screen recovery or reconnect; probe when implemented |
-| 146 | Remote workspace paging | `packages/api/workspace-files/src/` | magitech-harness | `src/magitech_harness/remote/controllers.py` | DONE | `workspace/read` returns a 1-based line window with `lines`/`eof` and bounded limits; `workspace/changes` reads the durable workspace-change feed since a sequence for an owner principal. Probe: `tests/unit/magitech_harness/remote/test_advanced_controllers.py` with pinned `advanced.json` |
+| 146 | Remote workspace paging | `packages/api/workspace-files/src/` | magitech-harness | `src/magitech_harness/remote/controllers.py` | DONE | `workspace/read` returns a 1-based line window with `lines`/`eof`, bounded `limit` and a pre-read byte cap; `workspace/changes` reads the harness session-event change log since a sequence for an owner principal. These are Python-native substitutions for the pinned TS service; dsh's path-keyed `fs/observed` feed is tracked separately at row 162. Probe: `tests/unit/magitech_harness/remote/test_advanced_controllers.py` with pinned `advanced.json` |
 | 147 | SDK client advanced transport | `packages/sdk/client/src/client.ts`, `dispose.ts` | magitech-harness | NONE | MISSING | Notification lineage filtering, requested-timeout abandonment semantics and the full SIGTERM/SIGKILL grace ladder are simplified by row 106; probe when implemented |
 | 148 | SDK app full composition | `packages/bundle/sdk-app/cordis.patch.yml` | magitech-harness | NONE | MISSING | Desktop context, office kit, plugin recommendations, schedule and workspace dependency rows from the dsh sdk-app patch are not mounted by row 107; probe when implemented |
 | 149 | SDK minimal standalone tree | `packages/bundle/sdk-minimal/cordis.patch.yml` | magitech-harness | NONE | MISSING | Row 108 overlays the shipped base bundle rather than declaring the complete standalone component tree with one adapter and persistent shell; probe when implemented |
@@ -274,6 +274,7 @@ until it has a Python implementation and a behavioral-equivalence probe.
 | 159 | PTC worker protocol fidelity | `packages/ptc-runtime/ptc-runtime-node/src/protocol.ts` | magitech-harness | NONE | MISSING | Row 76 implements a simplified NDJSON control protocol; the pinned revisioned frames, heap/message caps and persistent-in-memory isolation are not ported; probe when implemented |
 | 160 | PTC workflow background and caps | `packages/workflow/tool-workflow/src/`, `workflow-ptc/src/` | magitech-harness | NONE | MISSING | Row 77 has no `run_in_background` job mode, `maxItemsPerCall`/`ITEM_CAP` or sync-timeout enforcement; probe when implemented |
 | 161 | PTC `run_code` executor | `packages/core/tool-executor-ptc/src/` | magitech-harness | NONE | MISSING | Row 96 remains unported: the reserved `run_code` tool, generated TypeScript SDK, nested-call limits and dispatch-event pairing are absent; probe when implemented |
+| 162 | Remote filesystem-observation change feed | `packages/api/workspace-files/src/changes.ts` | magitech-harness | NONE | MISSING | Row 146 exposes the harness session-event change log rather than dsh's path-keyed `fs/observed` feed with `{absolutePath, version}` / absent frames; probe when implemented |
 
 `packages/web/tool-web` and `packages/boot/plugin-manager` are base-bundle rows (92, 1, 2) and are
 not duplicated here.
@@ -350,11 +351,11 @@ registrations remain.
 
 - Phase 0 covers the 101 base-bundle rows; Phase 1 adds 60 application and non-base rows. The tool
   inventory records model-facing names separately. Current verdict counts across the whole ledger:
-  149 DONE, 17 PARTIAL, 21 MISSING, 0 DIVERGED, 2 OUT OF SCOPE.
+  149 DONE, 17 PARTIAL, 22 MISSING, 0 DIVERGED, 2 OUT OF SCOPE.
 - Phase 0: rows 9–12 are accepted substitutions (PARTIAL); rows 76–78 are DONE with probes; row 96
   is in scope for the gate and MISSING; the marketplace-phase DeepSeek rows are PARTIAL with a named acceptor.
 - Phase 1: rows 102–127 are DONE with executable probes (launcher, headless, SDK wire/server/client/
-  bundles/runtime, controllers, ACP, PTC/workflow, Web/Desktop and SDK/remote fidelity); 19 rows are
+  bundles/runtime, controllers, ACP, PTC/workflow, Web/Desktop and SDK/remote fidelity); 20 rows are
   MISSING and in scope; rows 128–131 are deferred; rows 132–133 are explicit exclusions.
 - Tier 1 model-facing tools: every in-scope name is DONE with a probe except `run_code`, which is
   MISSING pending the PTC executor (row 161).

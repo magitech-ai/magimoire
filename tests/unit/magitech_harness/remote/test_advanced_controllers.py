@@ -23,11 +23,16 @@ async def controllers(tmp_path: Path) -> Any:
 
 
 def test_pinned_advanced_contract() -> None:
+    """The fixture's pinned facts must match live controller constants."""
+    from magitech_harness.remote.controllers import DEFAULT_WORKSPACE_MAX_BYTES
+
     fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    assert fixture["workspace_read_max_bytes"] == DEFAULT_WORKSPACE_MAX_BYTES
     assert fixture["workspace_read_offset_base"] == 1
     assert fixture["workspace_read_has_eof"] is True
     assert fixture["fork_at_seq"] is True
     assert fixture["fork_allow_migration_default"] is True
+    assert fixture["fork_at_seq_existing_only"] is True
 
 
 @pytest.mark.asyncio
@@ -67,6 +72,10 @@ async def test_session_fork_and_history(controllers: RemoteControllers) -> None:
     with pytest.raises(ValueError, match="boundary"):
         await controllers.call(
             "session/fork", {**owner, "sessionId": "source", "atSeq": 999}
+        )
+    with pytest.raises(ValueError, match="existing event index"):
+        await controllers.call(
+            "session/fork", {**owner, "sessionId": "source", "atSeq": 3}
         )
     with pytest.raises(TypeError, match="allowMigration"):
         await controllers.call(
@@ -122,6 +131,14 @@ async def test_workspace_paging_and_changes(
         await controllers.call("workspace/read", {"path": str(target), "offset": 0})
     with pytest.raises(ValueError, match="limit"):
         await controllers.call("workspace/read", {"path": str(target), "limit": 1001})
+    with pytest.raises(ValueError, match="too-large"):
+        await controllers.call("workspace/read", {"path": str(target), "maxBytes": 1})
+    with pytest.raises(ValueError, match="maxBytes"):
+        await controllers.call("workspace/read", {"path": str(target), "maxBytes": 0})
+    with pytest.raises(ValueError, match="maxBytes"):
+        await controllers.call(
+            "workspace/read", {"path": str(target), "maxBytes": True}
+        )
 
     owner = {"principal": {"kind": "owner", "id": "probe"}}
     await controllers.call("session/create", {"sessionId": "changes"})

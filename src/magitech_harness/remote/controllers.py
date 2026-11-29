@@ -15,6 +15,8 @@ from typing import Any
 from magitech_harness.llm.message import create_user_message
 from magitech_harness.session.events import EventType
 
+DEFAULT_WORKSPACE_MAX_BYTES = 1_048_576
+
 
 def _require_string(params: Mapping[str, Any], key: str) -> str:
     value = params.get(key)
@@ -166,9 +168,9 @@ class RemoteControllers:
             isinstance(boundary, bool)
             or not isinstance(boundary, int)
             or boundary < 0
-            or boundary > len(session.events)
+            or boundary >= len(session.events)
         ):
-            raise ValueError("boundary must be a non-negative event index")
+            raise ValueError("boundary must name an existing event index")
         child_id = params.get("childSessionId")
         if child_id is not None and not isinstance(child_id, str):
             raise ValueError("childSessionId must be a string")
@@ -211,7 +213,20 @@ class RemoteControllers:
 
     async def workspace_read(self, params: dict[str, Any]) -> dict[str, Any]:
         path = _require_string(params, "path")
-        text = await self.ctx.fs.read_text(await self.ctx.fs.resolve(path))
+        target = await self.ctx.fs.resolve(path)
+        max_bytes = params.get("maxBytes", DEFAULT_WORKSPACE_MAX_BYTES)
+        if (
+            isinstance(max_bytes, bool)
+            or not isinstance(max_bytes, int)
+            or not 1 <= max_bytes <= DEFAULT_WORKSPACE_MAX_BYTES
+        ):
+            raise ValueError("maxBytes must be a positive bounded integer")
+        info = await self.ctx.fs.stat(target)
+        if info is not None and info.get("size", 0) > max_bytes:
+            raise ValueError(
+                f"workspace-file/too-large: {path} exceeds {max_bytes} bytes"
+            )
+        text = await self.ctx.fs.read_text(target)
         lines = text.split("\n")
         if lines and lines[-1] == "":
             lines.pop()
