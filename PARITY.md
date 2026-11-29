@@ -271,8 +271,8 @@ until it has a Python implementation and a behavioral-equivalence probe.
 | 156 | ACP quiescence and descendants | `packages/acp/acp/src/session.ts` | magitech-harness | `src/magitech_harness/acp/server.py`, `subagent/service.py` | DONE | Prompt awaits bounded tree quiescence, close disposes owned descendants child-first, and the stop reason is correlated to the prompted turn with absent reasons mapped to cancelled. Probes: `tests/unit/magitech_harness/acp/test_acp_fidelity_rows2.py`, `tests/unit/magitech_harness/subagent/test_sdk_fidelity.py` |
 | 157 | PTC sandbox confinement | `packages/ptc-runtime/ptc-runtime-node/src/` | magitech-harness | `src/magitech_harness/ptc/runtime.py` | DONE | Policy resolved per run from `sandboxPolicy`; worker spawned through `ctx.sandbox.confine` + `ctx.subprocess.spawn`, with enforcement/denial facts on results and a raw-argv bypass for danger-full-access. Probes: real `SandboxService.confine` and fake child-transport tests in `test_fidelity.py` |
 | 158 | PTC spill and output limits | `packages/ptc-runtime/ptc-runtime-node/src/` | magitech-harness | `src/magitech_harness/ptc/runtime.py` | DONE | Oversized serialized values (not null) are committed to `ctx.spillStore` with locator/bytes validation and surfaced as `RESULT_SPILLED`; without a store the cap still applies. Probe: real `LocalSpillStore` seam plus malformed-ref and danger-mode cases in `test_fidelity.py` |
-| 159 | PTC worker protocol fidelity | `packages/ptc-runtime/ptc-runtime-node/src/protocol.ts` | magitech-harness | NONE | MISSING | Row 76 implements a simplified NDJSON control protocol; the pinned revisioned frames, heap/message caps and persistent-in-memory isolation are not ported; probe when implemented |
-| 160 | PTC workflow background and caps | `packages/workflow/tool-workflow/src/`, `workflow-ptc/src/` | magitech-harness | NONE | MISSING | Row 77 has no `run_in_background` job mode, `maxItemsPerCall`/`ITEM_CAP` or sync-timeout enforcement; probe when implemented |
+| 159 | PTC worker protocol fidelity | `packages/ptc-runtime/ptc-runtime-node/src/protocol.ts` | magitech-harness | `src/magitech_harness/ptc/protocol.py`, `worker.js`, `runtime.py` | DONE | Control frames carry revision 5, both peers reject mismatched revisions and oversized frames, and the host raises the stream input limit to admit the cap check. Probes: `frame.js`, `badversion.js`, `bigframe.js` fixtures in `test_workflow.py` |
+| 160 | PTC workflow background and caps | `packages/workflow/tool-workflow/src/`, `workflow-ptc/src/` | magitech-harness | `src/magitech_harness/ptc/workflow.py`, `runtime.py` | DONE | `run_in_background` registers an owned job with holder hooks, a distinct runId and cancellation that settles the job; `maxItemsPerCall` and `syncTimeoutMs` are configurable and forwarded to the worker. Probe: `tests/unit/magitech_harness/ptc/test_workflow.py` |
 | 161 | PTC `run_code` executor | `packages/core/tool-executor-ptc/src/` | magitech-harness | NONE | MISSING | Row 96 remains unported: the reserved `run_code` tool, generated TypeScript SDK, nested-call limits and dispatch-event pairing are absent; probe when implemented |
 | 162 | Remote filesystem-observation change feed | `packages/api/workspace-files/src/changes.ts` | magitech-harness | NONE | MISSING | Row 146 exposes the harness session-event change log rather than dsh's path-keyed `fs/observed` feed with `{absolutePath, version}` / absent frames; probe when implemented |
 
@@ -351,11 +351,11 @@ registrations remain.
 
 - Phase 0 covers the 101 base-bundle rows; Phase 1 adds 60 application and non-base rows. The tool
   inventory records model-facing names separately. Current verdict counts across the whole ledger:
-  159 DONE, 17 PARTIAL, 12 MISSING, 0 DIVERGED, 2 OUT OF SCOPE.
+  161 DONE, 17 PARTIAL, 10 MISSING, 0 DIVERGED, 2 OUT OF SCOPE.
 - Phase 0: rows 9–12 are accepted substitutions (PARTIAL); rows 76–78 are DONE with probes; row 96
   is in scope for the gate and MISSING; the marketplace-phase DeepSeek rows are PARTIAL with a named acceptor.
 - Phase 1: rows 102–127 are DONE with executable probes (launcher, headless, SDK wire/server/client/
-  bundles/runtime, controllers, ACP, PTC/workflow, Web/Desktop and SDK/remote/ACP/PTC fidelity); 10 rows are
+  bundles/runtime, controllers, ACP, PTC/workflow, Web/Desktop and SDK/remote/ACP/PTC fidelity); 8 rows are
   MISSING and in scope; rows 128–131 are deferred; rows 132–133 are explicit exclusions.
 - Tier 1 model-facing tools: every in-scope name is DONE with a probe except `run_code`, which is
   MISSING pending the PTC executor (row 161).

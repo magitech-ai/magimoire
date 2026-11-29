@@ -4,6 +4,9 @@
 const readline = require('node:readline');
 const vm = require('node:vm');
 
+const PROTOCOL_VERSION = 5;
+const MAX_FRAME_BYTES = 1024 * 1024;
+
 const pending = new Map();
 let sequence = 0;
 let cancelled = false;
@@ -29,7 +32,15 @@ function errorCode(error) {
 }
 
 function send(frame) {
-  process.stdout.write(JSON.stringify(frame) + '\n');
+  const wire = JSON.stringify({ ...frame, v: PROTOCOL_VERSION });
+  if (Buffer.byteLength(wire) > MAX_FRAME_BYTES) {
+    process.stdout.write(JSON.stringify({
+      type: 'error', v: PROTOCOL_VERSION,
+      code: 'MESSAGE_CAP', message: 'control frame exceeds the byte cap'
+    }) + '\n');
+    return;
+  }
+  process.stdout.write(wire + '\n');
 }
 
 function progress(kind, value) {
@@ -55,9 +66,10 @@ function settle(callId, ok, value, message, code) {
   else waiter.reject(fatal(code || 'AGENT_RESULT', message || 'agent failed'));
 }
 
+let maxItemsPerCall = 4096;
 function guardItems(items) {
   if (!Array.isArray(items)) throw fatal('ITEM_CAP', 'items must be an array');
-  if (items.length > 4096) throw fatal('ITEM_CAP', 'too many items');
+  if (items.length > maxItemsPerCall) throw fatal('ITEM_CAP', `too many items (cap ${maxItemsPerCall})`);
 }
 
 function makeHooks(rawArgs) {
@@ -146,6 +158,7 @@ function makeHooks(rawArgs) {
 }
 
 async function run(request) {
+  maxItemsPerCall = request.maxItemsPerCall || 4096;
   progress('run-start', null);
   try {
     const hooks = makeHooks(request.args);
@@ -157,7 +170,7 @@ async function run(request) {
       throw fatal('SCRIPT_PARSE', String(error && error.message ? error.message : error));
     }
     const value = await script.runInContext(context, {
-      timeout: request.timeoutMs || 5000,
+      timeout: request.syncTimeoutMs || request.timeoutMs || 5000,
     });
     if (cancelled) throw fatal('CANCELLED', 'run cancelled');
     progress('run-end', 'completed');
@@ -175,7 +188,17 @@ async function run(request) {
 const input = readline.createInterface({ input: process.stdin });
 input.on('line', (line) => {
   let frame;
-  try { frame = JSON.parse(line); } catch { return; }
+  try {
+    if (Buffer.byteLength(line) > MAX_FRAME_BYTES) {
+      send({ type: 'error', code: 'MESSAGE_CAP', message: 'control frame exceeds the byte cap' });
+      return;
+    }
+    frame = JSON.parse(line);
+  } catch { return; }
+  if (frame.type !== 'cancel' && frame.v !== PROTOCOL_VERSION) {
+    send({ type: 'error', code: 'PROTOCOL_VERSION', message: 'unsupported control frame revision' });
+    return;
+  }
   if (frame.type === 'run') {
     run(frame);
   } else if (frame.type === 'cancel') {

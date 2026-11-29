@@ -12,7 +12,14 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 from magitech_harness.agent.cancellation import AbortSignal
-from magitech_harness.ptc.protocol import MAX_RESULT_CHARS, frame
+from magitech_harness.ptc.protocol import (
+    DEFAULT_MAX_ITEMS_PER_CALL,
+    MAX_FRAME_BYTES,
+    MAX_RESULT_CHARS,
+    PROTOCOL_VERSION,
+    SYNC_TIMEOUT_MS,
+    frame,
+)
 
 Runner = Callable[
     [
@@ -138,10 +145,14 @@ class PtcRuntime:
         timeout_ms: int = 30000,
         ctx: Any = None,
         session: Any = None,
+        max_items_per_call: int = DEFAULT_MAX_ITEMS_PER_CALL,
+        sync_timeout_ms: int = SYNC_TIMEOUT_MS,
     ) -> None:
         self.runner = runner
         self.worker = worker
         self.timeout_ms = timeout_ms
+        self.max_items_per_call = max_items_per_call
+        self.sync_timeout_ms = sync_timeout_ms
         self.ctx = ctx
         self.session = session
 
@@ -190,6 +201,7 @@ class PtcRuntime:
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            limit=MAX_FRAME_BYTES + 1,
         )
         return _DirectProcess(process)
 
@@ -285,6 +297,8 @@ class PtcRuntime:
                             script=script,
                             args=args,
                             timeoutMs=self.timeout_ms,
+                            syncTimeoutMs=self.sync_timeout_ms,
+                            maxItemsPerCall=self.max_items_per_call,
                         )
                     )
                     + "\n"
@@ -294,14 +308,40 @@ class PtcRuntime:
             async def _read() -> None:
                 nonlocal result
                 while True:
-                    line = await child.readline()
+                    try:
+                        line = await child.readline()
+                    except ValueError:
+                        result = PtcRunResult(
+                            stop_reason="error",
+                            error="worker frame exceeds the byte cap",
+                            error_code="MESSAGE_CAP",
+                            progress=progress,
+                            confinement=child.confinement,
+                        )
+                        break
                     if line == b"":
+                        break
+                    if len(line) > MAX_FRAME_BYTES:
+                        result = PtcRunResult(
+                            stop_reason="error",
+                            error="worker frame exceeds the byte cap",
+                            error_code="MESSAGE_CAP",
+                            progress=progress,
+                        )
                         break
                     try:
                         message = json.loads(line)
                     except (json.JSONDecodeError, UnicodeError):
                         continue
                     kind = message.get("type")
+                    if kind != "cancel" and message.get("v") != PROTOCOL_VERSION:
+                        result = PtcRunResult(
+                            stop_reason="error",
+                            error="unsupported worker protocol revision",
+                            error_code="PROTOCOL_VERSION",
+                            progress=progress,
+                        )
+                        break
                     if kind == "progress":
                         progress.append(message)
                     elif kind in ("result", "error"):
