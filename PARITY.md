@@ -232,14 +232,14 @@ until it has a Python implementation and a behavioral-equivalence probe.
 | 117 | Terminal controller | `packages/api/terminal-controller/src/` | magitech-harness | `src/magitech_harness/remote/controllers.py` | DONE | `terminal/open` validates the path and reports the host shell. Probe: `tests/unit/magitech_harness/remote/test_controllers.py`. PTY lifecycle and screen recovery are tracked at row 145 |
 | 118 | Workspace files | `packages/api/workspace-files/src/` | magitech-harness | `src/magitech_harness/remote/controllers.py` | DONE | `workspace/stat`, `workspace/read` and `workspace/list` cover stat, whole-file read and directory listing. Probe: `tests/unit/magitech_harness/remote/test_controllers.py`. Paging and change feeds are tracked at row 146 |
 | 119 | Remote assembly | `packages/api/remotes/src/` | magitech-harness | `src/magitech_harness/remote/controllers.py` | DONE | `RemoteControllers.handlers` is the explicit method map offered as the assembly point for host adapters; `call` rejects unknown methods. Probe: `tests/unit/magitech_harness/remote/test_controllers.py` |
-| 120 | Web application bundle | `packages/bundle/web-app/` | magitech-ui | NONE | MISSING | Browser GUI composition over the base bundle |
-| 121 | Web frontend entry | `apps/web/` | magitech-ui | NONE | MISSING | NiceGUI page tree replaces the Vite SPA |
-| 122 | Web client boot kernel | `packages/client/web/src/` | magitech-ui | NONE | MISSING | Two-stage client boot and module table, in Python |
-| 123 | Web host server | `packages/host/webserver/src/` | magitech-ui | NONE | MISSING | NiceGUI server replaces the Node HTTP/TLS host |
-| 124 | Plugin-manager UI | `packages/client/ui-plugin-manager/src/client/` | magitech-ui | NONE | MISSING | Plugins page backed by the `mth-components` marketplace; Notion is its only connector |
-| 125 | Desktop application | `apps/desktop/` | magitech-ui | NONE | MISSING | `mth-desktop` entry point on shared NiceGUI primitives |
-| 126 | Desktop host process | `apps/desktop-host/` | magitech-ui | NONE | MISSING | Private Python host process behind the desktop entry point |
-| 127 | Desktop authentication | `packages/host/authentication-desktop/src/` | magitech-ui | NONE | MISSING | In-memory credential for host requests, never exposed to the renderer |
+| 120 | Web application bundle | `packages/bundle/web-app/` | magitech-ui | `src/magitech_ui/{cli,web_app,events}.py` | DONE | `WebApp` advertises the public/listener URL, collects entry URLs, warns on non-loopback HTTP and publishes `MTH_WEB_URL`; `EventProjector` is the ADR decision 3 normalized projection with lossless raw payload. Probes: `magitech-ui/tests/test_reference_equivalence.py`, `test_web_app_service.py` |
+| 121 | Web frontend entry | `apps/web/` | magitech-ui | `src/magitech_ui/pages.py` | DONE | NiceGUI page tree (`/`, `/plugins`, `/boot`) built on `nicegui_ai.mth.MthApp`; composer sends through the host contract. Probe: `magitech-ui/tests/test_pages.py` renders real pages with the NiceGUI test user |
+| 122 | Web client boot kernel | `packages/client/web/src/` | magitech-ui | `src/magitech_ui/boot.py` | DONE | Two-stage immediate prefetch, concurrent activation and required-entry audit before renderer handoff, with boot-page state. Probe: `magitech-ui/tests/test_boot_marketplace.py` |
+| 123 | Web host server | `packages/host/webserver/src/` | magitech-ui | `src/magitech_ui/{cli,startup,web_app}.py` | DONE | `mth-web` parses and validates host/port/TLS/public-url/trusted-host flags, binds one concrete interface and announces entry URLs. Probe: pinned `web_startup.json` equivalence test plus CLI tests |
+| 124 | Plugin-manager UI | `packages/client/ui-plugin-manager/src/client/` | magitech-ui | `src/magitech_ui/{marketplace,pages}.py` | DONE | Plugins page backed by the mth-components marketplace seam with Notion as the only installable connector; refresh notices and install denials are probed. Probe: `magitech-ui/tests/test_boot_marketplace.py`, `test_pages.py` |
+| 125 | Desktop application | `apps/desktop/` | magitech-ui | `src/magitech_ui/{desktop,cli}.py` | DONE | `mth-desktop` entry point on shared NiceGUI primitives with window geometry, keybindings, update schedule and owned directory. Probe: `magitech-ui/tests/test_desktop_host_auth.py`, `test_cli.py` |
+| 126 | Desktop host process | `apps/desktop-host/` | magitech-ui | `src/magitech_ui/host.py` | DONE | Private host process with an in-memory IPC queue, explicit owner principal, drain-before-stop and exception propagation. Probe: `magitech-ui/tests/test_desktop_host_auth.py` |
+| 127 | Desktop authentication | `packages/host/authentication-desktop/src/` | magitech-ui | `src/magitech_ui/auth.py` | DONE | In-memory startup credential, constant-time verification, duplicate/malformed cookie rejection and a renderer-safe redacted view. Probe: pinned `desktop_auth.json` equivalence test plus `test_desktop_host_auth.py` |
 | 128 | Liveshare bundle | `packages/experimental/liveshare/` | mth-components | NONE | PARTIAL | Deferred to post-parity marketplace phase: viewer roles and the separately deployed relay server. Accepted by Malcom 2026-11-28 (ADR 0025) |
 | 129 | Liveshare protocol | `packages/experimental/liveshare-protocol/src/` | mth-components | NONE | PARTIAL | Deferred with row 128. Accepted by Malcom 2026-11-28 (ADR 0025) |
 | 130 | Notion connector | `packages/connector/notion/src/` | mth-components | NONE | PARTIAL | The only connector ported; deferred to the marketplace phase, after the harness reaches parity. Accepted by Malcom 2026-11-28 (ADR 0025) |
@@ -350,12 +350,12 @@ registrations remain.
 
 - Phase 0 covers the 101 base-bundle rows; Phase 1 adds 60 application and non-base rows. The tool
   inventory records model-facing names separately. Current verdict counts across the whole ledger:
-  132 DONE, 17 PARTIAL, 38 MISSING, 0 DIVERGED, 2 OUT OF SCOPE.
+  140 DONE, 17 PARTIAL, 30 MISSING, 0 DIVERGED, 2 OUT OF SCOPE.
 - Phase 0: rows 9–12 are accepted substitutions (PARTIAL); rows 76–78 are DONE with probes; row 96
   is in scope for the gate and MISSING; the marketplace-phase DeepSeek rows are PARTIAL with a named acceptor.
-- Phase 1: rows 102–119 are DONE with executable probes (launcher, headless, SDK wire/server/client/
-  bundles/runtime, controllers, ACP, PTC/workflow); 36 rows are MISSING and in scope; rows
-  128–131 are deferred; rows 132–133 are explicit exclusions.
+- Phase 1: rows 102–127 are DONE with executable probes (launcher, headless, SDK wire/server/client/
+  bundles/runtime, controllers, ACP, PTC/workflow, Web/Desktop in `magitech-ui`); 28 rows are
+  MISSING and in scope; rows 128–131 are deferred; rows 132–133 are explicit exclusions.
 - Tier 1 model-facing tools: every in-scope name is DONE with a probe except `run_code`, which is
   MISSING pending the PTC executor (row 161).
 - The gate (ADR 0025): DONE requires an executable probe and, for rows added under that ADR,

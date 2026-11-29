@@ -1,6 +1,6 @@
 # Cross-repository contracts
 
-The three repositories form one runtime stack. This page owns the boundaries;
+The four repositories form one runtime stack. This page owns the boundaries;
 each repository keeps its own source of truth for detail.
 
 ## Ownership table
@@ -10,6 +10,7 @@ each repository keeps its own source of truth for detail.
 | animas | `Context`, `Service`, `Fiber`, event modes, effects/disposers, YAML loader | — | mount / emit / waterfall / effect; profile loading | — |
 | magitech-harness | runtime composition, turn loop, sessions, config-layer resolution, native guards, **all dsh base-bundle tools and services** | animas | `ctx.sessions`, `ctx.tools`, `ctx.llm`, `ctx.agents`, `ctx.agentLoop`, `ctx.goals`, `ctx.layers`; base-bundle tool rows; native guard seams | animas kernel primitives |
 | mth-components | optional, on-demand, and third-party tools, providers, guards, bridges | animas + harness | `apply(ctx, config)` components via `magitech.components` / `index.json` | harness service seams (`ctx.tools`, `ctx.llm`, `ctx.compaction`) |
+| magitech-ui | Web and Desktop hosts (`mth-web`, `mth-desktop`) and desktop packaging | harness + `nicegui-ai` | versioned, fail-closed `HostContract` with explicit `Principal`; AG-UI event projection | harness `RemoteControllers`, `nicegui_ai.mth` component layer, `mth-components` marketplace |
 
 Ownership is mechanical, not taste: anything mounted by dsh's
 `packages/bundle/base/cordis.patch.yml` belongs to `magitech-harness`; anything
@@ -40,6 +41,7 @@ wheels replace them at install time.
 
 - [animas guidance](https://github.com/magitech-ai/animas) and its `AGENTS.md`
 - [harness guidance](AGENTS.md) and [architecture](architecture.md)
+- [magitech-ui guidance](https://github.com/magitech-ai/magitech-ui)
 - [mth-components guidance](https://github.com/magitech-ai/mth-components) and its `AGENTS.md`
 
 Unresolved questions: none.
