@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 from collections.abc import Awaitable, Callable, Mapping
-from typing import Any
+from typing import Any, cast
 
 from magitech_harness.llm.message import create_user_message
 from magitech_harness.session.events import EventType
@@ -30,7 +30,6 @@ class RemoteControllers:
 
     def __init__(self, ctx: Any) -> None:
         self.ctx = ctx
-        self._settings: dict[str, Any] = {}
         self._agents: dict[str, Any] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self.handlers: dict[str, Callable[[dict[str, Any]], Awaitable[Any]]] = {
@@ -53,6 +52,10 @@ class RemoteControllers:
             "settings/get": self.settings_get,
             "settings/set": self.settings_set,
             "terminal/open": self.terminal_open,
+            "terminal/read": self.terminal_read,
+            "terminal/write": self.terminal_write,
+            "terminal/reconnect": self.terminal_reconnect,
+            "terminal/close": self.terminal_close,
         }
 
     @staticmethod
@@ -298,22 +301,60 @@ class RemoteControllers:
         return {"jobId": job_id, "killed": True}
 
     # settings and terminal seams
+    def _settings_service(self) -> Any:
+        service = self.ctx.get("settings", None, strict=False)
+        if service is None:
+            raise ValueError("settings service is unavailable")
+        return service
+
     async def settings_get(self, params: dict[str, Any]) -> dict[str, Any]:
         key = _require_string(params, "key")
-        return {"key": key, "value": self._settings.get(key)}
+        return cast(dict[str, Any], self._settings_service().get(key))
 
     async def settings_set(self, params: dict[str, Any]) -> dict[str, Any]:
         key = _require_string(params, "key")
         if "value" not in params:
             raise ValueError("value is required")
-        self._settings[key] = params["value"]
-        return {"key": key, "value": params["value"]}
+        return cast(
+            dict[str, Any],
+            self._settings_service().set(
+                key, params["value"], params.get("expectedRevision")
+            ),
+        )
+
+    def _terminal(self) -> Any:
+        service = self.ctx.get("terminal", None, strict=False)
+        if service is None:
+            raise ValueError("terminal service is unavailable")
+        return service
 
     async def terminal_open(self, params: dict[str, Any]) -> dict[str, Any]:
         path = params.get("path", ".")
         if not isinstance(path, str) or not path:
             raise ValueError("path must be a non-empty string")
-        return {"path": path, "shell": "bash"}
+        return cast(dict[str, Any], self._terminal().open(path))
+
+    async def terminal_read(self, params: dict[str, Any]) -> dict[str, Any]:
+        terminal_id = _require_string(params, "terminalId")
+        since = params.get("sinceSeq", 0)
+        if isinstance(since, bool) or not isinstance(since, int) or since < 0:
+            raise ValueError("sinceSeq must be a non-negative integer")
+        return cast(dict[str, Any], self._terminal().read(terminal_id, since))
+
+    async def terminal_write(self, params: dict[str, Any]) -> dict[str, Any]:
+        terminal_id = _require_string(params, "terminalId")
+        data = params.get("data")
+        if not isinstance(data, str):
+            raise TypeError("data must be a string")
+        return cast(dict[str, Any], self._terminal().write(terminal_id, data))
+
+    async def terminal_reconnect(self, params: dict[str, Any]) -> dict[str, Any]:
+        terminal_id = _require_string(params, "terminalId")
+        return cast(dict[str, Any], self._terminal().reconnect(terminal_id))
+
+    async def terminal_close(self, params: dict[str, Any]) -> dict[str, Any]:
+        terminal_id = _require_string(params, "terminalId")
+        return cast(dict[str, Any], self._terminal().close(terminal_id))
 
 
 name = "remote-controllers"

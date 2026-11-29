@@ -149,20 +149,38 @@ async def test_settings_terminal_and_dispatch(ctx: Any) -> None:
         await controllers.call("unknown", {})
     with pytest.raises(ValueError, match="key"):
         await controllers.call("settings/get", {"key": ""})
-    got = await controllers.call("settings/get", {"key": "probe"})
-    assert got == {"key": "probe", "value": None}
+    import uuid
+
+    key = f"probe-{uuid.uuid4().hex}"
+    got = await controllers.call("settings/get", {"key": key})
+    assert got["key"] == key
+    assert got["value"] is None
+    assert got["revision"] >= 1
     with pytest.raises(ValueError, match="value"):
-        await controllers.call("settings/set", {"key": "probe"})
-    assert await controllers.call("settings/set", {"key": "probe", "value": 1}) == {
-        "key": "probe",
-        "value": 1,
-    }
-    assert await controllers.call("settings/get", {"key": "probe"}) == {
-        "key": "probe",
-        "value": 1,
-    }
+        await controllers.call("settings/set", {"key": key})
+    written = await controllers.call("settings/set", {"key": key, "value": 1})
+    assert written["key"] == key
+    assert written["value"]["user"] == 1
+    reread = await controllers.call("settings/get", {"key": key})
+    assert reread["value"]["user"] == 1
+    with pytest.raises(ValueError, match="CONFLICT"):
+        await controllers.call(
+            "settings/set", {"key": key, "value": 2, "expectedRevision": -1}
+        )
     opened = await controllers.call("terminal/open", {"path": "."})
-    assert opened == {"path": ".", "shell": "bash"}
+    assert opened["path"] == "." and opened["shell"] == "bash"
+    assert opened["terminalId"].startswith("term-")
+    assert (
+        await controllers.call("terminal/read", {"terminalId": opened["terminalId"]})
+    )["seq"] >= 0
+    assert (
+        await controllers.call(
+            "terminal/reconnect", {"terminalId": opened["terminalId"]}
+        )
+    )["terminalId"] == opened["terminalId"]
+    assert await controllers.call(
+        "terminal/close", {"terminalId": opened["terminalId"]}
+    ) == {"terminalId": opened["terminalId"], "closed": True}
     with pytest.raises(ValueError, match="path"):
         await controllers.call("terminal/open", {"path": ""})
 
@@ -206,3 +224,62 @@ async def test_session_close_detaches_before_dispose_error(ctx: Any) -> None:
     with pytest.raises(RuntimeError, match="dispose failed"):
         await controllers.call("session/close", {"sessionId": "close-error"})
     assert "close-error" not in controllers._agents
+
+
+@pytest.mark.asyncio
+async def test_settings_service_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness = create_harness(storage_dir=tmp_path)
+    await harness.flush()
+    original_get = harness.get
+    monkeypatch.setattr(
+        harness,
+        "get",
+        lambda key, *a, **k: None if key == "settings" else original_get(key, *a, **k),
+    )
+    controllers = RemoteControllers(harness)
+    with pytest.raises(ValueError, match="settings service is unavailable"):
+        await controllers.call("settings/get", {"key": "x"})
+
+
+@pytest.mark.asyncio
+async def test_terminal_controller_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness = create_harness(storage_dir=tmp_path)
+    await harness.flush()
+    original_get = harness.get
+    monkeypatch.setattr(
+        harness,
+        "get",
+        lambda key, *a, **k: None if key == "terminal" else original_get(key, *a, **k),
+    )
+    controllers = RemoteControllers(harness)
+    with pytest.raises(ValueError, match="terminal service is unavailable"):
+        await controllers.call("terminal/read", {"terminalId": "x"})
+    monkeypatch.setattr(harness, "get", original_get)
+
+    with pytest.raises(ValueError, match="sinceSeq"):
+        await controllers.call("terminal/read", {"terminalId": "x", "sinceSeq": -1})
+    with pytest.raises(TypeError, match="data"):
+        await controllers.call("terminal/write", {"terminalId": "x", "data": 1})
+    with pytest.raises(ValueError, match="terminalId"):
+        await controllers.call("terminal/reconnect", {"terminalId": 1})
+    with pytest.raises(ValueError, match="terminalId"):
+        await controllers.call("terminal/close", {"terminalId": 1})
+
+    class _Terminal:
+        def write(self, terminal_id: str, data: str) -> dict[str, Any]:
+            return {"terminalId": terminal_id, "written": len(data)}
+
+    monkeypatch.setattr(
+        harness,
+        "get",
+        lambda key, *a, **k: (
+            _Terminal() if key == "terminal" else original_get(key, *a, **k)
+        ),
+    )
+    assert await controllers.call(
+        "terminal/write", {"terminalId": "t", "data": "x"}
+    ) == {"terminalId": "t", "written": 1}
