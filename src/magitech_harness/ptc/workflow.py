@@ -180,10 +180,65 @@ class WorkflowEngine:
         )
 
 
+def _start_background(
+    engine: WorkflowEngine,
+    ctx: Any,
+    arguments: dict[str, Any],
+    exec_view: Any,
+) -> dict[str, Any]:
+    """Register one workflow run as an owned background job."""
+    jobs = ctx.get("jobs", None, strict=False)
+    if jobs is None:
+        raise ValueError("background workflow requires a job registry")
+    agent = exec_view.get("agent") if isinstance(exec_view, dict) else None
+    session = exec_view.get("session") or getattr(agent, "session", None)
+    signal = exec_view.get("signal") if isinstance(exec_view, dict) else None
+    meta = arguments.get("meta", {})
+    name = str(meta.get("name", "workflow"))
+
+    def _run(handle: Any) -> Any:
+        async def _execute() -> dict[str, Any]:
+            try:
+                outcome = await engine.run(
+                    meta,
+                    arguments.get("script", ""),
+                    arguments.get("args"),
+                    session=session,
+                    signal=signal,
+                )
+            except asyncio.CancelledError:
+                return {"kind": "cancelled", "result": None}
+            result = (
+                outcome.value
+                if outcome.stop_reason == "completed"
+                else {"error": outcome.error, "code": outcome.error_code}
+            )
+            handle.append(json.dumps(result, ensure_ascii=False))
+            return {"kind": outcome.stop_reason, "result": result}
+
+        task = asyncio.create_task(_execute())
+
+        class _Hooks:
+            @property
+            def done(self) -> Any:
+                return task
+
+            def cancel(self, reason: str | None = None) -> None:
+                task.cancel()
+
+        return _Hooks()
+
+    job_id = jobs.start({"kind": "workflow", "label": name, "run": _run})
+    run_id = f"wf-{uuid.uuid4().hex}"
+    return {"kind": "background", "jobId": job_id, "runId": run_id}
+
+
 def workflow_definition(engine: WorkflowEngine) -> ToolDefinition:
     """Build the model-facing `workflow` tool definition."""
 
     async def _execute(arguments: dict[str, Any], exec_view: Any) -> dict[str, Any]:
+        if arguments.get("run_in_background") is True:
+            return _start_background(engine, engine.ctx, arguments, exec_view)
         agent = exec_view.get("agent") if isinstance(exec_view, dict) else None
         session = exec_view.get("session") or getattr(agent, "session", None)
         outcome = await engine.run(
@@ -225,6 +280,7 @@ def workflow_definition(engine: WorkflowEngine) -> ToolDefinition:
                 },
                 "script": {"type": "string"},
                 "args": {"type": "object"},
+                "run_in_background": {"type": "boolean"},
             },
             "required": ["meta", "script"],
         },

@@ -26,8 +26,21 @@ FIXTURES = Path(__file__).parents[3] / "fixtures" / "ptc"
 
 
 def test_protocol_and_result_validation() -> None:
+    from magitech_harness.ptc.protocol import (
+        MAX_FRAME_BYTES,
+        PROTOCOL_VERSION,
+        frame_error,
+    )
+
     assert HOOKS == ("agent", "parallel", "pipeline", "phase", "log", "args")
-    assert frame("run", script="x") == {"type": "run", "script": "x"}
+    assert frame("run", script="x") == {
+        "type": "run",
+        "v": PROTOCOL_VERSION,
+        "script": "x",
+    }
+    assert PROTOCOL_VERSION == 5
+    assert MAX_FRAME_BYTES == 1024 * 1024
+    assert frame_error("MESSAGE_CAP", "big") == "MESSAGE_CAP: big"
     assert (
         _validated_result(
             {"type": "error", "code": "AGENT_CAP", "message": "cap"}
@@ -415,3 +428,153 @@ def test_last_assistant_text_skips_non_text() -> None:
 
     engine = WorkflowEngine(Context())
     assert engine._last_assistant_text(_Session(), 0) == "final"
+
+
+@pytest.mark.asyncio
+async def test_worker_protocol_rejections() -> None:
+    fixtures = FIXTURES
+    wrong = await PtcRuntime(worker=fixtures / "badversion.js", timeout_ms=1000).run(
+        "return 1"
+    )
+    assert wrong.error_code == "PROTOCOL_VERSION"
+    assert "revision" in (wrong.error or "")
+
+    big = await PtcRuntime(worker=fixtures / "bigframe.js", timeout_ms=1000).run(
+        "return 1"
+    )
+    assert big.error_code == "MESSAGE_CAP"
+
+
+@pytest.mark.asyncio
+async def test_background_workflow_and_caps(tmp_path: Path) -> None:
+    from magitech_harness.ptc.workflow import workflow_definition
+
+    class _Hooks:
+        def __init__(self, task: Any) -> None:
+            self._task = task
+
+        @property
+        def done(self) -> Any:
+            return self._task
+
+        def cancel(self, reason: str | None = None) -> None:
+            self._task.cancel()
+
+    class _Jobs:
+        def __init__(self) -> None:
+            self.specs: list[dict[str, Any]] = []
+
+        def start(self, spec: dict[str, Any]) -> str:
+            self.specs.append(spec)
+            return "job-1"
+
+    class _Ctx:
+        def __init__(self) -> None:
+            self.jobs = _Jobs()
+
+        def get(self, key: str, *_a: Any, **_k: Any) -> Any:
+            return self.jobs if key == "jobs" else None
+
+    async def _runner(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        return {"type": "result", "value": {"ok": True}}
+
+    ctx = _Ctx()
+    engine = WorkflowEngine(ctx, PtcRuntime(runner=_runner))  # type: ignore[arg-type]
+    tool = workflow_definition(engine)
+    result = await tool["execute"](
+        {
+            "meta": {"name": "bg", "description": "d"},
+            "script": "return 1",
+            "run_in_background": True,
+        },
+        {},
+    )
+    assert result["kind"] == "background" and result["jobId"] == "job-1"
+    assert result["runId"].startswith("wf-") and result["runId"] != "job-1"
+    spec = ctx.jobs.specs[0]
+    assert spec["kind"] == "workflow" and spec["label"] == "bg"
+    hooks = spec["run"](SimpleNamespace(append=lambda _text: None))
+    outcome = await hooks.done
+    assert outcome["result"] == {"ok": True}
+    hooks.cancel("done")
+
+    empty = type("Empty", (), {"get": lambda self, *_a, **_k: None})()
+    with pytest.raises(ValueError, match="job registry"):
+        await workflow_definition(
+            WorkflowEngine(empty, PtcRuntime(runner=_runner))  # type: ignore[arg-type]
+        )["execute"](
+            {
+                "meta": {"name": "bg", "description": "d"},
+                "script": "return 1",
+                "run_in_background": True,
+            },
+            {},
+        )
+
+    runtime = PtcRuntime(
+        worker=FIXTURES / "frame.js",
+        max_items_per_call=7,
+        sync_timeout_ms=11,
+        timeout_ms=2000,
+    )
+    framed = await runtime.run("return 1")
+    assert framed.value["maxItemsPerCall"] == 7
+    assert framed.value["syncTimeoutMs"] == 11
+
+
+@pytest.mark.asyncio
+async def test_oversized_frame_without_newline_is_bounded() -> None:
+    fixture = FIXTURES / "bignonewline.js"
+    result = await PtcRuntime(worker=fixture, timeout_ms=1000).run("return 1")
+    assert result.error_code == "MESSAGE_CAP"
+
+
+@pytest.mark.asyncio
+async def test_background_cancel_settles() -> None:
+    from magitech_harness.ptc.workflow import workflow_definition
+
+    class _Jobs:
+        def __init__(self) -> None:
+            self.hooks: Any = None
+
+        def start(self, spec: dict[str, Any]) -> str:
+            self.hooks = spec["run"](SimpleNamespace(append=lambda _t: None))
+            return "job-cancel"
+
+    class _Ctx:
+        def __init__(self) -> None:
+            self.jobs = _Jobs()
+
+        def get(self, key: str, *_a: Any, **_k: Any) -> Any:
+            return self.jobs if key == "jobs" else None
+
+    started = asyncio.Event()
+
+    async def _slow(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        started.set()
+        await asyncio.sleep(10)
+        return {"type": "result", "value": 1}
+
+    ctx = _Ctx()
+    tool = workflow_definition(
+        WorkflowEngine(ctx, PtcRuntime(runner=_slow))  # type: ignore[arg-type]
+    )
+    await tool["execute"](
+        {
+            "meta": {"name": "bg", "description": "d"},
+            "script": "return 1",
+            "run_in_background": True,
+        },
+        {},
+    )
+    await started.wait()
+    ctx.jobs.hooks.cancel("stop")
+    assert await ctx.jobs.hooks.done == {"kind": "cancelled", "result": None}
+
+
+@pytest.mark.asyncio
+async def test_wrong_version_progress_is_rejected() -> None:
+    result = await PtcRuntime(worker=FIXTURES / "badprogress.js", timeout_ms=1000).run(
+        "return 1"
+    )
+    assert result.error_code == "PROTOCOL_VERSION"
