@@ -1,0 +1,10 @@
+{
+  "source": "dsh 4b399c39a6d1479cd84ca591b4d7c88e24d38a96:packages/api/workspace-files/src/types.ts + packages/api/session-controller/src/types.ts",
+  "workspace_read_offset_base": 1,
+  "workspace_read_max_lines": 1000,
+  "workspace_read_has_eof": true,
+  "fork_at_seq": true,
+  "fork_allow_migration_default": true,
+  "workspace_read_max_bytes": 1048576,
+  "fork_at_seq_existing_only": true
+}
