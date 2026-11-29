@@ -1,4 +1,17 @@
+# The SDK application over the shipped base bundle. Stdout belongs exclusively
+# to JSON-RPC, so GUI-only producers stay disabled in this composition.
+- id: system-prompt
+  name: magitech_harness.system_prompt.service:SystemPromptService
+  config:
+    personaPrefix: "You are a coding agent powered by the {{model}} model."
+    includeHarnessIdentity: false
+- id: schedule
+  name: magitech_harness.schedule.engine:ScheduleService
+  config: {}
+- id: session-title-first-prompt
+  name: magitech_harness.session.title_first_prompt:apply
+  disabled: true
 - id: sdk-jsonrpc-server
   name: magitech_harness.sdk.server:apply
   config:
-    maxTokensAsSuccess: false
+    maxTokensAsSuccess: true

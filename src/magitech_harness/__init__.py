@@ -43,6 +43,7 @@ from magitech_harness.llm.service import (
 )
 from magitech_harness.llm.slug import parse_model_slug
 from magitech_harness.llm.types import ModelChunk, ModelResponse, UsageData
+from magitech_harness.profiles.launcher import is_standalone
 from magitech_harness.profiles.merge import merge_bundle_rows, profile_rows_from_source
 from magitech_harness.session.events import (
     EventType,
@@ -189,7 +190,17 @@ def create_harness(
     with open(_BASE_BUNDLE_PATH, encoding="utf-8") as base_stream:
         base_rows = load_yaml(base_stream)
     if profile is not None:
-        base_rows = merge_bundle_rows(base_rows, profile_rows_from_source(profile))
+        profile_rows = profile_rows_from_source(profile)
+        if is_standalone(profile_rows):
+            base_rows = []
+        base_rows = merge_bundle_rows(
+            base_rows,
+            [
+                row
+                for row in profile_rows
+                if not (isinstance(row, dict) and row.get("id") == "__standalone__")
+            ],
+        )
     # Extra patch overlays apply after the profile, in argv order: the
     # default bundle -> profile -> --patch layers resolve deterministically.
     for patch in patches or ():

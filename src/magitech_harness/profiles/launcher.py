@@ -104,10 +104,30 @@ def _base_rows() -> list[Any]:
     return list(loaded) if isinstance(loaded, list) else []
 
 
+STANDALONE_ID = "__standalone__"
+
+
+def standalone_marker() -> None:
+    """Id-less mount target used only as a standalone-profile marker."""
+
+
+def is_standalone(rows: list[Any]) -> bool:
+    """Whether a profile declares its own complete component tree."""
+    return any(isinstance(row, dict) and row.get("id") == STANDALONE_ID for row in rows)
+
+
 def compose_rows(profile: Any, patches: list[Any] | None = None) -> list[Any]:
     """Compose base, profile, and patch rows with the boot-time merge rules."""
-    rows = _base_rows()
-    rows = merge_bundle_rows(rows, _load_rows(profile))
+    profile_rows = _load_rows(profile)
+    rows = [] if is_standalone(profile_rows) else _base_rows()
+    rows = merge_bundle_rows(
+        rows,
+        [
+            row
+            for row in profile_rows
+            if not (isinstance(row, dict) and row.get("id") == STANDALONE_ID)
+        ],
+    )
     for patch in patches or []:
         rows = merge_bundle_rows(rows, _load_rows(patch))
     return rows
