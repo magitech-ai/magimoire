@@ -141,6 +141,11 @@ EXPECTED_ROWS = [
         "config": {},
     },
     {
+        "id": "terminal",
+        "name": "magitech_harness.shell.terminal:apply",
+        "config": {},
+    },
+    {
         "id": "tool-bash",
         "name": "magitech_harness.tools.bash_tool:apply",
         "disabled_on": ["win32"],
@@ -202,6 +207,11 @@ EXPECTED_ROWS = [
     {
         "id": "layers",
         "name": "magitech_harness.components.layers:LayerResolutionService",
+        "config": {},
+    },
+    {
+        "id": "settings",
+        "name": "magitech_harness.context.settings:apply",
         "config": {},
     },
     {
