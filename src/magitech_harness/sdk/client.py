@@ -40,6 +40,9 @@ class HarnessClientConfig:
     request_timeout_s: float = 30.0
     shutdown_timeout_s: float = 1.0
     process_wait_s: float = 3.0
+    eof_grace_s: float = 1.0
+    term_grace_s: float = 2.0
+    kill_grace_s: float = 2.0
 
 
 @dataclass(frozen=True)
@@ -117,6 +120,7 @@ class HarnessClient:
         self._started = False
         self._closed = False
         self._stderr_task: asyncio.Task[None] | None = None
+        self._descendants: dict[str, set[str]] = {}
 
     async def start(self) -> None:
         """Spawn the runtime, idempotently."""
@@ -149,9 +153,43 @@ class HarnessClient:
             self.stderr_tail.append(line.decode("utf-8", errors="replace").rstrip())
 
     def _on_notification(self, method: str, params: dict[str, Any]) -> None:
+        if method == "subagent.started":
+            parent, child = params.get("parentSessionId"), params.get("childSessionId")
+            if isinstance(parent, str) and isinstance(child, str):
+                self._descendants.setdefault(parent, set()).add(child)
+        elif method == "subagent.finished":
+            parent, child = params.get("parentSessionId"), params.get("childSessionId")
+            if isinstance(parent, str) and isinstance(child, str):
+                self._descendants.get(parent, set()).discard(child)
         notification = {"method": method, **params}
         for subscription in list(self._subscriptions):
             subscription.publish(notification)
+
+    def _is_descendant(self, session_id: str, root: str) -> bool:
+        reachable = {root}
+        pending = [root]
+        while pending:
+            current = pending.pop()
+            for child in self._descendants.get(current, set()):
+                if child not in reachable:
+                    reachable.add(child)
+                    pending.append(child)
+        return session_id in reachable
+
+    def subscribe_session_tree(self, session_id: str) -> NotificationSubscription:
+        """Subscribe to one session and descendants from subagent lineage."""
+
+        def _in_tree(notification: dict[str, Any]) -> bool:
+            method = notification.get("method", "")
+            if method in ("subagent.started", "subagent.finished"):
+                parent = notification.get("parentSessionId")
+                if isinstance(parent, str) and self._is_descendant(parent, session_id):
+                    return True
+                return notification.get("childSessionId") == session_id
+            related = notification.get("sessionId")
+            return isinstance(related, str) and self._is_descendant(related, session_id)
+
+        return self.subscribe(_in_tree)
 
     async def _on_request(self, method: str, params: dict[str, Any]) -> Any:
         handler = self._request_handlers.get(method)
@@ -175,17 +213,26 @@ class HarnessClient:
         self._subscriptions.append(subscription)
         return subscription
 
-    async def request(self, method: str, params: dict[str, Any] | None = None) -> Any:
-        """Send one JSON-RPC request and await its result."""
+    async def request(
+        self,
+        method: str,
+        params: dict[str, Any] | None = None,
+        timeout_s: float | None = None,
+    ) -> Any:
+        """Send one request; a timeout abandons the in-flight call."""
         if self.transport is None or self._closed:
             raise TransportClosedError("client is closed")
+        limit = self.config.request_timeout_s if timeout_s is None else timeout_s
         try:
             return await asyncio.wait_for(
-                self.transport.request(method, params or {}),
-                self.config.request_timeout_s,
+                self.transport.request(method, params or {}), limit
             )
         except TimeoutError as exc:
-            raise RequestTimeoutError(f"{method} timed out") from exc
+            tail = " ".join(list(self.stderr_tail)[-2:])
+            raise RequestTimeoutError(
+                f"{method} timed out after {limit}s; abandoned"
+                + (f" ({tail})" if tail else "")
+            ) from exc
 
     def notify(self, method: str, params: dict[str, Any] | None = None) -> None:
         """Send a JSON-RPC notification."""
@@ -278,14 +325,14 @@ class HarnessClient:
         process = self.process
         if process is not None:
             with contextlib.suppress(asyncio.TimeoutError):
-                await asyncio.wait_for(process.wait(), self.config.process_wait_s)
+                await asyncio.wait_for(process.wait(), self.config.eof_grace_s)
             if process.returncode is None:
                 process.terminate()
                 with contextlib.suppress(asyncio.TimeoutError):
-                    await asyncio.wait_for(process.wait(), self.config.process_wait_s)
+                    await asyncio.wait_for(process.wait(), self.config.term_grace_s)
             if process.returncode is None:
                 process.kill()
-                await process.wait()
+                await asyncio.wait_for(process.wait(), self.config.kill_grace_s)
         if self._stderr_task is not None:
             self._stderr_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
