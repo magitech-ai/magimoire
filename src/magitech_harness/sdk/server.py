@@ -14,6 +14,7 @@ import contextlib
 import inspect
 import os
 import re
+import sys
 import time
 import uuid
 import zoneinfo
@@ -26,6 +27,7 @@ from magitech_harness.agent.cancellation import AbortError, AbortSignal
 from magitech_harness.commands.service import BUILTINS, resolve_command
 from magitech_harness.context.user_questions import Answer, UserQuestionError
 from magitech_harness.llm.message import create_user_message
+from magitech_harness.sdk.protocol import JsonRpcLineTransport
 from magitech_harness.session.events import EventType
 from magitech_harness.subagent.service import SubagentError
 
@@ -901,3 +903,33 @@ class SdkJsonRpcServer:
 
 
 name = "sdk-jsonrpc-server"
+
+
+async def apply(
+    ctx: Any,
+    config: dict[str, Any] | None = None,
+    *,
+    input: asyncio.StreamReader | None = None,
+    output: Any = None,
+) -> None:
+    """Mount the SDK JSON-RPC server on caller-owned stdio streams."""
+    config = config or {}
+    if input is None or output is None:
+        loop = asyncio.get_running_loop()
+        reader = asyncio.StreamReader()
+        protocol = asyncio.StreamReaderProtocol(reader)
+        await loop.connect_read_pipe(lambda: protocol, sys.stdin.buffer)
+        write_transport, write_protocol = await loop.connect_write_pipe(
+            asyncio.streams.FlowControlMixin, sys.stdout.buffer
+        )
+        input = reader
+        output = asyncio.StreamWriter(write_transport, write_protocol, reader, loop)
+    transport = JsonRpcLineTransport(input, output)
+    server = SdkJsonRpcServer(
+        ctx,
+        transport,
+        max_tokens_as_success=bool(config.get("maxTokensAsSuccess", False)),
+    )
+    transport.start()
+    ctx.provide("sdkServer", server)
+    ctx.effect(lambda: server.close, "sdk server: close")
