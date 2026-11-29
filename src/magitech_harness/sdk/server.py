@@ -379,6 +379,16 @@ class SdkJsonRpcServer:
                     "event": _event_wire(event),
                 },
             )
+            if event.type == EventType.SUBAGENT_DESCRIPTOR:
+                self.transport.notify(
+                    "subagent.started",
+                    {
+                        "parentSessionId": event.payload.get("parentSessionId"),
+                        "childSessionId": event.payload.get("sessionId"),
+                    },
+                )
+            elif event.type == EventType.SUBAGENT_END:
+                self.transport.notify("subagent.finished", dict(event.payload))
             if event.type == EventType.TURN_END and isinstance(session_id, str):
                 record = self._sessions.get(session_id)
                 failure = self._failures.get(session_id)
@@ -588,6 +598,18 @@ class SdkJsonRpcServer:
         if not isinstance(capabilities, dict):
             raise TypeError("capabilities must be an object")
         self.user_questions = capabilities.get("userQuestions") is True
+        llm = self.ctx.get("llm", None, strict=False)
+        if llm is None or not callable(getattr(llm, "resolve_call_config", None)):
+            raise ValueError("SDK route requires an LLM service with call resolution")
+        call_config: dict[str, Any] = {
+            "provider": self.provider,
+            "model": self.model,
+        }
+        if self.reasoning_effort is not None:
+            call_config["reasoningEffort"] = self.reasoning_effort
+        if self.max_tokens is not None:
+            call_config["maxTokens"] = self.max_tokens
+        await llm.resolve_call_config(call_config)
         loader = self.ctx.get("loader", None, strict=False)
         await_fn = getattr(loader, "await", None)
         if callable(await_fn):
@@ -602,7 +624,11 @@ class SdkJsonRpcServer:
             raise ValueError("initialize must complete before SDK requests")
 
     async def _session(
-        self, session_id: str, *, resume: bool = False
+        self,
+        session_id: str,
+        *,
+        resume: bool = False,
+        setup: Callable[[Any, Any], Any] | None = None,
     ) -> dict[str, Any]:
         self._require_initialized()
         existing = self._sessions.get(session_id)
@@ -630,12 +656,13 @@ class SdkJsonRpcServer:
                 "meta": {"cwd": self.cwd},
             }
             if resume:
-                handle = await self.ctx.agents.resume(
-                    {
-                        "resumeSessionId": session_id,
-                        "agentOptions": options["agentOptions"],
-                    }
-                )
+                resume_options: dict[str, Any] = {
+                    "resumeSessionId": session_id,
+                    "agentOptions": options["agentOptions"],
+                }
+                if setup is not None:
+                    resume_options["setup"] = setup
+                handle = await self.ctx.agents.resume(resume_options)
             else:
                 handle = await self.ctx.agents.create(options)
             agent = handle["agent"]
@@ -753,12 +780,25 @@ class SdkJsonRpcServer:
             raise ValueError("session/resume permissionMode must be a non-empty string")
         if session_id in self._sessions or session_id in self._creations:
             raise ValueError(f"session is already open: {session_id}")
-        handle = await self._session(session_id, resume=True)
+        sessions = self.ctx.get("sessions", None, strict=False)
+        persisted = sessions.read(session_id) if sessions is not None else None
+        header = getattr(persisted, "header", None)
+        if getattr(header, "origin", None) == "subagent":
+            raise ValueError("subagent-origin sessions cannot be resumed by the SDK")
+        setup: Callable[[Any, Any], Any] | None = None
         if present:
             service = self.ctx.get("permissionPresets", None, strict=False)
             if service is None:
                 raise ValueError("permission presets are unavailable")
-            service.set(handle["agent"].session, mode)
+            resolver = getattr(service, "resolve", None)
+            if callable(resolver):
+                resolver(mode)
+
+            def _setup(_runtime_ctx: Any, agent: Any) -> None:
+                service.set(agent.session, mode)
+
+            setup = _setup
+        await self._session(session_id, resume=True, setup=setup)
         return {}
 
     async def _handle_session_wait(self, params: dict[str, Any]) -> dict[str, Any]:

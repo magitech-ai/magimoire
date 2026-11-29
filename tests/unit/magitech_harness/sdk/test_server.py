@@ -54,14 +54,15 @@ class _Transport:
 async def _ctx(tmp_path: Path, turns: list[list[dict[str, Any]]] | None = None) -> Any:
     ctx = create_harness(storage_dir=tmp_path)
     await ctx.flush()
+    from magitech_harness.llm.service import MockLlmAdapter, MockLLMProvider
+
+    if not ctx.llm.providers:
+        ctx.llm.register_provider("mock", MockLLMProvider())
+    ctx.llm.register_adapter(["mock"], MockLlmAdapter())
     if turns is not None:
         script = tmp_path / "turns.json"
         script.write_text(json.dumps({"turns": turns}), encoding="utf-8")
         spec = load_script(script)
-        from magitech_harness.llm.service import MockLLMProvider
-
-        if not ctx.llm.providers:
-            ctx.llm.register_provider("mock", MockLLMProvider())
         ctx.llm.register_adapter([spec.provider], ScriptedLlmAdapter(spec))
     return ctx
 
@@ -481,6 +482,13 @@ async def test_model_selection_command_fallback_and_resume_override(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ctx = await _ctx(tmp_path, TEXT_TURNS)
+
+    async def _accept(config: dict[str, object]) -> dict[str, object]:
+        return config
+
+    monkeypatch.setattr(
+        object.__getattribute__(ctx.llm, "_svc"), "resolve_call_config", _accept
+    )
     transport = _Transport()
     server = SdkJsonRpcServer(ctx, transport)
     await _initialize(
@@ -503,7 +511,7 @@ async def test_model_selection_command_fallback_and_resume_override(
     assert missing["kind"] == "prompt"
 
     async def _fake_session(
-        _session_id: str, *, resume: bool = False
+        _session_id: str, *, resume: bool = False, setup: Any = None
     ) -> dict[str, Any]:
         return handle
 
@@ -560,6 +568,13 @@ async def test_remaining_lifecycle_and_bridge_branches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ctx = await _ctx(tmp_path, TEXT_TURNS)
+
+    async def _accept(config: dict[str, object]) -> dict[str, object]:
+        return config
+
+    monkeypatch.setattr(
+        object.__getattribute__(ctx.llm, "_svc"), "resolve_call_config", _accept
+    )
     transport = _Transport()
     server = SdkJsonRpcServer(ctx, transport)
     await _initialize(
@@ -1363,4 +1378,117 @@ async def test_shutdown_result_caching_and_lifo_teardown(tmp_path: Path) -> None
         await server.handle_request("shutdown", {})
     assert exits == [0]
     assert order == ["later-disposer", "disposer"]
+    await server.close()
+
+
+@pytest.mark.asyncio
+async def test_subagent_lifecycle_notifications(tmp_path: Path) -> None:
+    """SDK row 134: started/finished notifications mirror lifecycle events."""
+    ctx = await _ctx(tmp_path)
+    transport = _Transport()
+    server = SdkJsonRpcServer(ctx, transport)
+    session = ctx.sessions.create("subagent-notifications")
+    session.append(
+        "subagent/descriptor",
+        {"childId": "sub-1", "parentSessionId": "parent", "sessionId": "child"},
+    )
+    session.append(
+        "subagent/end",
+        {
+            "provider": "spawn",
+            "agentId": "sub-1",
+            "parentSessionId": "parent",
+            "childSessionId": "sub-1",
+            "status": "completed",
+            "stopReason": "completed",
+        },
+    )
+    started = [p for m, p in transport.notifications if m == "subagent.started"]
+    finished = [p for m, p in transport.notifications if m == "subagent.finished"]
+    assert started == [{"parentSessionId": "parent", "childSessionId": "child"}]
+    assert finished[0]["agentId"] == "sub-1"
+    assert finished[0]["stopReason"] == "completed"
+    await server.close()
+
+
+@pytest.mark.asyncio
+async def test_initialize_requires_llm_call_resolution(tmp_path: Path) -> None:
+    class _Ctx:
+        def on(self, *_args: Any, **_kwargs: Any) -> Any:
+            return lambda: None
+
+        def get(self, *_args: Any, **_kwargs: Any) -> Any:
+            return None
+
+    server = SdkJsonRpcServer(_Ctx(), _Transport())
+    with pytest.raises(ValueError, match="LLM service with call resolution"):
+        await _initialize(server)
+
+
+@pytest.mark.asyncio
+async def test_resume_setup_and_subagent_origin_fence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = await _ctx(tmp_path)
+    server = SdkJsonRpcServer(ctx, _Transport())
+    await _initialize(server)
+    ctx.sessions.create("resume-target")
+
+    class _Perms:
+        def __init__(self) -> None:
+            self.calls: list[tuple[Any, str]] = []
+
+        def resolve(self, _mode: str) -> None:
+            return None
+
+        def set(self, session: Any, mode: str) -> None:
+            self.calls.append((session, mode))
+
+    perms = _Perms()
+    original_get = ctx.get
+    monkeypatch.setattr(
+        ctx,
+        "get",
+        lambda key, *a, **k: (
+            perms if key == "permissionPresets" else original_get(key, *a, **k)
+        ),
+    )
+
+    captured: dict[str, Any] = {}
+
+    async def _resume(options: dict[str, Any]) -> dict[str, Any]:
+        captured.update(options)
+        return {
+            "agent": SimpleNamespace(
+                session=SimpleNamespace(id="resume-target"), dispose=lambda: None
+            ),
+            "dispose": lambda: None,
+        }
+
+    monkeypatch.setattr(object.__getattribute__(ctx.agents, "_svc"), "resume", _resume)
+    await server.handle_request(
+        "session/resume", {"sessionId": "resume-target", "permissionMode": "preset"}
+    )
+    assert "setup" in captured
+    child = SimpleNamespace(session=SimpleNamespace(id="resume-target"))
+    captured["setup"](None, child)
+    assert perms.calls == [(child.session, "preset")]
+
+    class _OriginSession:
+        header = SimpleNamespace(origin="subagent")
+
+    original_get_2 = ctx.get
+    monkeypatch.setattr(
+        ctx,
+        "get",
+        lambda key, *a, **k: (
+            SimpleNamespace(read=lambda _id: _OriginSession())
+            if key == "sessions"
+            else original_get_2(key, *a, **k)
+        ),
+    )
+    with pytest.raises(ValueError, match="subagent-origin sessions"):
+        await server.handle_request(
+            "session/resume", {"sessionId": "foreign-child", "permissionMode": "preset"}
+        )
     await server.close()

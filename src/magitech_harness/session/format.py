@@ -447,6 +447,17 @@ RELEASED_V0_EVENT_DISPOSITIONS: dict[str, _PayloadDisposition] = {
     ),
     "step/end": _disp(["turn", "step"]),
     "step/start": _disp(["turn", "step"]),
+    "subagent/end": _disp(
+        [
+            "provider",
+            "agentId",
+            "parentSessionId",
+            "childSessionId",
+            "status",
+            "stopReason",
+        ],
+        ["lastAssistantMessage"],
+    ),
     "subagent/descriptor": _disp(
         ["version", "provider"],
         [
@@ -568,6 +579,7 @@ RELEASED_V3_EVENT_TYPES: frozenset[str] = frozenset(
         "step/start",
         "subagent/catalog",
         "subagent/descriptor",
+        "subagent/end",
         "subagent/model-selection-policy",
         "system/message",
         "team/member",

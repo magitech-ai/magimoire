@@ -61,6 +61,9 @@ class _Member:
     state: str = "running"
     label: str = ""
     session_id: str | None = None
+    provider: str = ""
+    parent_session_id: str | None = None
+    end_emitted: bool = False
 
 
 @dataclass
@@ -158,6 +161,8 @@ class SubagentService(Service):
         # interruption reach the actual child.
         child_id = record.subagent_id
         member = _Member(
+            provider=provider,
+            parent_session_id=getattr(session, "id", None),
             child_id=child_id,
             name=name,
             parent_id=parent_id,
@@ -178,6 +183,7 @@ class SubagentService(Service):
                     "depth": depth,
                     "label": spec.role,
                     "sessionId": record.session_id,
+                    "parentSessionId": getattr(session, "id", None),
                 },
             )
             session.append(
@@ -224,7 +230,27 @@ class SubagentService(Service):
             if state is None:
                 continue
             value = getattr(state, "value", state)
+            previous = member.state
             member.state = terminal.get(value, "running")
+            if (
+                member.state != "running"
+                and previous == "running"
+                and not member.end_emitted
+            ):
+                member.end_emitted = True
+                self._log_event(
+                    "subagent/end",
+                    {
+                        "provider": member.provider,
+                        "agentId": member.child_id,
+                        "parentSessionId": member.parent_session_id,
+                        "childSessionId": member.child_id,
+                        "status": "completed"
+                        if member.state == "completed"
+                        else "failed",
+                        "stopReason": value,
+                    },
+                )
 
     def _member_by_session(self, session_id: Any) -> _Member | None:
         """Resolve a caller session id to its member row, if any."""
@@ -292,9 +318,51 @@ class SubagentService(Service):
             await asyncio.gather(*waits, return_exceptions=True)
 
     def root_of(self, caller: Any) -> Any:
-        """The root agent of the caller's tree (the caller when no parent)."""
-        del caller
-        return ROOT_AGENT_NAME
+        """The live root Agent of the caller's subagent tree.
+
+        A caller that is not a registered child is itself the root. For a
+        child, the topmost ancestor's live Agent is resolved through the
+        registry; a missing root is an authorization failure so SDK ownership
+        checks fail closed rather than granting implicit root access.
+        """
+        agent_id = getattr(caller, "id", None)
+        member = self._members.get(agent_id) if isinstance(agent_id, str) else None
+        if member is None:
+            return caller
+        agents = self.ctx.get("agents", None, strict=False)
+        if agents is None or member.parent_id in (None, ROOT_AGENT_NAME):
+            raise SubagentError(
+                "root agent is not live in this registry", "UNAUTHORIZED"
+            )
+        seen: set[str] = set()
+        current = member
+        while current.parent_id and current.parent_id != ROOT_AGENT_NAME:
+            parent = next(
+                (
+                    row
+                    for row in self._members.values()
+                    if row.child_id == current.parent_id
+                ),
+                None,
+            )
+            if parent is None or parent.child_id in seen:
+                break
+            seen.add(parent.child_id)
+            current = parent
+        root = (
+            agents.get(current.parent_id)
+            if current.parent_id and current.parent_id != ROOT_AGENT_NAME
+            else None
+        )
+        if root is None:
+            root = agents.get(current.child_id)
+        if root is None and current.session_id is not None:
+            root = agents.get(current.session_id)
+        if root is None:
+            raise SubagentError(
+                "root agent is not live in this registry", "UNAUTHORIZED"
+            )
+        return root
 
     def names_of(self, agent: Any) -> dict[str, str | None]:
         """Return ``self`` and ``parent`` names for one live agent."""

@@ -34,10 +34,10 @@ def test_event_type_covers_known_session_event_types() -> None:
 
 
 def test_registry_is_exactly_64_types() -> None:
-    """Verifies the canonical inventory is exactly 64 types."""
-    assert len(KNOWN_SESSION_EVENT_TYPES) == 64
+    """Verifies the canonical inventory is the pinned 64 types plus subagent/end."""
+    assert len(KNOWN_SESSION_EVENT_TYPES) == 65
     assert len(CORE_EVENT_TYPES) == 14
-    assert len({member.value for member in EventType}) == 64
+    assert len({member.value for member in EventType}) == 65
     assert {member.value for member in EventType} == KNOWN_SESSION_EVENT_TYPES
     assert FORMAT_KNOWN_TYPES == KNOWN_SESSION_EVENT_TYPES
     assert EventType.TEAM_MODE.value == "team/mode"
@@ -45,9 +45,9 @@ def test_registry_is_exactly_64_types() -> None:
 
 
 def test_registry_reproduces_the_owner_merge() -> None:
-    """Verifies the registry is the core 14 plus 50 owner-merged types."""
+    """Verifies the registry is the core 14 plus 51 owner-merged types."""
     owner_types = set().union(*OWNER_EVENT_TYPES.values())
-    assert len(owner_types) == 50
+    assert len(owner_types) == 51
     assert owner_types.isdisjoint(CORE_EVENT_TYPES)
     assert owner_types | CORE_EVENT_TYPES == KNOWN_SESSION_EVENT_TYPES
     # Spot-check provenance of a few merged types.

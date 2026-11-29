@@ -418,7 +418,7 @@ def test_root_of_and_log_event_with_active_session(tmp_path: Any) -> None:
 
     ctx = create_harness(storage_dir=tmp_path / "active")
     service = SubagentService(ctx)
-    assert service.root_of(None) == ROOT_AGENT_NAME
+    assert service.root_of(None) is None
 
     sessions: SessionService = ctx.sessions
     session = sessions.create("active-session")

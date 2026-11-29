@@ -75,7 +75,7 @@ OWNER_EVENT_TYPES: dict[str, tuple[str, ...]] = {
     "schedule/schedule": ("schedule/change",),
     "session/session-log": ("session-log-deepseek/delivery-accepted",),
     "session/session-title": ("session/title", "session/title-llm-request"),
-    "subagent/subagent": ("subagent/catalog", "subagent/descriptor"),
+    "subagent/subagent": ("subagent/catalog", "subagent/descriptor", "subagent/end"),
     "subagent/tool-subagent": ("subagent/model-selection-policy",),
     "experimental/agent-team": (
         "team/member",
@@ -183,6 +183,7 @@ class EventType(str, Enum):
     SESSION_TITLE_LLM_REQUEST = "session/title-llm-request"
     SUBAGENT_CATALOG = "subagent/catalog"
     SUBAGENT_DESCRIPTOR = "subagent/descriptor"
+    SUBAGENT_END = "subagent/end"
     SUBAGENT_MODEL_SELECTION_POLICY = "subagent/model-selection-policy"
     SYSTEM_MESSAGE = "system/message"
     TEAM_MEMBER = "team/member"
