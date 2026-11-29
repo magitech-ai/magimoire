@@ -259,7 +259,7 @@ until it has a Python implementation and a behavioral-equivalence probe.
 | 144 | Remote settings persistence | `packages/api/settings-controller/src/` | magitech-harness | NONE | MISSING | `settings/get/set` hold host-local state rather than the four-tier `ctx.layers` resolution, redaction and credential references; probe when implemented |
 | 145 | Remote terminal lifecycle | `packages/api/terminal-controller/src/` | magitech-harness | NONE | MISSING | `terminal/open` reports the shell but does not own a PTY, bounded screen recovery or reconnect; probe when implemented |
 | 146 | Remote workspace paging | `packages/api/workspace-files/src/` | magitech-harness | `src/magitech_harness/remote/controllers.py` | DONE | `workspace/read` returns a 1-based line window with `lines`/`eof`, bounded `limit` and a pre-read byte cap; `workspace/changes` reads the harness session-event change log since a sequence for an owner principal. These are Python-native substitutions for the pinned TS service; dsh's path-keyed `fs/observed` feed is tracked separately at row 162. Probe: `tests/unit/magitech_harness/remote/test_advanced_controllers.py` with pinned `advanced.json` |
-| 147 | SDK client advanced transport | `packages/sdk/client/src/client.ts`, `dispose.ts` | magitech-harness | NONE | MISSING | Notification lineage filtering, requested-timeout abandonment semantics and the full SIGTERM/SIGKILL grace ladder are simplified by row 106; probe when implemented |
+| 147 | SDK client advanced transport | `packages/sdk/client/src/client.ts`, `dispose.ts` | magitech-harness | `src/magitech_harness/sdk/client.py` | DONE | `subscribe_session_tree` filters notifications by live `subagent.started` lineage; requests accept per-call timeouts and abandon late responses with stderr context; close runs an EOF -> SIGTERM -> SIGKILL grace ladder with bounded waits. Probe: `tests/unit/magitech_harness/sdk/test_client_fidelity.py` |
 | 148 | SDK app full composition | `packages/bundle/sdk-app/cordis.patch.yml` | magitech-harness | NONE | MISSING | Desktop context, office kit, plugin recommendations, schedule and workspace dependency rows from the dsh sdk-app patch are not mounted by row 107; probe when implemented |
 | 149 | SDK minimal standalone tree | `packages/bundle/sdk-minimal/cordis.patch.yml` | magitech-harness | NONE | MISSING | Row 108 overlays the shipped base bundle rather than declaring the complete standalone component tree with one adapter and persistent shell; probe when implemented |
 | 150 | Native runtime carrier | `python/sdk-runtime/src/` | magitech-harness | NONE | MISSING | Platform executable, sidecars, manifest identity checks and download staging are not packaged; row 110 resolves a Python module subprocess instead; probe when implemented |
@@ -351,11 +351,11 @@ registrations remain.
 
 - Phase 0 covers the 101 base-bundle rows; Phase 1 adds 60 application and non-base rows. The tool
   inventory records model-facing names separately. Current verdict counts across the whole ledger:
-  154 DONE, 17 PARTIAL, 17 MISSING, 0 DIVERGED, 2 OUT OF SCOPE.
+  155 DONE, 17 PARTIAL, 16 MISSING, 0 DIVERGED, 2 OUT OF SCOPE.
 - Phase 0: rows 9–12 are accepted substitutions (PARTIAL); rows 76–78 are DONE with probes; row 96
   is in scope for the gate and MISSING; the marketplace-phase DeepSeek rows are PARTIAL with a named acceptor.
 - Phase 1: rows 102–127 are DONE with executable probes (launcher, headless, SDK wire/server/client/
-  bundles/runtime, controllers, ACP, PTC/workflow, Web/Desktop and SDK/remote/ACP fidelity); 15 rows are
+  bundles/runtime, controllers, ACP, PTC/workflow, Web/Desktop and SDK/remote/ACP fidelity); 14 rows are
   MISSING and in scope; rows 128–131 are deferred; rows 132–133 are explicit exclusions.
 - Tier 1 model-facing tools: every in-scope name is DONE with a probe except `run_code`, which is
   MISSING pending the PTC executor (row 161).
