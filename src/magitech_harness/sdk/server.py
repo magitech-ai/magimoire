@@ -27,6 +27,7 @@ from magitech_harness.agent.cancellation import AbortError, AbortSignal
 from magitech_harness.commands.service import BUILTINS, resolve_command
 from magitech_harness.context.user_questions import Answer, UserQuestionError
 from magitech_harness.llm.message import create_user_message
+from magitech_harness.sdk.process_events import RuntimeObservation
 from magitech_harness.sdk.protocol import JsonRpcLineTransport
 from magitech_harness.session.events import EventType
 from magitech_harness.subagent.service import SubagentError
@@ -360,6 +361,8 @@ class SdkJsonRpcServer:
         self._exit_task: asyncio.Future[None] | None = None
         self._event_stop: Callable[[], None] | None = None
         self._lifetime = AbortSignal()
+        self.observation = RuntimeObservation()
+        self._lifetime.on_abort(lambda: self.observation.note("lifetime aborted"))
         self._failures: dict[str, dict[str, Any]] = {}
         self._pending_questions: dict[str, str] = {}
         self._command_tasks: set[asyncio.Task[Any]] = set()
@@ -403,13 +406,15 @@ class SdkJsonRpcServer:
 
         self._event_stop = self.ctx.on("session/event", _on_session_event)
 
-        async def _approval(payload: dict[str, Any]) -> str:
+        async def _approval(
+            payload: dict[str, Any], next_fn: Callable[..., Any] | None = None
+        ) -> str:
             if not self.approval_requests:
-                return "unavailable"
+                return await next_fn(payload) if next_fn else "unavailable"
             agent = payload.get("agent")
             session_id = getattr(getattr(agent, "session", None), "id", None)
             if not self._owns_agent(agent):
-                return "unavailable"
+                return await next_fn(payload) if next_fn else "unavailable"
             request = {
                 "sessionId": session_id,
                 "toolName": payload.get("toolName"),
@@ -470,14 +475,22 @@ class SdkJsonRpcServer:
         service = self.ctx.get("userQuestions", None, strict=False)
         if service is not None:
 
-            async def _answer(pending: Any, signal: AbortSignal | None) -> list[Answer]:
+            async def _answer(
+                pending: Any,
+                signal: AbortSignal | None,
+                next_answerer: Callable[..., Any] | None = None,
+            ) -> list[Answer]:
                 if not self.user_questions:
+                    if next_answerer is not None:
+                        return cast(list[Answer], await next_answerer(pending, signal))
                     raise UserQuestionError("no SDK answerer", "NO_PROVIDER")
                 candidate = getattr(pending, "agent", None)
                 session_id = getattr(getattr(pending, "session", None), "id", "")
                 if session_id not in self._sessions or (
                     candidate is not None and not self._owns_agent(candidate)
                 ):
+                    if next_answerer is not None:
+                        return cast(list[Answer], await next_answerer(pending, signal))
                     raise UserQuestionError(
                         "question from a foreign session", "NO_PROVIDER"
                     )
@@ -523,7 +536,8 @@ class SdkJsonRpcServer:
         agent = handle["agent"]
         if agents is None or agents.get(agent.id) is not agent:
             raise ValueError(
-                f"session agent was disposed outside the server: {session_id}"
+                f"session agent was disposed outside the server: "
+                f"{self.observation.context(session_id)}"
             )
 
     def _owns_agent(self, agent: Any) -> bool:
@@ -869,6 +883,7 @@ class SdkJsonRpcServer:
 
     async def _handle_shutdown(self, _params: dict[str, Any]) -> dict[str, Any]:
         if self._shutdown_task is None:
+            self.observation.begin_unload("shutdown")
             self.shutting_down = True
             self._shutdown_task = asyncio.get_running_loop().create_future()
 
@@ -882,11 +897,26 @@ class SdkJsonRpcServer:
             asyncio.create_task(_shutdown())
         return await self._shutdown_task
 
+    async def _drain_inflight(self) -> None:
+        """Await in-flight session creations, command tasks and descendants."""
+        pending = list(self._creations.values())
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        commands = list(self._command_tasks)
+        if commands:
+            await asyncio.gather(*commands, return_exceptions=True)
+        subagents = self.ctx.get("subagents", None, strict=False)
+        waiter = getattr(subagents, "wait_for_tree_work", None)
+        if callable(waiter):
+            for handle in list(self._sessions.values()):
+                await waiter(handle["agent"])
+
     async def dispose_and_exit(self) -> None:
         """Flush the response, release owned agents, then exit 0 once."""
         if self._exit_task is not None:
             return await self._exit_task
         self.shutting_down = True
+        self.observation.note("dispose_and_exit")
         self._exit_task = asyncio.get_running_loop().create_future()
         exit_future = self._exit_task
 
@@ -917,6 +947,7 @@ class SdkJsonRpcServer:
             await _guard(
                 lambda: self._lifetime.abort(RuntimeError("SDK server shutting down"))
             )
+            await _guard(self._drain_inflight)
             for handle in list(self._sessions.values()):
                 await _guard(handle["dispose"])
             self._sessions.clear()
