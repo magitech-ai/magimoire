@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from types import SimpleNamespace
 from typing import Any
 
@@ -185,3 +186,92 @@ async def test_sdk_answerer_delegates_when_disabled_or_foreign(tmp_path: Any) ->
         "id": "q1",
         "selected": ["Yes"],
     }
+
+
+def test_runtime_observer_installs_and_observes() -> None:
+    from magitech_harness.sdk.process_events import RuntimeObserver
+
+    class _Signals:
+        SIGTERM = "SIGTERM"
+        SIGINT = "SIGINT"
+
+        def __init__(self) -> None:
+            self.handlers: dict[str, Any] = {}
+            self.calls: list[str] = []
+
+        def getsignal(self, number: str) -> Any:
+            return self.handlers.get(number, None)
+
+        def signal(self, number: str, handler: Any) -> None:
+            self.handlers[number] = handler
+            self.calls.append(number)
+
+    signals = _Signals()
+    called: list[str] = []
+
+    def _previous(_number: Any, _frame: Any) -> None:
+        called.append("previous")
+
+    def _previous_hook(*_args: Any) -> None:
+        called.append("hook")
+
+    signals.handlers["SIGTERM"] = _previous
+    signals.handlers["SIGINT"] = _previous
+    observation = RuntimeObservation(clock=lambda: 1.0)
+    observer = RuntimeObserver(observation, signals=signals, excepthook=_previous_hook)
+    observer.install()
+    assert signals.calls == ["SIGTERM", "SIGINT"]
+    signals.handlers["SIGTERM"]("SIGTERM", None)
+    assert observation.last_event is not None
+    assert observation.last_event.description == "SIGTERM"
+    assert called == ["previous"]
+
+    sys.excepthook(ValueError, ValueError("boom"), None)
+    assert observation.last_event is not None
+    assert observation.last_event.description == "uncaught exception: boom"
+    assert "hook" in called
+
+    observer.observe_stdin_end()
+    assert observation.last_event is not None
+    assert observation.last_event.description == "stdin closed"
+
+    observer.close()
+    assert signals.handlers["SIGTERM"] is _previous
+
+    class _NoSignals:
+        SIGTERM = "SIGTERM"
+
+        def __init__(self) -> None:
+            self.handler: Any = None
+
+        def getsignal(self, _number: Any) -> Any:
+            return None
+
+        def signal(self, _number: Any, _handler: Any) -> None:
+            self.handler = _handler
+
+    no_signals = _NoSignals()
+    missing = RuntimeObserver(
+        RuntimeObservation(), signals=no_signals, excepthook=_previous_hook
+    )
+    missing.install()
+    assert no_signals.handler is not None
+    no_signals.handler("SIGTERM", None)
+    missing.close()
+    missing.close()
+
+
+@pytest.mark.asyncio
+async def test_transport_input_end_callback() -> None:
+    from magitech_harness.sdk.protocol import JsonRpcLineTransport
+
+    reader = asyncio.StreamReader()
+    writer = SimpleNamespace(write=lambda _data: None, drain=lambda: asyncio.sleep(0))
+    transport = JsonRpcLineTransport(reader, writer)  # type: ignore[arg-type]
+    seen: list[str] = []
+    transport.on_input_end(lambda: seen.append("closed"))
+    transport.start()
+    reader.feed_eof()
+    await asyncio.sleep(0)
+    assert seen == ["closed"]
+    await transport.close()

@@ -7,6 +7,8 @@ errors raised when a retained agent is no longer live.
 
 from __future__ import annotations
 
+import signal
+import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -70,3 +72,69 @@ class RuntimeObservation:
         if self.unload_origin is not None:
             parts.append(f"unload origin {self.unload_origin!r}")
         return "; ".join(parts)
+
+
+class RuntimeObserver:
+    """Installs process-level observers that feed one RuntimeObservation.
+
+    dsh observes SIGTERM, SIGINT, uncaught exceptions and stdin end without
+    replacing the owner's handling. The Python port chains previous handlers
+    and restores them on ``close``.
+    """
+
+    def __init__(
+        self,
+        observation: RuntimeObservation,
+        *,
+        signals: Any = signal,
+        excepthook: Any = None,
+    ) -> None:
+        self.observation = observation
+        self.signals = signals
+        self._excepthook = excepthook or sys.excepthook
+        self._handlers: dict[Any, Any] = {}
+        self._hook_installed = False
+
+    def install(self) -> None:
+        """Observe termination signals and uncaught exceptions."""
+        for name in ("SIGTERM", "SIGINT"):
+            number = getattr(self.signals, name, None)
+            if number is None:
+                continue
+            previous = self.signals.getsignal(number)
+
+            def _handler(
+                signum: Any, frame: Any, _previous: Any = previous, _name: str = name
+            ) -> None:
+                self.observation.note(_name)
+                if callable(_previous):
+                    _previous(signum, frame)
+
+            try:
+                self.signals.signal(number, _handler)
+            except (ValueError, OSError):  # pragma: no cover - non-main thread
+                continue
+            self._handlers[number] = previous
+
+        def _hook(kind: Any, value: Any, traceback: Any) -> None:
+            self.observation.failure("uncaught exception", value)
+            self._excepthook(kind, value, traceback)
+
+        sys.excepthook = _hook
+        self._hook_installed = True
+
+    def close(self) -> None:
+        """Restore every previously installed handler."""
+        for number, previous in self._handlers.items():
+            try:
+                self.signals.signal(number, previous)
+            except (ValueError, OSError):  # pragma: no cover - non-main thread
+                pass
+        self._handlers.clear()
+        if self._hook_installed:
+            sys.excepthook = self._excepthook
+            self._hook_installed = False
+
+    def observe_stdin_end(self) -> None:
+        """Record the protocol input reaching end-of-stream."""
+        self.observation.note("stdin closed")

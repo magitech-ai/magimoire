@@ -27,7 +27,7 @@ from magitech_harness.agent.cancellation import AbortError, AbortSignal
 from magitech_harness.commands.service import BUILTINS, resolve_command
 from magitech_harness.context.user_questions import Answer, UserQuestionError
 from magitech_harness.llm.message import create_user_message
-from magitech_harness.sdk.process_events import RuntimeObservation
+from magitech_harness.sdk.process_events import RuntimeObservation, RuntimeObserver
 from magitech_harness.sdk.protocol import JsonRpcLineTransport
 from magitech_harness.session.events import EventType
 from magitech_harness.subagent.service import SubagentError
@@ -1006,6 +1006,10 @@ async def apply(
         transport,
         max_tokens_as_success=bool(config.get("maxTokensAsSuccess", False)),
     )
+    observer = RuntimeObserver(server.observation)
+    observer.install()
+    transport.on_input_end(observer.observe_stdin_end)
+    ctx.effect(lambda: observer.close, "sdk process events")
     transport.start()
     ctx.provide("sdkServer", server)
     ctx.effect(lambda: server.close, "sdk server: close")
