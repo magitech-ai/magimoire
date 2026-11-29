@@ -144,6 +144,7 @@ async def mount_servers(
     servers: Any,
     cwd: str,
     on_mount: Any = None,
+    session_id: str = "",
 ) -> list[dict[str, Any]]:
     """Resolve and mount all declarations into the caller's Agent scope."""
     configs = resolve_configs(servers, cwd)
@@ -153,7 +154,11 @@ async def mount_servers(
     if mount is not None:
         registrar = getattr(mount, "mount_client", mount)
         for config in configs:
-            result = registrar(config)
+            result = (
+                registrar(config, session_id)
+                if registrar is not mount
+                else registrar(config)
+            )
             if hasattr(result, "__await__"):
                 await result
     return configs

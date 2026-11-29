@@ -237,9 +237,9 @@ async def test_mount_seam_fail_closed_and_teardown(tmp_path: Path) -> None:
         },
     )
     clients = ctx.get("mcpClient", None, strict=False)
-    assert "one" in clients.mounted
+    assert (created["sessionId"], "one") in clients.mounted
     await server.dispatch("session/close", {"sessionId": created["sessionId"]})
-    assert "one" not in clients.mounted
+    assert (created["sessionId"], "one") not in clients.mounted
     assert clients.dispose("one") is False
 
 
@@ -249,9 +249,13 @@ def test_mcp_client_registry_duplicate() -> None:
 
     service = McpClientService(Context())
     config = {"serverName": "one"}
-    assert service.mount_client(config) == config
+    assert service.mount_client(config, "s1") == config
+    assert service.mount_client(config, "s2") == config
     with pytest.raises(ValueError, match="duplicate mounted server"):
-        service.mount_client(config)
+        service.mount_client(config, "s1")
+    assert service.dispose("one", "s1") is True
+    assert service.dispose("one", "s1") is False
+    assert ("s2", "one") in service.mounted
 
 
 @pytest.mark.asyncio
@@ -299,3 +303,45 @@ async def test_close_without_mcp_seam(tmp_path: Path, monkeypatch: Any) -> None:
         await server.dispatch("session/close", {"sessionId": created["sessionId"]})
         == {}
     )
+
+
+@pytest.mark.asyncio
+async def test_mount_teardown_on_agent_failure(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    from magitech_harness import create_harness
+
+    ctx = create_harness(storage_dir=tmp_path)
+    await ctx.flush()
+    ctx.llm.register_provider("mock", MockLLMProvider())
+    ctx.llm.register_adapter(["mock"], MockLlmAdapter())
+    transport = JsonRpcLineTransport(asyncio.StreamReader(), _Writer())  # type: ignore[arg-type]
+    server = AcpServer(ctx, transport, {"provider": "mock", "model": "mock"})
+
+    async def _fail(*_a: Any, **_k: Any) -> Any:
+        raise RuntimeError("spawn failed")
+
+    monkeypatch.setattr(server, "_new_agent", _fail)
+    with pytest.raises(RuntimeError, match="spawn failed"):
+        await server.dispatch(
+            "session/new",
+            {
+                "cwd": str(tmp_path),
+                "mcpServers": [{"name": "one", "command": "/usr/bin/one"}],
+            },
+        )
+    clients = ctx.get("mcpClient", None, strict=False)
+    assert clients.mounted == {}
+
+    agents = ctx.get("agents", None, strict=False)
+    monkeypatch.setattr(agents, "resume", _fail)
+    with pytest.raises(RuntimeError, match="spawn failed"):
+        await server.dispatch(
+            "session/resume",
+            {
+                "sessionId": "stale",
+                "mcpServers": [{"name": "one", "command": "/usr/bin/one"}],
+            },
+        )
+    assert clients.mounted == {}
+    assert "stale" not in server._mcp

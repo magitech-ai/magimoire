@@ -210,6 +210,14 @@ class AcpServer:
         finally:
             self.activating.discard(session_id)
 
+    def _dispose_mcp(self, session_id: str) -> None:
+        """Dispose all MCP mounts owned by one session."""
+        for config in self._mcp.pop(session_id, []):
+            clients = self.ctx.get("mcpClient", None, strict=False)
+            dispose = getattr(clients, "dispose", None)
+            if callable(dispose):
+                dispose(str(config.get("serverName", "")), session_id)
+
     async def session_new(self, params: dict[str, Any]) -> dict[str, Any]:
         cwd = _require_string(params, "cwd")
         if params.get("additionalDirectories"):
@@ -219,9 +227,13 @@ class AcpServer:
         session_id = f"acp-{uuid.uuid4().hex}"
         self._models[session_id] = str(self.config.get("model", ""))
         self._mcp[session_id] = await mount_servers(
-            self.ctx, params.get("mcpServers"), path
+            self.ctx, params.get("mcpServers"), path, session_id=session_id
         )
-        await self._new_agent(session_id, path)
+        try:
+            await self._new_agent(session_id, path)
+        except BaseException:
+            self._dispose_mcp(session_id)
+            raise
         return {"sessionId": session_id, "configOptions": self._options(session_id)}
 
     async def session_list(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -311,14 +323,21 @@ class AcpServer:
         self.activating.add(session_id)
         try:
             self._mcp[session_id] = await mount_servers(
-                self.ctx, params.get("mcpServers"), str(Path.cwd())
+                self.ctx,
+                params.get("mcpServers"),
+                str(Path.cwd()),
+                session_id=session_id,
             )
-            handle = await agents.resume(
-                {
-                    "resumeSessionId": session_id,
-                    "agentOptions": self._agent_options(session_id),
-                }
-            )
+            try:
+                handle = await agents.resume(
+                    {
+                        "resumeSessionId": session_id,
+                        "agentOptions": self._agent_options(session_id),
+                    }
+                )
+            except BaseException:
+                self._dispose_mcp(session_id)
+                raise
             self.sessions[session_id] = handle
         finally:
             self.activating.discard(session_id)
@@ -335,11 +354,7 @@ class AcpServer:
             await result
         self.ctx.sessions.close(session_id)
         self._prompts.discard(session_id)
-        for config in self._mcp.pop(session_id, []):
-            clients = self.ctx.get("mcpClient", None, strict=False)
-            dispose = getattr(clients, "dispose", None)
-            if callable(dispose):
-                dispose(str(config.get("serverName", "")))
+        self._dispose_mcp(session_id)
         return {}
 
     async def set_config_option(self, params: dict[str, Any]) -> dict[str, Any]:

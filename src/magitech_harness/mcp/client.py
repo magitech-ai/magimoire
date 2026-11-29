@@ -16,23 +16,26 @@ class McpClientService(Service):
 
     def __init__(self, ctx: Context) -> None:
         super().__init__(ctx, "mcpClient")
-        self._mounts: dict[str, dict[str, Any]] = {}
+        self._mounts: dict[tuple[str, str], dict[str, Any]] = {}
 
     @property
     def mounted(self) -> dict[str, dict[str, Any]]:
         return dict(self._mounts)
 
-    def mount_client(self, config: dict[str, Any]) -> dict[str, Any]:
-        """Mount one validated client config under its stable server name."""
+    def mount_client(
+        self, config: dict[str, Any], session_id: str = ""
+    ) -> dict[str, Any]:
+        """Mount one client config in the scope of a single session."""
         name = str(config["serverName"])
-        if name in self._mounts:
+        key = (session_id, name)
+        if key in self._mounts:
             raise ValueError(f"MCP_CONFIG: duplicate mounted server {name}")
-        self._mounts[name] = dict(config)
-        return self._mounts[name]
+        self._mounts[key] = dict(config)
+        return self._mounts[key]
 
-    def dispose(self, server_name: str) -> bool:
-        """Dispose one mounted client; idempotent."""
-        return self._mounts.pop(server_name, None) is not None
+    def dispose(self, server_name: str, session_id: str = "") -> bool:
+        """Dispose one session-scoped mounted client; idempotent."""
+        return self._mounts.pop((session_id, server_name), None) is not None
 
 
 def apply(ctx: Context) -> None:
