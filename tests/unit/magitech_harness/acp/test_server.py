@@ -329,6 +329,7 @@ async def test_apply_default_streams(
     with _open("rb") as stdin_file, _open("wb") as stdout_file:
         monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=stdin_file))
         monkeypatch.setattr(sys, "stdout", SimpleNamespace(buffer=stdout_file))
+        monkeypatch.setattr(sys, "argv", ["mth"])
         await acp_apply(ctx)
         server = ctx.get("acpServer", None, strict=False)
         assert server is not None

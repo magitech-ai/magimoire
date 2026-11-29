@@ -267,8 +267,8 @@ until it has a Python implementation and a behavioral-equivalence probe.
 | 152 | ACP permission requests | `packages/acp/acp/src/index.ts` | magitech-harness | `src/magitech_harness/acp/server.py` | DONE | Approval requests with a callId bridge to `session/request_permission` (allow-once/reject-once/cancelled; unknown -> rejected) and delegate to the next composed answerer when unowned or without a callId. Probe: `tests/unit/magitech_harness/acp/test_acp_fidelity.py`, `test_acp_review_edges.py` |
 | 153 | ACP paging and config topology | `packages/acp/acp/src/index.ts`, `model-control.ts` | magitech-harness | `src/magitech_harness/acp/server.py` | DONE | `session/list` sorts newest-first and uses opaque keyset cursors with canonical validation; `session/set_config_option` emits `session/config_option_update`. Probe: `tests/unit/magitech_harness/acp/test_acp_fidelity.py`, `test_acp_review_edges.py` |
 | 154 | ACP image prompt admission | `packages/acp/acp/src/content.ts` | magitech-harness | `src/magitech_harness/acp/server.py`, `acp/protocol.py`, `attachments/service.py` | DONE | Image capability is gated on a composed attachment store; prompts admit only canonical base64 with supported mime types and persist images as durable attachment references. Probe: `tests/unit/magitech_harness/acp/test_acp_fidelity.py`, `test_acp_review_edges.py` |
-| 155 | ACP app startup lifecycle | `packages/bundle/acp-app/` | magitech-harness | NONE | MISSING | Row 112 has no `--help` command gate, persona override or bounded stdin-EOF exit; probe when implemented |
-| 156 | ACP quiescence and descendants | `packages/acp/acp/src/session.ts` | magitech-harness | NONE | MISSING | Row 111 prompt/close do not drain subagent descendants or ordered output updates before settlement, and prompt stop reasons use the prompted interval rather than a fully correlated inflight-turn record; probe when implemented |
+| 155 | ACP app startup lifecycle | `packages/bundle/acp-app/` | magitech-harness | `src/magitech_harness/acp/startup.py`, `acp/server.py` | DONE | Startup is parsed before stdio is claimed: `--help` exits without a transport, persona override is applied from argv or declarative config, and stdin EOF triggers bounded close with exit handoff. Probe: `tests/unit/magitech_harness/acp/test_acp_fidelity_rows2.py` |
+| 156 | ACP quiescence and descendants | `packages/acp/acp/src/session.ts` | magitech-harness | `src/magitech_harness/acp/server.py`, `subagent/service.py` | DONE | Prompt awaits bounded tree quiescence, close disposes owned descendants child-first, and the stop reason is correlated to the prompted turn with absent reasons mapped to cancelled. Probes: `tests/unit/magitech_harness/acp/test_acp_fidelity_rows2.py`, `tests/unit/magitech_harness/subagent/test_sdk_fidelity.py` |
 | 157 | PTC sandbox confinement | `packages/ptc-runtime/ptc-runtime-node/src/` | magitech-harness | NONE | MISSING | Row 76 spawns Node directly rather than through `ctx.sandbox.confine` plus `ctx.subprocess.spawn` with denial facts; probe when implemented |
 | 158 | PTC spill and output limits | `packages/ptc-runtime/ptc-runtime-node/src/` | magitech-harness | NONE | MISSING | Row 76 caps result characters but does not spill bounded worker output to `SpillStore` or surface locator notices; probe when implemented |
 | 159 | PTC worker protocol fidelity | `packages/ptc-runtime/ptc-runtime-node/src/protocol.ts` | magitech-harness | NONE | MISSING | Row 76 implements a simplified NDJSON control protocol; the pinned revisioned frames, heap/message caps and persistent-in-memory isolation are not ported; probe when implemented |
@@ -351,11 +351,11 @@ registrations remain.
 
 - Phase 0 covers the 101 base-bundle rows; Phase 1 adds 60 application and non-base rows. The tool
   inventory records model-facing names separately. Current verdict counts across the whole ledger:
-  155 DONE, 17 PARTIAL, 16 MISSING, 0 DIVERGED, 2 OUT OF SCOPE.
+  157 DONE, 17 PARTIAL, 14 MISSING, 0 DIVERGED, 2 OUT OF SCOPE.
 - Phase 0: rows 9–12 are accepted substitutions (PARTIAL); rows 76–78 are DONE with probes; row 96
   is in scope for the gate and MISSING; the marketplace-phase DeepSeek rows are PARTIAL with a named acceptor.
 - Phase 1: rows 102–127 are DONE with executable probes (launcher, headless, SDK wire/server/client/
-  bundles/runtime, controllers, ACP, PTC/workflow, Web/Desktop and SDK/remote/ACP fidelity); 14 rows are
+  bundles/runtime, controllers, ACP, PTC/workflow, Web/Desktop and SDK/remote/ACP fidelity); 12 rows are
   MISSING and in scope; rows 128–131 are deferred; rows 132–133 are explicit exclusions.
 - Tier 1 model-facing tools: every in-scope name is DONE with a probe except `run_code`, which is
   MISSING pending the PTC executor (row 161).
