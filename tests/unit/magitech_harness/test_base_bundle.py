@@ -324,6 +324,11 @@ EXPECTED_ROWS = [
         "config": {"fetch_timeout_seconds": 30, "search_timeout_ms": 60000},
     },
     {
+        "id": "attachments",
+        "name": "magitech_harness.attachments.service:apply",
+        "config": {},
+    },
+    {
         "id": "tool-web",
         "name": "magitech_harness.web.tools:apply",
         "config": {"fetch": True, "searchTimeoutMs": 60000},
