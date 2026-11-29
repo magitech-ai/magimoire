@@ -1,0 +1,4 @@
+- id: acp-server
+  name: magitech_harness.acp.server:apply
+  config:
+    model: kilo/kilo-auto/free
