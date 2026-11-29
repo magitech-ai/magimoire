@@ -74,7 +74,19 @@ async def test_image_capability_and_prompt(tmp_path: Path) -> None:
             "session/prompt",
             {
                 "sessionId": session_id,
-                "prompt": [{"type": "image", "mimeType": "image/bmp", "data": "x"}],
+                "prompt": [
+                    {"type": "image", "mimeType": "image/bmp", "data": "aGVsbG8="}
+                ],
+            },
+        )
+    with pytest.raises(ValueError, match="canonical base64"):
+        await server.dispatch(
+            "session/prompt",
+            {
+                "sessionId": session_id,
+                "prompt": [
+                    {"type": "image", "mimeType": "image/png", "data": "not-base64!!"}
+                ],
             },
         )
     with pytest.raises(TypeError, match="prompt blocks must be objects"):
@@ -96,12 +108,16 @@ async def test_session_list_paging_and_config_notice(tmp_path: Path) -> None:
         await server.dispatch("session/new", {"cwd": str(tmp_path)})
     first = await server.dispatch("session/list", {"limit": 2})
     assert len(first["sessions"]) == 2
-    assert first["nextCursor"] == "2"
-    second = await server.dispatch("session/list", {"cursor": "2", "limit": 2})
+    assert isinstance(first["nextCursor"], str)
+    second = await server.dispatch(
+        "session/list", {"cursor": first["nextCursor"], "limit": 2}
+    )
     assert len(second["sessions"]) == 1
     assert "nextCursor" not in second
     with pytest.raises(ValueError, match="cursor"):
         await server.dispatch("session/list", {"limit": 0})
+    with pytest.raises(ValueError, match="invalid session list cursor"):
+        await server.dispatch("session/list", {"cursor": "not-a-token"})
 
     session_id = first["sessions"][0]["sessionId"]
     before = len(writer.frames())
@@ -144,7 +160,8 @@ async def test_permission_bridge(tmp_path: Path) -> None:
         return "unavailable"
 
     assert (
-        await server._on_approval_request({"agent": object()}, _next) == "unavailable"
+        await server._on_approval_request({"agent": object(), "callId": "c2"}, _next)
+        == "unavailable"
     )
     assert called == ["next"]
 
@@ -153,7 +170,9 @@ async def test_permission_bridge(tmp_path: Path) -> None:
 
     transport.request = _reject  # type: ignore[assignment]
     assert (
-        await server._on_approval_request({"agent": agent, "toolName": "bash"})
+        await server._on_approval_request(
+            {"agent": agent, "toolName": "bash", "callId": "c3"}
+        )
         == "rejected"
     )
 
@@ -162,7 +181,9 @@ async def test_permission_bridge(tmp_path: Path) -> None:
 
     transport.request = _cancel  # type: ignore[assignment]
     assert (
-        await server._on_approval_request({"agent": agent, "toolName": "bash"})
+        await server._on_approval_request(
+            {"agent": agent, "toolName": "bash", "callId": "c4"}
+        )
         == "cancelled"
     )
 
@@ -171,8 +192,10 @@ async def test_permission_bridge(tmp_path: Path) -> None:
 
     transport.request = _bad  # type: ignore[assignment]
     assert (
-        await server._on_approval_request({"agent": agent, "toolName": "bash"})
-        == "unavailable"
+        await server._on_approval_request(
+            {"agent": agent, "toolName": "bash", "callId": "c5"}
+        )
+        == "rejected"
     )
 
     async def _raise(_method: str, _params: Any, *_args: Any) -> Any:
@@ -180,7 +203,9 @@ async def test_permission_bridge(tmp_path: Path) -> None:
 
     transport.request = _raise  # type: ignore[assignment]
     assert (
-        await server._on_approval_request({"agent": agent, "toolName": "bash"})
+        await server._on_approval_request(
+            {"agent": agent, "toolName": "bash", "callId": "c6"}
+        )
         == "unavailable"
     )
     await server.session_close({"sessionId": session_id})

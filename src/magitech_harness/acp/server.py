@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
+import json
 import sys
 import uuid
 from collections.abc import Callable
@@ -50,7 +53,7 @@ class AcpServer:
         """Bridge harness approvals to ACP session/request_permission."""
         agent = payload.get("agent")
         session_id = getattr(getattr(agent, "session", None), "id", None)
-        if session_id not in self.sessions or session_id in self._prompts:
+        if session_id not in self.sessions or payload.get("callId") is None:
             return await next_fn(payload) if next_fn else "unavailable"
         request = {
             "sessionId": session_id,
@@ -60,7 +63,7 @@ class AcpServer:
                 {"kind": "reject_once", "name": "Reject once"},
             ],
         }
-        if payload.get("callId") is not None:
+        if payload.get("callId") is not None:  # pragma: no branch - checked above
             request["callId"] = payload["callId"]
         try:
             answer = await self.transport.request("session/request_permission", request)
@@ -75,7 +78,7 @@ class AcpServer:
             return "rejected"
         if kind == "cancelled":
             return "cancelled"
-        return "unavailable"
+        return "rejected"
 
     async def dispatch(self, method: str, params: dict[str, Any]) -> Any:
         handlers = {
@@ -94,8 +97,22 @@ class AcpServer:
             raise ValueError(f"unsupported ACP method: {method}")
         return await handler(params)
 
+    def _image_supported(self) -> bool:
+        """Image prompts require a composed attachment store."""
+        return self.ctx.get("attachments", None, strict=False) is not None
+
+    @staticmethod
+    def _decode_base64(data: str) -> bytes:
+        try:
+            raw = base64.b64decode(data, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise ValueError("image data must be canonical base64") from exc
+        if base64.b64encode(raw).decode("ascii") != data:
+            raise ValueError("image data must be canonical base64")
+        return raw
+
     async def initialize(self, _params: dict[str, Any]) -> dict[str, Any]:
-        return capabilities(image=True)
+        return capabilities(image=self._image_supported())
 
     async def authenticate(self, _params: dict[str, Any]) -> dict[str, Any]:
         return {}
@@ -178,20 +195,61 @@ class AcpServer:
             )
             if session is None:
                 continue
+            header = getattr(session, "header", {})
+            created = header.get("createdAt") if isinstance(header, dict) else None
+            if created is None:
+                created = session.events[0].timestamp if session.events else 0
             rows.append(
                 {
                     "sessionId": session_id,
                     "cwd": self.ctx.workingDirectory.get(session),
+                    "createdAt": created,
                 }
             )
-        offset = int(cursor) if cursor else 0
-        page = rows[offset : offset + limit]
-        next_cursor = (
-            str(offset + len(page)) if offset + len(page) < len(rows) else None
-        )
-        result: dict[str, Any] = {"sessions": page}
-        if next_cursor is not None:
-            result["nextCursor"] = next_cursor
+
+        def _created_at(row: dict[str, Any]) -> float:
+            return float(row.get("createdAt", 0))
+
+        def _encode(row: dict[str, Any]) -> str:
+            token = {"createdAt": _created_at(row), "sessionId": row["sessionId"]}
+            return (
+                base64.urlsafe_b64encode(
+                    json.dumps(token, sort_keys=True).encode("utf-8")
+                )
+                .decode("ascii")
+                .rstrip("=")
+            )
+
+        if cursor:
+            try:
+                padded = cursor + "=" * (-len(cursor) % 4)
+                decoded = json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
+                if (
+                    not isinstance(decoded, dict)
+                    or not isinstance(decoded.get("createdAt"), (int, float))
+                    or not isinstance(decoded.get("sessionId"), str)
+                ):
+                    raise TypeError("invalid cursor payload")
+            except (ValueError, TypeError, binascii.Error, UnicodeError) as exc:
+                raise ValueError("invalid session list cursor") from exc
+        else:
+            decoded = None
+        rows.sort(key=lambda row: (_created_at(row), row["sessionId"]), reverse=True)
+        if decoded is not None:
+            rows = [
+                row
+                for row in rows
+                if (_created_at(row), row["sessionId"])
+                < (float(decoded["createdAt"]), decoded["sessionId"])
+            ]
+        page = rows[:limit]
+        result: dict[str, Any] = {
+            "sessions": [
+                {"sessionId": row["sessionId"], "cwd": row["cwd"]} for row in page
+            ]
+        }
+        if len(rows) > len(page):
+            result["nextCursor"] = _encode(page[-1])
         return result
 
     async def session_resume(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -273,6 +331,45 @@ class AcpServer:
         )
         return {"configOptions": options}
 
+    async def _durable_prompt_content(
+        self, blocks: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Persist encoded images and emit durable attachment references."""
+        encoded = [
+            block
+            for block in blocks
+            if block.get("type") == "image" and "data" in block
+        ]
+        if not encoded:
+            return blocks
+        store = self.ctx.get("attachments", None, strict=False)
+        if store is None:
+            raise ValueError("ACP image prompts require an attachment store")
+        refs = store.save_images(
+            [
+                {
+                    "data": block["data"],
+                    "mediaType": block.get("mimeType"),
+                }
+                for block in encoded
+            ]
+        )
+        index = 0
+        durable: list[dict[str, Any]] = []
+        for block in blocks:
+            if block.get("type") == "image" and "data" in block:
+                ref = refs[index]
+                index += 1
+                durable.append(
+                    {
+                        "type": "image",
+                        "attachment": {"id": ref.id, "mediaType": ref.mediaType},
+                    }
+                )
+            else:
+                durable.append(block)
+        return durable
+
     async def session_prompt(self, params: dict[str, Any]) -> dict[str, Any]:
         session_id = _require_string(params, "sessionId")
         handle = self.sessions.get(session_id)
@@ -291,6 +388,7 @@ class AcpServer:
             if kind == "text" and isinstance(block.get("text"), str):
                 content.append({"type": "text", "text": block["text"]})
             elif kind == "image" and isinstance(block.get("data"), str):
+                self._decode_base64(block["data"])
                 mime = block.get("mimeType")
                 if mime not in ("image/png", "image/jpeg", "image/webp", "image/gif"):
                     raise ValueError("unsupported image mimeType")
@@ -306,8 +404,9 @@ class AcpServer:
         self._prompts.add(session_id)
         first_seq = len(handle["agent"].session.events)
         try:
+            durable = await self._durable_prompt_content(content)
             handle["agent"].followup(
-                create_user_message(content=content, source={"kind": "user"})
+                create_user_message(content=durable, source={"kind": "user"})
             )
             await handle["agent"].when_idle()
             reason: Any = None
