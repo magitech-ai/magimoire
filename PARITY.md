@@ -263,7 +263,7 @@ until it has a Python implementation and a behavioral-equivalence probe.
 | 148 | SDK app full composition | `packages/bundle/sdk-app/cordis.patch.yml` | magitech-harness | NONE | MISSING | Desktop context, office kit, plugin recommendations, schedule and workspace dependency rows from the dsh sdk-app patch are not mounted by row 107; probe when implemented |
 | 149 | SDK minimal standalone tree | `packages/bundle/sdk-minimal/cordis.patch.yml` | magitech-harness | NONE | MISSING | Row 108 overlays the shipped base bundle rather than declaring the complete standalone component tree with one adapter and persistent shell; probe when implemented |
 | 150 | Native runtime carrier | `python/sdk-runtime/src/` | magitech-harness | NONE | MISSING | Platform executable, sidecars, manifest identity checks and download staging are not packaged; row 110 resolves a Python module subprocess instead; probe when implemented |
-| 151 | ACP MCP attach | `packages/acp/acp/src/mcp.ts` | magitech-harness | NONE | MISSING | Row 111 does not validate or mount stdio/HTTP MCP servers per session; probe when implemented |
+| 151 | ACP MCP attach | `packages/acp/acp/src/mcp.ts` | magitech-harness | `src/magitech_harness/acp/mcp.py`, `mcp/client.py`, `acp/server.py` | DONE | Session declarations are validated (unique normalized names, explicit args, absolute stdio commands/env, strict HTTP URLs/headers), mounted through the registered mcpClient seam before agent publication, and disposed on session close. Probe: `tests/unit/magitech_harness/acp/test_mcp.py` |
 | 152 | ACP permission requests | `packages/acp/acp/src/index.ts` | magitech-harness | `src/magitech_harness/acp/server.py` | DONE | Approval requests with a callId bridge to `session/request_permission` (allow-once/reject-once/cancelled; unknown -> rejected) and delegate to the next composed answerer when unowned or without a callId. Probe: `tests/unit/magitech_harness/acp/test_acp_fidelity.py`, `test_acp_review_edges.py` |
 | 153 | ACP paging and config topology | `packages/acp/acp/src/index.ts`, `model-control.ts` | magitech-harness | `src/magitech_harness/acp/server.py` | DONE | `session/list` sorts newest-first and uses opaque keyset cursors with canonical validation; `session/set_config_option` emits `session/config_option_update`. Probe: `tests/unit/magitech_harness/acp/test_acp_fidelity.py`, `test_acp_review_edges.py` |
 | 154 | ACP image prompt admission | `packages/acp/acp/src/content.ts` | magitech-harness | `src/magitech_harness/acp/server.py`, `acp/protocol.py`, `attachments/service.py` | DONE | Image capability is gated on a composed attachment store; prompts admit only canonical base64 with supported mime types and persist images as durable attachment references. Probe: `tests/unit/magitech_harness/acp/test_acp_fidelity.py`, `test_acp_review_edges.py` |
@@ -351,11 +351,11 @@ registrations remain.
 
 - Phase 0 covers the 101 base-bundle rows; Phase 1 adds 60 application and non-base rows. The tool
   inventory records model-facing names separately. Current verdict counts across the whole ledger:
-  163 DONE, 17 PARTIAL, 8 MISSING, 0 DIVERGED, 2 OUT OF SCOPE.
+  164 DONE, 17 PARTIAL, 7 MISSING, 0 DIVERGED, 2 OUT OF SCOPE.
 - Phase 0: rows 9–12 are accepted substitutions (PARTIAL); rows 76–78 are DONE with probes; row 96
   is in scope for the gate and MISSING; the marketplace-phase DeepSeek rows are PARTIAL with a named acceptor.
 - Phase 1: rows 102–127 are DONE with executable probes (launcher, headless, SDK wire/server/client/
-  bundles/runtime, controllers, ACP, PTC/workflow, Web/Desktop and SDK/remote/ACP/PTC fidelity); 6 rows are
+  bundles/runtime, controllers, ACP, PTC/workflow, Web/Desktop and SDK/remote/ACP/PTC fidelity); 5 rows are
   MISSING and in scope; rows 128–131 are deferred; rows 132–133 are explicit exclusions.
 - Tier 1 model-facing tools: every in-scope name is DONE with a probe except `run_code`, which is
   MISSING pending the PTC executor (row 161).
