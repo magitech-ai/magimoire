@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import sys
 import uuid
+from collections.abc import Callable
 from typing import Any, cast
 
 from magitech_harness.acp.codec import turn_end_to_stop_reason
@@ -41,6 +42,40 @@ class AcpServer:
         self._event_stop: Any = None
         transport.on_request(self.dispatch)
         self._event_stop = ctx.on("session/event", self._on_session_event)
+        self._approval_stop = ctx.on("approval/request", self._on_approval_request)
+
+    async def _on_approval_request(
+        self, payload: dict[str, Any], next_fn: Callable[..., Any] | None = None
+    ) -> str:
+        """Bridge harness approvals to ACP session/request_permission."""
+        agent = payload.get("agent")
+        session_id = getattr(getattr(agent, "session", None), "id", None)
+        if session_id not in self.sessions or session_id in self._prompts:
+            return await next_fn(payload) if next_fn else "unavailable"
+        request = {
+            "sessionId": session_id,
+            "toolName": payload.get("toolName", ""),
+            "options": [
+                {"kind": "allow_once", "name": "Allow once"},
+                {"kind": "reject_once", "name": "Reject once"},
+            ],
+        }
+        if payload.get("callId") is not None:
+            request["callId"] = payload["callId"]
+        try:
+            answer = await self.transport.request("session/request_permission", request)
+        except Exception:  # noqa: BLE001 - transport boundary
+            return await next_fn(payload) if next_fn else "unavailable"
+        kind = (
+            answer.get("outcome", {}).get("kind") if isinstance(answer, dict) else None
+        )
+        if kind == "allow_once":
+            return "allowed-once"
+        if kind == "reject_once":
+            return "rejected"
+        if kind == "cancelled":
+            return "cancelled"
+        return "unavailable"
 
     async def dispatch(self, method: str, params: dict[str, Any]) -> Any:
         handlers = {
@@ -60,7 +95,7 @@ class AcpServer:
         return await handler(params)
 
     async def initialize(self, _params: dict[str, Any]) -> dict[str, Any]:
-        return capabilities()
+        return capabilities(image=True)
 
     async def authenticate(self, _params: dict[str, Any]) -> dict[str, Any]:
         return {}
@@ -123,7 +158,16 @@ class AcpServer:
         await self._new_agent(session_id, path)
         return {"sessionId": session_id, "configOptions": self._options(session_id)}
 
-    async def session_list(self, _params: dict[str, Any]) -> dict[str, Any]:
+    async def session_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        cursor = params.get("cursor", "")
+        limit = params.get("limit", 50)
+        if (
+            not isinstance(cursor, str)
+            or isinstance(limit, bool)
+            or not isinstance(limit, int)
+            or not 1 <= limit <= 200
+        ):
+            raise ValueError("cursor must be a string and limit must be 1..200")
         rows = []
         for session_id in self.ctx.sessions.list_sessions():
             handle = self.sessions.get(session_id)
@@ -140,7 +184,15 @@ class AcpServer:
                     "cwd": self.ctx.workingDirectory.get(session),
                 }
             )
-        return {"sessions": rows}
+        offset = int(cursor) if cursor else 0
+        page = rows[offset : offset + limit]
+        next_cursor = (
+            str(offset + len(page)) if offset + len(page) < len(rows) else None
+        )
+        result: dict[str, Any] = {"sessions": page}
+        if next_cursor is not None:
+            result["nextCursor"] = next_cursor
+        return result
 
     async def session_resume(self, params: dict[str, Any]) -> dict[str, Any]:
         session_id = _require_string(params, "sessionId")
@@ -214,7 +266,12 @@ class AcpServer:
         if self._efforts.get(session_id):
             selected["reasoningEffort"] = self._efforts[session_id]
         handle["agent"].model.select(selected)
-        return {"configOptions": self._options(session_id)}
+        options = self._options(session_id)
+        self.transport.notify(
+            "session/config_option_update",
+            {"sessionId": session_id, "configOptions": options},
+        )
+        return {"configOptions": options}
 
     async def session_prompt(self, params: dict[str, Any]) -> dict[str, Any]:
         session_id = _require_string(params, "sessionId")
@@ -226,23 +283,31 @@ class AcpServer:
         blocks = params.get("prompt")
         if not isinstance(blocks, list) or not blocks:
             raise ValueError("prompt must be a non-empty array")
-        texts = [
-            block["text"]
-            for block in blocks
-            if isinstance(block, dict)
-            and block.get("type") == "text"
-            and isinstance(block.get("text"), str)
-        ]
-        if not texts:
-            raise ValueError("prompt needs at least one text block")
+        content: list[dict[str, Any]] = []
+        for block in blocks:
+            if not isinstance(block, dict):
+                raise TypeError("prompt blocks must be objects")
+            kind = block.get("type")
+            if kind == "text" and isinstance(block.get("text"), str):
+                content.append({"type": "text", "text": block["text"]})
+            elif kind == "image" and isinstance(block.get("data"), str):
+                mime = block.get("mimeType")
+                if mime not in ("image/png", "image/jpeg", "image/webp", "image/gif"):
+                    raise ValueError("unsupported image mimeType")
+                content.append(
+                    {"type": "image", "data": block["data"], "mimeType": mime}
+                )
+            else:
+                raise ValueError(
+                    "prompt block needs valid text or encoded image fields"
+                )
+        if not content:  # pragma: no cover - every accepted block adds content
+            raise ValueError("prompt needs at least one text or image block")
         self._prompts.add(session_id)
         first_seq = len(handle["agent"].session.events)
         try:
             handle["agent"].followup(
-                create_user_message(
-                    content=[{"type": "text", "text": text} for text in texts],
-                    source={"kind": "user"},
-                )
+                create_user_message(content=content, source={"kind": "user"})
             )
             await handle["agent"].when_idle()
             reason: Any = None

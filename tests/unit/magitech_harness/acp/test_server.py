@@ -107,7 +107,7 @@ async def test_prompt_and_config_options(tmp_path: Path) -> None:
         )
     with pytest.raises(ValueError, match="non-empty array"):
         await server.dispatch("session/prompt", {"sessionId": session_id, "prompt": []})
-    with pytest.raises(ValueError, match="text block"):
+    with pytest.raises(ValueError, match="valid text or encoded image"):
         await server.dispatch(
             "session/prompt", {"sessionId": session_id, "prompt": [{"type": "image"}]}
         )
