@@ -164,7 +164,7 @@ Each DSH row: package, DSH source, owning repo, Python implementation, verdict, 
 | 93 | mcp-resources | `@deepseek-ai/dsh-mcp-resources` | packages/mcp/mcp-resources/src/index.ts | mth-components | `src/mth_components/bridges/mcp/component.py` | DONE | mth-components: `tests/unit/mth_components/bridges/mcp/test_component.py`, `tests/unit/mth_components/bridges/mcp/test_protocol.py` |
 | 94 | tools | `@deepseek-ai/dsh-tools` | packages/core/tools/src/index.ts | magitech-harness | `src/magitech_harness/tools/service.py` | DONE | `tests/unit/magitech_harness/tools/test_service.py` |
 | 95 | tool-executor-native | `@deepseek-ai/dsh-tool-executor-native` | packages/core/tool-executor-native/src/index.ts | magitech-harness | `src/magitech_harness/tools/native_executor.py` | DONE | `tests/unit/magitech_harness/tools/test_native_executor.py` |
-| 96 | tool-executor-ptc | `@deepseek-ai/dsh-tool-executor-ptc` | packages/core/tool-executor-ptc/src/index.ts | magitech-harness | NONE | MISSING | PTC executor IN SCOPE FOR THE GATE (decision 5): PTC `run_code` executor with JS/TS script authorship; not ported. |
+| 96 | tool-executor-ptc | `@deepseek-ai/dsh-tool-executor-ptc` | packages/core/tool-executor-ptc/src/index.ts | magitech-harness | `src/magitech_harness/ptc/run_code.py`, `runtime.py`, `worker.js` | DONE | Reserved `run_code` tool runs JS through the PTC worker with an injected `tools` SDK, nested-call cap, dispatch events, bounded logs and spill notices. Probe: `tests/unit/magitech_harness/ptc/test_run_code.py` |
 | 97 | system-prompt | `@deepseek-ai/dsh-system-prompt` | packages/core/system-prompt/src/index.ts | magitech-harness | `src/magitech_harness/system_prompt/service.py` | DONE | `tests/unit/magitech_harness/agent/test_system_prompt.py` |
 | 98 | agent-loop | `@deepseek-ai/dsh-agent-loop` | packages/core/agent-loop/src/index.ts | magitech-harness | `src/magitech_harness/agent/react_loop.py` | DONE | `tests/unit/magitech_harness/agent/test_agent_loop.py` |
 | 99 | fs-sandbox | `@deepseek-ai/dsh-fs-sandbox` | packages/fs/fs-sandbox/src/index.ts | magitech-harness | `src/magitech_harness/fs/local.py` (sandboxed) | DONE | `tests/unit/magitech_harness/fs/test_local.py`, `tests/unit/magitech_harness/sandbox/test_sandbox.py` |
@@ -201,7 +201,7 @@ DSH base registers these model-facing tool names; each must exist in the Python 
 | `plan` | packages/plan/plan-mode/src/index.ts:252 | `plan` | `src/magitech_harness/plan/tools.py` | DONE | `test_plan.py` |
 | `exit_plan_mode` | packages/plan/plan-mode/src/index.ts | `exit_plan_mode` | `src/magitech_harness/plan/tools.py` | DONE | `test_plan.py` |
 | `workflow` | packages/workflow/tool-workflow/src/index.ts | `workflow` | `src/magitech_harness/ptc/workflow.py` | DONE | `test_workflow.py` |
-| `run_code` | packages/core/tool-executor-ptc/src/index.ts | — | NONE | MISSING | In scope for the gate: PTC executor at row 96 (ADR 0025 decision 5). |
+| `run_code` | packages/core/tool-executor-ptc/src/index.ts | `run_code` | `src/magitech_harness/ptc/run_code.py` | DONE | `test_run_code.py` |
 | `web_search` | packages/web/tool-web/src/search.ts:367 | `web_search` | `src/magitech_harness/web/tools.py` | DONE | `test_web.py` |
 | `web_fetch` | packages/web/tool-web/src/fetch.ts:460 | `web_fetch` | `src/magitech_harness/web/tools.py` | DONE | `test_web.py` |
 | `ask_user_question` | packages/interaction/tool-ask-user/src/index.ts:40 | `ask_user_question` | `src/magitech_harness/context/user_questions.py` | DONE | `test_pruner_and_default_model.py` |
@@ -273,7 +273,7 @@ until it has a Python implementation and a behavioral-equivalence probe.
 | 158 | PTC spill and output limits | `packages/ptc-runtime/ptc-runtime-node/src/` | magitech-harness | `src/magitech_harness/ptc/runtime.py` | DONE | Oversized serialized values (not null) are committed to `ctx.spillStore` with locator/bytes validation and surfaced as `RESULT_SPILLED`; without a store the cap still applies. Probe: real `LocalSpillStore` seam plus malformed-ref and danger-mode cases in `test_fidelity.py` |
 | 159 | PTC worker protocol fidelity | `packages/ptc-runtime/ptc-runtime-node/src/protocol.ts` | magitech-harness | `src/magitech_harness/ptc/protocol.py`, `worker.js`, `runtime.py` | DONE | Control frames carry revision 5, both peers reject mismatched revisions and oversized frames, and the host raises the stream input limit to admit the cap check. Probes: `frame.js`, `badversion.js`, `bigframe.js` fixtures in `test_workflow.py` |
 | 160 | PTC workflow background and caps | `packages/workflow/tool-workflow/src/`, `workflow-ptc/src/` | magitech-harness | `src/magitech_harness/ptc/workflow.py`, `runtime.py` | DONE | `run_in_background` registers an owned job with holder hooks, a distinct runId and cancellation that settles the job; `maxItemsPerCall` and `syncTimeoutMs` are configurable and forwarded to the worker. Probe: `tests/unit/magitech_harness/ptc/test_workflow.py` |
-| 161 | PTC `run_code` executor | `packages/core/tool-executor-ptc/src/` | magitech-harness | NONE | MISSING | Row 96 remains unported: the reserved `run_code` tool, generated TypeScript SDK, nested-call limits and dispatch-event pairing are absent; probe when implemented |
+| 161 | PTC `run_code` executor | `packages/core/tool-executor-ptc/src/` | magitech-harness | `src/magitech_harness/ptc/run_code.py` | DONE | Row 96 is mounted as an opt-in tool row; the generated TS SDK, nested-call cap and dispatch-event pairing are ported. Probe: `tests/unit/magitech_harness/ptc/test_run_code.py` |
 | 162 | Remote filesystem-observation change feed | `packages/api/workspace-files/src/changes.ts` | magitech-harness | `src/magitech_harness/remote/controllers.py` | DONE | Path-keyed `ctx.fs.watch` observation confined to the session workspace, with sequenced present(version)/absent frames, locked get-or-create, post-close append guard and teardown on session close. Probes: real-watcher and fake-watcher cases in `test_advanced_controllers.py` |
 
 `packages/web/tool-web` and `packages/boot/plugin-manager` are base-bundle rows (92, 1, 2) and are
@@ -351,14 +351,13 @@ registrations remain.
 
 - Phase 0 covers the 101 base-bundle rows; Phase 1 adds 60 application and non-base rows. The tool
   inventory records model-facing names separately. Current verdict counts across the whole ledger:
-  165 DONE, 17 PARTIAL, 6 MISSING, 0 DIVERGED, 2 OUT OF SCOPE.
-- Phase 0: rows 9–12 are accepted substitutions (PARTIAL); rows 76–78 are DONE with probes; row 96
-  is in scope for the gate and MISSING; the marketplace-phase DeepSeek rows are PARTIAL with a named acceptor.
+  168 DONE, 17 PARTIAL, 3 MISSING, 0 DIVERGED, 2 OUT OF SCOPE.
+- Phase 0: rows 9–12 are accepted substitutions (PARTIAL); rows 76–78 and 96 are DONE with probes;
+  the marketplace-phase DeepSeek rows are PARTIAL with a named acceptor.
 - Phase 1: rows 102–127 are DONE with executable probes (launcher, headless, SDK wire/server/client/
-  bundles/runtime, controllers, ACP, PTC/workflow, Web/Desktop and SDK/remote/ACP/PTC fidelity); 4 rows are
+  bundles/runtime, controllers, ACP, PTC/workflow, Web/Desktop and SDK/remote/ACP/PTC fidelity); 2 rows are
   MISSING and in scope; rows 128–131 are deferred; rows 132–133 are explicit exclusions.
-- Tier 1 model-facing tools: every in-scope name is DONE with a probe except `run_code`, which is
-  MISSING pending the PTC executor (row 161).
+- Tier 1 model-facing tools: every in-scope name is DONE with a probe, including `run_code` (row 161).
 - The gate (ADR 0025): DONE requires an executable probe and, for rows added under that ADR,
   behavioral equivalence against a pinned fixture. MISSING fails the gate. PARTIAL requires a named
   acceptor and phase. Divergence opens only when the in-scope rows are DONE and the re-probe

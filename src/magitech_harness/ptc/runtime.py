@@ -253,6 +253,8 @@ class PtcRuntime:
         args: dict[str, Any] | None = None,
         agent: Callable[[str, dict[str, Any]], Awaitable[Any]] | None = None,
         signal: AbortSignal | None = None,
+        invoke: Callable[[str, list[Any]], Awaitable[Any]] | None = None,
+        tools: list[str] | None = None,
     ) -> PtcRunResult:
         """Run one script, routing `agent()` calls through the supplied hook."""
         if signal is not None and signal.is_aborted:
@@ -267,7 +269,7 @@ class PtcRuntime:
                 "denialSignatures": (),
             }
             return runner_result
-        return await self._run_worker(script, args or {}, agent, signal)
+        return await self._run_worker(script, args or {}, agent, signal, invoke, tools)
 
     async def _run_worker(
         self,
@@ -275,6 +277,8 @@ class PtcRuntime:
         args: dict[str, Any],
         agent: Callable[[str, dict[str, Any]], Awaitable[Any]] | None,
         signal: AbortSignal | None,
+        invoke: Callable[[str, list[Any]], Awaitable[Any]] | None = None,
+        tools: list[str] | None = None,
     ) -> PtcRunResult:
         worker = self.worker or Path(__file__).with_name("worker.js")
         child = await self._spawn(worker, signal)
@@ -299,6 +303,7 @@ class PtcRuntime:
                             timeoutMs=self.timeout_ms,
                             syncTimeoutMs=self.sync_timeout_ms,
                             maxItemsPerCall=self.max_items_per_call,
+                            tools=tools or [],
                         )
                     )
                     + "\n"
@@ -349,6 +354,19 @@ class PtcRuntime:
                         result.progress = progress
                         result.confinement = child.confinement
                         break
+                    elif kind == "invoke" and invoke is not None:
+                        call_id = message.get("callId")
+                        try:
+                            value = await invoke(
+                                str(message.get("name", "")),
+                                list(message.get("args", [])),
+                            )
+                            reply = frame("invokeResult", callId=call_id, value=value)
+                        except Exception as exc:  # noqa: BLE001 - worker boundary
+                            reply = frame(
+                                "invokeError", callId=call_id, message=str(exc)
+                            )
+                        await child.write((json.dumps(reply) + "\n").encode())
                     elif kind == "agent" and agent is not None:
                         call_id = message.get("callId")
                         try:

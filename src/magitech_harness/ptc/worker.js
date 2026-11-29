@@ -14,7 +14,8 @@ let cancelled = false;
 const FATAL = new Set([
   'AGENT_CAP', 'ITEM_CAP', 'CANCELLED', 'SCRIPT_PARSE', 'META_INVALID',
   'INVALID_ARGUMENT', 'UNSUPPORTED_OPTION', 'UNSUPPORTED_SCHEMA',
-  'AGENT_START', 'AGENT_RESULT', 'RESULT_UNSERIALIZABLE', 'RUN_FAILED',
+  'AGENT_START', 'AGENT_RESULT', 'TOOL_RESULT', 'TOOL_START',
+  'RESULT_UNSERIALIZABLE', 'RUN_FAILED',
 ]);
 
 function fatal(code, message) {
@@ -72,9 +73,20 @@ function guardItems(items) {
   if (items.length > maxItemsPerCall) throw fatal('ITEM_CAP', `too many items (cap ${maxItemsPerCall})`);
 }
 
-function makeHooks(rawArgs) {
+function makeHooks(rawArgs, toolNames) {
   const args = deepFreeze(JSON.parse(JSON.stringify(rawArgs || {})));
   const agents = [];
+  const tools = {};
+  if (Array.isArray(toolNames)) {
+    for (const name of toolNames) {
+      if (typeof name !== 'string' || !name) continue;
+      tools[name] = async (...callArgs) => {
+        const callId = `tool-${sequence++}`;
+        send({ type: 'invoke', callId, name, args: callArgs });
+        return await waitFor(callId);
+      };
+    }
+  }
 
   const parallel = async (thunks) => {
     guardItems(thunks);
@@ -154,6 +166,7 @@ function makeHooks(rawArgs) {
       progress('log', message);
     },
     args,
+    tools: Object.freeze(tools),
   };
 }
 
@@ -161,7 +174,7 @@ async function run(request) {
   maxItemsPerCall = request.maxItemsPerCall || 4096;
   progress('run-start', null);
   try {
-    const hooks = makeHooks(request.args);
+    const hooks = makeHooks(request.args, request.tools);
     const context = vm.createContext(Object.freeze(hooks));
     let script;
     try {
@@ -206,6 +219,10 @@ input.on('line', (line) => {
     for (const id of [...pending.keys()]) {
       settle(id, false, undefined, 'run cancelled', 'CANCELLED');
     }
+  } else if (frame.type === 'invokeResult') {
+    settle(frame.callId, true, frame.value);
+  } else if (frame.type === 'invokeError') {
+    settle(frame.callId, false, undefined, frame.message, 'TOOL_RESULT');
   } else if (frame.type === 'agentResult') {
     settle(frame.callId, true, frame.value);
   } else if (frame.type === 'agentError') {
