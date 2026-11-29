@@ -241,7 +241,11 @@ def workflow_definition(engine: WorkflowEngine) -> ToolDefinition:
 def apply(ctx: Any, config: dict[str, Any] | None = None) -> None:
     """Mount the workflow engine and tool on the caller's fiber."""
     engine = WorkflowEngine(
-        ctx, PtcRuntime(timeout_ms=int((config or {}).get("timeoutMs", 30000)))
+        ctx,
+        PtcRuntime(
+            ctx=ctx,
+            timeout_ms=int((config or {}).get("timeoutMs", 30000)),
+        ),
     )
     ctx.tools.register(workflow_definition(engine))
     ctx.provide("workflowEngine", engine)

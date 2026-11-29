@@ -269,8 +269,8 @@ until it has a Python implementation and a behavioral-equivalence probe.
 | 154 | ACP image prompt admission | `packages/acp/acp/src/content.ts` | magitech-harness | `src/magitech_harness/acp/server.py`, `acp/protocol.py`, `attachments/service.py` | DONE | Image capability is gated on a composed attachment store; prompts admit only canonical base64 with supported mime types and persist images as durable attachment references. Probe: `tests/unit/magitech_harness/acp/test_acp_fidelity.py`, `test_acp_review_edges.py` |
 | 155 | ACP app startup lifecycle | `packages/bundle/acp-app/` | magitech-harness | `src/magitech_harness/acp/startup.py`, `acp/server.py` | DONE | Startup is parsed before stdio is claimed: `--help` exits without a transport, persona override is applied from argv or declarative config, and stdin EOF triggers bounded close with exit handoff. Probe: `tests/unit/magitech_harness/acp/test_acp_fidelity_rows2.py` |
 | 156 | ACP quiescence and descendants | `packages/acp/acp/src/session.ts` | magitech-harness | `src/magitech_harness/acp/server.py`, `subagent/service.py` | DONE | Prompt awaits bounded tree quiescence, close disposes owned descendants child-first, and the stop reason is correlated to the prompted turn with absent reasons mapped to cancelled. Probes: `tests/unit/magitech_harness/acp/test_acp_fidelity_rows2.py`, `tests/unit/magitech_harness/subagent/test_sdk_fidelity.py` |
-| 157 | PTC sandbox confinement | `packages/ptc-runtime/ptc-runtime-node/src/` | magitech-harness | NONE | MISSING | Row 76 spawns Node directly rather than through `ctx.sandbox.confine` plus `ctx.subprocess.spawn` with denial facts; probe when implemented |
-| 158 | PTC spill and output limits | `packages/ptc-runtime/ptc-runtime-node/src/` | magitech-harness | NONE | MISSING | Row 76 caps result characters but does not spill bounded worker output to `SpillStore` or surface locator notices; probe when implemented |
+| 157 | PTC sandbox confinement | `packages/ptc-runtime/ptc-runtime-node/src/` | magitech-harness | `src/magitech_harness/ptc/runtime.py` | DONE | Policy resolved per run from `sandboxPolicy`; worker spawned through `ctx.sandbox.confine` + `ctx.subprocess.spawn`, with enforcement/denial facts on results and a raw-argv bypass for danger-full-access. Probes: real `SandboxService.confine` and fake child-transport tests in `test_fidelity.py` |
+| 158 | PTC spill and output limits | `packages/ptc-runtime/ptc-runtime-node/src/` | magitech-harness | `src/magitech_harness/ptc/runtime.py` | DONE | Oversized serialized values (not null) are committed to `ctx.spillStore` with locator/bytes validation and surfaced as `RESULT_SPILLED`; without a store the cap still applies. Probe: real `LocalSpillStore` seam plus malformed-ref and danger-mode cases in `test_fidelity.py` |
 | 159 | PTC worker protocol fidelity | `packages/ptc-runtime/ptc-runtime-node/src/protocol.ts` | magitech-harness | NONE | MISSING | Row 76 implements a simplified NDJSON control protocol; the pinned revisioned frames, heap/message caps and persistent-in-memory isolation are not ported; probe when implemented |
 | 160 | PTC workflow background and caps | `packages/workflow/tool-workflow/src/`, `workflow-ptc/src/` | magitech-harness | NONE | MISSING | Row 77 has no `run_in_background` job mode, `maxItemsPerCall`/`ITEM_CAP` or sync-timeout enforcement; probe when implemented |
 | 161 | PTC `run_code` executor | `packages/core/tool-executor-ptc/src/` | magitech-harness | NONE | MISSING | Row 96 remains unported: the reserved `run_code` tool, generated TypeScript SDK, nested-call limits and dispatch-event pairing are absent; probe when implemented |
@@ -351,11 +351,11 @@ registrations remain.
 
 - Phase 0 covers the 101 base-bundle rows; Phase 1 adds 60 application and non-base rows. The tool
   inventory records model-facing names separately. Current verdict counts across the whole ledger:
-  157 DONE, 17 PARTIAL, 14 MISSING, 0 DIVERGED, 2 OUT OF SCOPE.
+  159 DONE, 17 PARTIAL, 12 MISSING, 0 DIVERGED, 2 OUT OF SCOPE.
 - Phase 0: rows 9–12 are accepted substitutions (PARTIAL); rows 76–78 are DONE with probes; row 96
   is in scope for the gate and MISSING; the marketplace-phase DeepSeek rows are PARTIAL with a named acceptor.
 - Phase 1: rows 102–127 are DONE with executable probes (launcher, headless, SDK wire/server/client/
-  bundles/runtime, controllers, ACP, PTC/workflow, Web/Desktop and SDK/remote/ACP fidelity); 12 rows are
+  bundles/runtime, controllers, ACP, PTC/workflow, Web/Desktop and SDK/remote/ACP/PTC fidelity); 10 rows are
   MISSING and in scope; rows 128–131 are deferred; rows 132–133 are explicit exclusions.
 - Tier 1 model-facing tools: every in-scope name is DONE with a probe except `run_code`, which is
   MISSING pending the PTC executor (row 161).

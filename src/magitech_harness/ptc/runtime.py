@@ -8,6 +8,7 @@ import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 from magitech_harness.agent.cancellation import AbortSignal
@@ -33,6 +34,8 @@ class PtcRunResult:
     error: str | None = None
     error_code: str | None = None
     progress: list[dict[str, Any]] = field(default_factory=list)
+    confinement: dict[str, Any] = field(default_factory=dict)
+    spill: dict[str, Any] | None = None
 
 
 def _serialized_size(value: Any) -> int:
@@ -55,11 +58,73 @@ def _validated_result(raw: dict[str, Any]) -> PtcRunResult:
     value = raw.get("value")
     if _serialized_size(value) > MAX_RESULT_CHARS:
         return PtcRunResult(
+            value=value,
             stop_reason="error",
             error="result exceeds maxResultChars",
             error_code="RESULT_UNSERIALIZABLE",
         )
     return PtcRunResult(value=value)
+
+
+class _DirectProcess:
+    """Adapter over an unconstrained asyncio child (explicit test seam)."""
+
+    def __init__(self, process: asyncio.subprocess.Process) -> None:
+        assert process.stdin is not None and process.stdout is not None
+        self._stdin = cast(asyncio.StreamWriter, process.stdin)
+        self._stdout = cast(asyncio.StreamReader, process.stdout)
+        self._process = process
+        self.confinement: dict[str, Any] = {
+            "enforcement": "none",
+            "denialSignatures": (),
+        }
+
+    async def write(self, data: bytes) -> None:
+        self._stdin.write(data)
+        await self._stdin.drain()
+
+    async def readline(self) -> bytes:
+        return await self._stdout.readline()
+
+    def terminate(self) -> None:
+        with contextlib.suppress(ProcessLookupError):
+            self._process.terminate()
+
+    async def wait(self) -> None:
+        await self._process.wait()
+
+    def close(self) -> None:
+        self._stdin.close()
+
+
+class _ManagedProcess:
+    """Adapter over a ctx.sandbox.confine + ctx.subprocess.spawn handle."""
+
+    def __init__(self, handle: Any, confined: Any) -> None:
+        assert handle.stdin is not None and handle.stdout is not None
+        self._handle = handle
+        self._stdin = cast(asyncio.StreamWriter, handle.stdin)
+        self._stdout = cast(asyncio.StreamReader, handle.stdout)
+        self.confinement = {
+            "enforcement": getattr(confined, "enforcement", "unknown"),
+            "denialSignatures": tuple(getattr(confined, "denial_signatures", ())),
+        }
+
+    async def write(self, data: bytes) -> None:
+        self._stdin.write(data)
+        await self._stdin.drain()
+
+    async def readline(self) -> bytes:
+        return await self._stdout.readline()
+
+    def terminate(self) -> None:
+        self._handle.terminate()
+
+    async def wait(self) -> None:
+        await self._handle.wait_for_exit()
+
+    def close(self) -> None:
+        self._stdin.close()
 
 
 class PtcRuntime:
@@ -71,10 +136,104 @@ class PtcRuntime:
         runner: Runner | None = None,
         worker: Path | None = None,
         timeout_ms: int = 30000,
+        ctx: Any = None,
+        session: Any = None,
     ) -> None:
         self.runner = runner
         self.worker = worker
         self.timeout_ms = timeout_ms
+        self.ctx = ctx
+        self.session = session
+
+    async def _spawn(
+        self, worker: Path, signal: AbortSignal | None
+    ) -> _DirectProcess | _ManagedProcess:
+        argv = ["node", str(worker)]
+        if self.ctx is not None:
+            sandbox = self.ctx.get("sandbox", None, strict=False)
+            policy_service = self.ctx.get("sandboxPolicy", None, strict=False)
+            subprocess = self.ctx.get("subprocess", None, strict=False)
+            if sandbox is not None and subprocess is not None:
+                session = self.session
+                if session is None:
+                    sessions = self.ctx.get("sessions", None, strict=False)
+                    session = getattr(sessions, "active_session", None)
+                policy = (
+                    policy_service.resolve(session)
+                    if policy_service is not None
+                    else {"mode": "workspace-write"}
+                )
+                if policy.get("mode") == "danger-full-access":
+                    confined = SimpleNamespace(
+                        argv=list(argv),
+                        enforcement="none",
+                        denial_signatures=(),
+                    )
+                else:
+                    confined = sandbox.confine(argv, policy, signal)
+                handle = subprocess.spawn(
+                    {
+                        "argv": confined.argv,
+                        "cwd": str(Path.cwd()),
+                        "stdio": {
+                            "stdin": "pipe",
+                            "stdout": "pipe",
+                            "stderr": "pipe",
+                        },
+                        "graceMs": min(self.timeout_ms, 1000),
+                        "signal": signal,
+                    }
+                )
+                return _ManagedProcess(handle, confined)
+        process = await asyncio.create_subprocess_exec(
+            *argv,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        return _DirectProcess(process)
+
+    async def _spill(self, result: PtcRunResult) -> PtcRunResult:
+        """Persist an oversized serialized result to the spill seam."""
+        if result.error_code != "RESULT_UNSERIALIZABLE" or self.ctx is None:
+            return result
+        store = self.ctx.get("spillStore", None, strict=False)
+        if store is None or not callable(getattr(store, "saveText", None)):
+            return result
+        content = json.dumps(result.value, ensure_ascii=False)
+        ref = await store.saveText(
+            {
+                "owner": {
+                    "sessionId": str(getattr(self.session, "id", "ptc") or "ptc")
+                },
+                "source": {
+                    "kind": "tool",
+                    "toolName": "workflow",
+                    "callId": "ptc-runtime",
+                    "label": "workflow result",
+                },
+                "suggestedName": "workflow-result.json",
+                "content": content,
+            }
+        )
+        if not isinstance(ref, dict):
+            return result
+        locator = ref.get("locator")
+        size = ref.get("bytes")
+        if (
+            not isinstance(locator, str)
+            or not locator
+            or (isinstance(size, bool) or not isinstance(size, int) or size <= 0)
+        ):
+            return result
+        result.spill = {
+            "locator": locator,
+            "bytes": size,
+            "retrievalHint": str(ref.get("retrievalHint", "")),
+        }
+        result.error = "result exceeded maxResultChars and was spilled"
+        result.error_code = "RESULT_SPILLED"
+        return result
 
     async def run(
         self,
@@ -90,7 +249,12 @@ class PtcRuntime:
             raw = await self.runner(script, args or {}, agent, signal)
             if signal is not None and signal.is_aborted:
                 return PtcRunResult(stop_reason="cancelled", error_code="CANCELLED")
-            return _validated_result(raw)
+            runner_result = await self._spill(_validated_result(raw))
+            runner_result.confinement = {
+                "enforcement": "none",
+                "denialSignatures": (),
+            }
+            return runner_result
         return await self._run_worker(script, args or {}, agent, signal)
 
     async def _run_worker(
@@ -101,16 +265,7 @@ class PtcRuntime:
         signal: AbortSignal | None,
     ) -> PtcRunResult:
         worker = self.worker or Path(__file__).with_name("worker.js")
-        process = await asyncio.create_subprocess_exec(
-            "node",
-            str(worker),
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        assert process.stdin is not None and process.stdout is not None
-        stdin = cast(asyncio.StreamWriter, process.stdin)
-        stdout = cast(asyncio.StreamReader, process.stdout)
+        child = await self._spawn(worker, signal)
         result: PtcRunResult | None = None
         progress: list[dict[str, Any]] = []
         cancelled = False
@@ -118,12 +273,11 @@ class PtcRuntime:
         def _on_abort() -> None:
             nonlocal cancelled
             cancelled = True
-            with contextlib.suppress(ProcessLookupError):
-                process.terminate()
+            child.terminate()
 
         remove_listener = signal.on_abort(_on_abort) if signal is not None else None
         try:
-            stdin.write(
+            await child.write(
                 (
                     json.dumps(
                         frame(
@@ -136,12 +290,11 @@ class PtcRuntime:
                     + "\n"
                 ).encode()
             )
-            await stdin.drain()
 
             async def _read() -> None:
                 nonlocal result
                 while True:
-                    line = await stdout.readline()
+                    line = await child.readline()
                     if line == b"":
                         break
                     try:
@@ -154,6 +307,7 @@ class PtcRuntime:
                     elif kind in ("result", "error"):
                         result = _validated_result(message)
                         result.progress = progress
+                        result.confinement = child.confinement
                         break
                     elif kind == "agent" and agent is not None:
                         call_id = message.get("callId")
@@ -166,8 +320,7 @@ class PtcRuntime:
                             reply = frame(
                                 "agentError", callId=call_id, message=str(exc)
                             )
-                        stdin.write((json.dumps(reply) + "\n").encode())
-                        await stdin.drain()
+                        await child.write((json.dumps(reply) + "\n").encode())
 
             await asyncio.wait_for(_read(), self.timeout_ms / 1000)
             if cancelled:
@@ -175,6 +328,7 @@ class PtcRuntime:
                     stop_reason="cancelled",
                     error_code="CANCELLED",
                     progress=progress,
+                    confinement=child.confinement,
                 )
             if result is None:
                 return PtcRunResult(
@@ -182,19 +336,22 @@ class PtcRuntime:
                     error="worker exited without a terminal frame",
                     error_code="RUN_FAILED",
                     progress=progress,
+                    confinement=child.confinement,
                 )
-            return result
+            return await self._spill(result)
         except TimeoutError:
             return PtcRunResult(
                 stop_reason="error",
                 error="worker timed out",
                 error_code="RUN_FAILED",
                 progress=progress,
+                confinement=child.confinement,
             )
         finally:
             if remove_listener is not None:
                 remove_listener()
-            stdin.close()
-            with contextlib.suppress(ProcessLookupError):
-                process.terminate()
-            await process.wait()
+            child.close()
+            with contextlib.suppress(Exception):
+                child.terminate()
+            with contextlib.suppress(Exception):
+                await child.wait()
