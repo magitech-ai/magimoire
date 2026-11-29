@@ -38,9 +38,12 @@ class RemoteControllers:
             "session/close": self.session_close,
             "session/prompt": self.session_prompt,
             "session/events": self.session_events,
+            "session/fork": self.session_fork,
+            "session/history": self.session_history,
             "workspace/stat": self.workspace_stat,
             "workspace/read": self.workspace_read,
             "workspace/list": self.workspace_list,
+            "workspace/changes": self.workspace_changes,
             "job/list": self.job_list,
             "job/get": self.job_get,
             "job/read": self.job_read,
@@ -49,6 +52,18 @@ class RemoteControllers:
             "settings/set": self.settings_set,
             "terminal/open": self.terminal_open,
         }
+
+    @staticmethod
+    def _require_owner(params: Mapping[str, Any]) -> None:
+        principal = params.get("principal")
+        if not isinstance(principal, Mapping) or principal.get("kind") != "owner":
+            raise PermissionError("an explicit owner principal is required")
+
+    @staticmethod
+    def _not_archived(session: Any) -> None:
+        header = getattr(session, "header", None)
+        if isinstance(header, Mapping) and header.get("archived") is True:
+            raise ValueError("archived sessions are read-only")
 
     def _session_lock(self, session_id: str) -> asyncio.Lock:
         lock = self._locks.get(session_id)
@@ -135,6 +150,60 @@ class RemoteControllers:
         return {"sessionId": session_id, "events": events}
 
     # workspace files
+    async def session_fork(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Fork a live session at a durable boundary for an owner principal."""
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        session = self.ctx.sessions.read(session_id)
+        if session is None:
+            raise ValueError(f"session not found: {session_id}")
+        self._not_archived(session)
+        boundary = params.get("atSeq", params.get("boundary"))
+        allow_migration = params.get("allowMigration", True)
+        if not isinstance(allow_migration, bool):
+            raise TypeError("allowMigration must be a boolean")
+        if boundary is not None and (
+            isinstance(boundary, bool)
+            or not isinstance(boundary, int)
+            or boundary < 0
+            or boundary > len(session.events)
+        ):
+            raise ValueError("boundary must be a non-negative event index")
+        child_id = params.get("childSessionId")
+        if child_id is not None and not isinstance(child_id, str):
+            raise ValueError("childSessionId must be a string")
+        child = self.ctx.sessions.fork(session, boundary, child_id)
+        return {
+            "sessionId": child.session_id,
+            "forkedFrom": session_id,
+            "boundary": boundary if boundary is not None else len(session.events),
+        }
+
+    async def session_history(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Return a bounded, ordered slice of a session log."""
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        session = self.ctx.sessions.read(session_id)
+        if session is None:
+            raise ValueError(f"session not found: {session_id}")
+        self._not_archived(session)
+        since = params.get("sinceSeq", 0)
+        if isinstance(since, bool) or not isinstance(since, int) or since < 0:
+            raise ValueError("sinceSeq must be a non-negative integer")
+        limit = params.get("limit", 100)
+        if (
+            isinstance(limit, bool)
+            or not isinstance(limit, int)
+            or not 1 <= limit <= 1000
+        ):
+            raise ValueError("limit must be between 1 and 1000")
+        events = [
+            {"seq": event.seq, "type": event.type, "payload": event.payload}
+            for event in session.events
+            if event.seq >= since
+        ][:limit]
+        return {"sessionId": session_id, "events": events, "count": len(events)}
+
     async def workspace_stat(self, params: dict[str, Any]) -> dict[str, Any]:
         path = _require_string(params, "path")
         info = await self.ctx.fs.stat(await self.ctx.fs.resolve(path))
@@ -143,7 +212,45 @@ class RemoteControllers:
     async def workspace_read(self, params: dict[str, Any]) -> dict[str, Any]:
         path = _require_string(params, "path")
         text = await self.ctx.fs.read_text(await self.ctx.fs.resolve(path))
-        return {"path": path, "text": text}
+        lines = text.split("\n")
+        if lines and lines[-1] == "":
+            lines.pop()
+        offset = params.get("offset", 1)
+        limit = params.get("limit", 200)
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 1:
+            raise ValueError("offset must be a 1-based line number")
+        if (
+            isinstance(limit, bool)
+            or not isinstance(limit, int)
+            or not 1 <= limit <= 1000
+        ):
+            raise ValueError("limit must be between 1 and 1000")
+        start = offset - 1
+        page = lines[start : start + limit]
+        return {
+            "path": path,
+            "text": "\n".join(page),
+            "offset": offset,
+            "lines": len(page),
+            "eof": start + len(page) >= len(lines),
+        }
+
+    async def workspace_changes(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Read the durable workspace-change feed for one session."""
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        session = self.ctx.sessions.read(session_id)
+        if session is None:
+            raise ValueError(f"session not found: {session_id}")
+        since = params.get("sinceSeq", 0)
+        if isinstance(since, bool) or not isinstance(since, int) or since < 0:
+            raise ValueError("sinceSeq must be a non-negative integer")
+        changes = [
+            {"seq": event.seq, "payload": event.payload}
+            for event in session.events
+            if event.seq >= since and event.type == EventType.WORKSPACE_CHANGES
+        ]
+        return {"sessionId": session_id, "changes": changes}
 
     async def workspace_list(self, params: dict[str, Any]) -> dict[str, Any]:
         path = params.get("path", ".")
