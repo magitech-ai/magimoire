@@ -29,6 +29,7 @@ from magitech_harness.context.user_questions import Answer, UserQuestionError
 from magitech_harness.llm.message import create_user_message
 from magitech_harness.sdk.process_events import RuntimeObservation, RuntimeObserver
 from magitech_harness.sdk.protocol import JsonRpcLineTransport
+from magitech_harness.sdk.query_activity import QueryActivity
 from magitech_harness.session.events import EventType
 from magitech_harness.subagent.service import SubagentError
 
@@ -163,13 +164,25 @@ def _timezone(value: Any, *, omitted: bool = False) -> str | None:
 
 
 def _content_blocks(raw: Any) -> list[dict[str, Any]]:
-    """Validate prompt block shapes; content admission stays with the model path."""
+    """Validate prompt blocks; encoded images must be admission-ready."""
     if not isinstance(raw, list):
         raise TypeError("session/prompt contentBlocks must be an array")
     blocks: list[dict[str, Any]] = []
     for block in raw:
         if not isinstance(block, dict) or not isinstance(block.get("type"), str):
             raise TypeError("each content block must carry a string type")
+        if block.get("type") == "image" and "data" in block:
+            allowed = {"type", "data", "mimeType", "name"}
+            if (
+                set(block) - allowed
+                or not isinstance(block.get("data"), str)
+                or block.get("mimeType")
+                not in ("image/png", "image/jpeg", "image/webp", "image/gif")
+                or ("name" in block and not isinstance(block["name"], str))
+            ):
+                raise TypeError(
+                    "SDK encoded images require string data, a supported mimeType and an optional string name"
+                )
         blocks.append(dict(block))
     return blocks
 
@@ -366,6 +379,7 @@ class SdkJsonRpcServer:
         self._failures: dict[str, dict[str, Any]] = {}
         self._pending_questions: dict[str, str] = {}
         self._command_tasks: set[asyncio.Task[Any]] = set()
+        self._query_activities: set[QueryActivity] = set()
         self._cwd_overrides: dict[str, str] = {}
         self._shutdown_task: asyncio.Future[dict[str, Any]] | None = None
         self._install_bridges()
@@ -701,6 +715,50 @@ class SdkJsonRpcServer:
         finally:
             self._creations.pop(session_id, None)
 
+    async def _durable_content(
+        self, blocks: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Admit encoded images and replace them with durable references."""
+        encoded = [
+            block
+            for block in blocks
+            if block.get("type") == "image" and "data" in block
+        ]
+        if not encoded:
+            return blocks
+        store = self.ctx.get("attachments", None, strict=False)
+        if store is None:
+            raise ValueError("SDK image prompt requires an attachment store")
+        refs = store.save_images(
+            [
+                {
+                    "data": block["data"],
+                    "mediaType": block.get("mimeType"),
+                    **({"name": block["name"]} if "name" in block else {}),
+                }
+                for block in encoded
+            ]
+        )
+        index = 0
+        durable: list[dict[str, Any]] = []
+        for block in blocks:
+            if block.get("type") == "image" and "data" in block:
+                ref = refs[index]
+                index += 1
+                durable.append(
+                    {
+                        "type": "image",
+                        "attachment": {
+                            "id": ref.id,
+                            "mediaType": ref.mediaType,
+                            "size": ref.size,
+                        },
+                    }
+                )
+            else:
+                durable.append(block)
+        return durable
+
     async def _enqueue(
         self, session_id: str, blocks: list[dict[str, Any]], time_zone: str | None
     ) -> str:
@@ -712,7 +770,9 @@ class SdkJsonRpcServer:
             source["clientTimeZone"] = time_zone
         self._lifetime.throw_if_aborted()
         self._assert_live_agent(handle, session_id)
-        message = create_user_message(content=blocks, source=source)
+        durable = await self._durable_content(blocks)
+        self._assert_live_agent(handle, session_id)
+        message = create_user_message(content=durable, source=source)
         handle["agent"].followup(message)
         return str(message.get("id", ""))
 
@@ -742,7 +802,6 @@ class SdkJsonRpcServer:
                 raise TypeError("a command requires exactly one text block")
             images = [
                 {
-                    "type": "image",
                     "data": block["data"],
                     "mediaType": block.get("mimeType"),
                     **({"name": block["name"]} if "name" in block else {}),
@@ -754,6 +813,16 @@ class SdkJsonRpcServer:
                 raise TypeError("commands accept only text and encoded image blocks")
             handle = await self._session(session_id)
             self._assert_live_agent(handle, session_id)
+            activity = QueryActivity(
+                self.ctx,
+                handle["agent"],
+                self.transport,
+                session_id,
+                lambda: activity in self._query_activities,
+                self._lifetime,
+                self._query_activities.discard,
+            )
+            self._query_activities.add(activity)
             command_task = asyncio.create_task(
                 self.ctx.commands.execute(
                     handle["agent"], command_line, images, self._lifetime
@@ -762,22 +831,17 @@ class SdkJsonRpcServer:
             self._command_tasks.add(command_task)
             try:
                 execution = await command_task
+                self._assert_live_agent(handle, session_id)
+                if execution is None:
+                    raise ValueError(f"SDK command is unavailable: {command_line}")
+                activity.accept(execution)
+                wire = execution.to_dict()
+                return {"kind": "command", "execution": wire}
+            except BaseException:
+                activity.close()
+                raise
             finally:
                 self._command_tasks.discard(command_task)
-            self._assert_live_agent(handle, session_id)
-            if execution is None:
-                raise ValueError(f"SDK command is unavailable: {command_line}")
-            wire = execution.to_dict()
-            self.transport.notify(
-                "session.query.completed",
-                {
-                    "sessionId": session_id,
-                    "commandId": wire["commandId"],
-                    "finalResponse": wire["result"].get("text", ""),
-                    "finishReason": wire["result"].get("kind", ""),
-                },
-            )
-            return {"kind": "command", "execution": wire}
         message_id = await self._enqueue(session_id, blocks, time_zone)
         return {"kind": "prompt", "messageId": message_id}
 
