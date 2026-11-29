@@ -317,6 +317,40 @@ class SubagentService(Service):
         if waits:
             await asyncio.gather(*waits, return_exceptions=True)
 
+    async def drain_descendants(self, caller: Any) -> None:
+        """Dispose an owned descendant tree child-first."""
+
+        caller_id = getattr(caller, "id", None)
+        descendants: list[_Member] = []
+        for member in list(self._members.values()):
+            current = member
+            seen: set[str] = set()
+            while current.parent_id:
+                if current.parent_id == caller_id:
+                    descendants.append(member)
+                    break
+                if current.child_id in seen:
+                    break
+                seen.add(current.child_id)
+                parent = self._members.get(current.parent_id)
+                if parent is None:
+                    break
+                current = parent
+        agents = self.ctx.get("agents", None, strict=False)
+        for member in sorted(descendants, key=lambda row: row.depth, reverse=True):
+            agent = agents.get(member.child_id) if agents is not None else None
+            if agent is None:
+                continue
+            dispose = getattr(agent, "dispose", None)
+            if dispose is None:
+                fiber = getattr(agent, "fiber", None)
+                dispose = getattr(fiber, "dispose", None)
+            if callable(dispose):
+                result = dispose()
+                if hasattr(result, "__await__"):
+                    await result
+            self._members.pop(member.child_id, None)
+
     def root_of(self, caller: Any) -> Any:
         """The live root Agent of the caller's subagent tree.
 

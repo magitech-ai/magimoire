@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import contextlib
 import json
 import sys
 import uuid
@@ -13,6 +14,7 @@ from typing import Any, cast
 
 from magitech_harness.acp.codec import turn_end_to_stop_reason
 from magitech_harness.acp.protocol import CONFIG_OPTIONS, capabilities
+from magitech_harness.acp.startup import AcpStartup, apply_startup
 from magitech_harness.llm.message import create_user_message
 from magitech_harness.sdk.protocol import JsonRpcLineTransport
 from magitech_harness.session.events import EventType
@@ -33,8 +35,15 @@ class AcpServer:
         ctx: Any,
         transport: JsonRpcLineTransport,
         config: dict[str, Any] | None = None,
+        startup: AcpStartup | None = None,
+        exit: Callable[[int], None] | None = None,
     ) -> None:
         self.ctx = ctx
+        self.startup = startup or AcpStartup()
+        self.drain_timeout_s = float(
+            (config or {}).get("descendantDrainTimeoutS", 30.0)
+        )
+        self.exit = exit
         self.transport = transport
         self.config = config or {}
         self.sessions: dict[str, dict[str, Any]] = {}
@@ -45,6 +54,8 @@ class AcpServer:
         self._event_stop: Any = None
         transport.on_request(self.dispatch)
         self._event_stop = ctx.on("session/event", self._on_session_event)
+        transport.on_input_end(self._on_stdin_end)
+        self._eof_task: asyncio.Task[None] | None = None
         self._approval_stop = ctx.on("approval/request", self._on_approval_request)
 
     async def _on_approval_request(
@@ -79,6 +90,38 @@ class AcpServer:
         if kind == "cancelled":
             return "cancelled"
         return "rejected"
+
+    async def _drain_descendants(self, agent: Any, *, dispose: bool = False) -> None:
+        """Settle owned subagent work before prompt or close settlement."""
+        import asyncio
+
+        subagents = self.ctx.get("subagents", None, strict=False)
+        name = "drain_descendants" if dispose else "wait_for_tree_work"
+        waiter = getattr(subagents, name, None)
+        if callable(waiter):
+            result = waiter(agent)
+            if hasattr(result, "__await__"):
+                await asyncio.wait_for(result, self.drain_timeout_s)
+
+    def _on_stdin_end(self) -> None:
+        """Begin a bounded graceful shutdown when the client disconnects."""
+        if self._eof_task is not None:
+            return
+
+        async def _shutdown() -> None:
+            with contextlib.suppress(Exception):  # EOF must always exit
+                await asyncio.wait_for(
+                    self.close_all(), self.startup.stdin_eof_timeout_s
+                )
+            if self.exit is not None:
+                self.exit(0)
+
+        self._eof_task = asyncio.create_task(_shutdown())
+
+    async def close_all(self) -> None:
+        """Close every owned session in insertion order."""
+        for session_id in list(self.sessions):
+            await self.session_close({"sessionId": session_id})
 
     async def dispatch(self, method: str, params: dict[str, Any]) -> Any:
         handlers = {
@@ -277,6 +320,7 @@ class AcpServer:
         handle = self.sessions.pop(session_id, None)
         if handle is None:
             return {}
+        await self._drain_descendants(handle["agent"], dispose=True)
         result = handle["dispose"]()
         if asyncio.iscoroutine(result):
             await result
@@ -409,11 +453,22 @@ class AcpServer:
                 create_user_message(content=durable, source={"kind": "user"})
             )
             await handle["agent"].when_idle()
+            await self._drain_descendants(handle["agent"])
+            events = handle["agent"].session.events[first_seq:]
+            turns = [
+                event.payload.get("turn")
+                for event in events
+                if event.type == EventType.TURN_START
+            ]
+            target = turns[0] if turns else None
             reason: Any = None
-            for event in handle["agent"].session.events[first_seq:]:
-                if event.type == EventType.TURN_END:
+            for event in events:
+                if event.type == EventType.TURN_END and (
+                    target is None or event.payload.get("turn") == target
+                ):
                     reason = event.payload.get("reason")
-            return {"stopReason": turn_end_to_stop_reason(reason)}
+            stop = "cancelled" if reason is None else turn_end_to_stop_reason(reason)
+            return {"stopReason": stop}
         finally:
             self._prompts.discard(session_id)
 
@@ -493,6 +548,14 @@ async def apply(
     output: Any = None,
 ) -> None:
     """Mount the ACP stdio server on caller-owned streams."""
+    cfg = dict(config or {})
+    # Help and persona are parsed before stdio is claimed, matching the pinned
+    # application where --help exits without starting a transport.
+    cfg.setdefault(
+        "argv",
+        list(sys.argv[1:]) if input is None or output is None else [],
+    )
+    startup = apply_startup(ctx, cfg)
     if input is None or output is None:
         loop = asyncio.get_running_loop()
         reader = asyncio.StreamReader()
@@ -504,7 +567,13 @@ async def apply(
         input = reader
         output = asyncio.StreamWriter(write_transport, write_protocol, reader, loop)
     transport = JsonRpcLineTransport(input, output)
-    server = AcpServer(ctx, transport, config)
+    server = AcpServer(
+        ctx,
+        transport,
+        cfg,
+        startup=startup,
+        exit=cfg.get("exit") or sys.exit,
+    )
     transport.start()
     ctx.provide("acpServer", server)
     ctx.effect(lambda: server._event_stop, "acp server: close")

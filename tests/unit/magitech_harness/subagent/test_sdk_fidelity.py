@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 from typing import Any
 
@@ -132,3 +133,90 @@ def test_subagent_end_event_on_terminal_transition(tmp_path: Any) -> None:
     member.state = "running"
     service._sync_states()
     assert len([event for event in session.events if event.type == "subagent/end"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_drain_descendants_child_first() -> None:
+    ctx = _ctx()
+    service = SubagentService(ctx)
+    disposed: list[str] = []
+
+    class _Agent:
+        def __init__(self, name: str, *, fiber: bool = False) -> None:
+            self.name = name
+            self.fiber = (
+                SimpleNamespace(
+                    dispose=lambda: disposed.append(name) or asyncio.sleep(0)
+                )
+                if fiber
+                else None
+            )
+
+        async def dispose(self) -> None:
+            disposed.append(self.name)
+
+    registry = {
+        "child": _Agent("child"),
+        "grand": _Agent("grand", fiber=True),
+        "other": _Agent("other"),
+    }
+    ctx.reflect.provide("agents", SimpleNamespace(get=registry.get))
+    service._members["child"] = _Member(
+        child_id="child", name="child", parent_id="root", depth=1
+    )
+    service._members["grand"] = _Member(
+        child_id="grand", name="grand", parent_id="child", depth=2
+    )
+    service._members["other"] = _Member(
+        child_id="other", name="other", parent_id="elsewhere", depth=1
+    )
+    service._members["loop"] = _Member(
+        child_id="loop", name="loop", parent_id="loop", depth=1
+    )
+    await service.drain_descendants(SimpleNamespace(id="root"))
+    assert disposed == ["grand", "child"]
+    assert "child" not in service._members and "grand" not in service._members
+    assert "other" in service._members
+
+
+@pytest.mark.asyncio
+async def test_drain_descendants_more_branches() -> None:
+    ctx = _ctx()
+    service = SubagentService(ctx)
+    seen: list[str] = []
+
+    registry: dict[str, Any] = {
+        "top": SimpleNamespace(id="top"),
+        "mid": SimpleNamespace(id="mid", dispose=lambda: seen.append("mid")),
+        "sync": SimpleNamespace(id="sync"),
+        "no_dispose": SimpleNamespace(id="no_dispose"),
+    }
+    ctx.reflect.provide("agents", SimpleNamespace(get=registry.get))
+    service._members["top"] = _Member(
+        child_id="top", name="top", parent_id=None, depth=0
+    )
+    service._members["mid"] = _Member(
+        child_id="mid", name="mid", parent_id="top", depth=1
+    )
+    service._members["missing"] = _Member(
+        child_id="missing", name="missing", parent_id="top", depth=1
+    )
+    service._members["sync"] = _Member(
+        child_id="sync", name="sync", parent_id="top", depth=1
+    )
+    service._members["no_dispose"] = _Member(
+        child_id="no_dispose", name="nd", parent_id="top", depth=1
+    )
+    await service.drain_descendants(SimpleNamespace(id="top"))
+    assert "mid" in seen
+    assert "mid" not in service._members
+
+    async def _noop() -> None:
+        seen.append("noop")
+
+    registry["sync"] = SimpleNamespace(id="sync", fiber=SimpleNamespace(dispose=_noop))
+    service._members["sync"] = _Member(
+        child_id="sync", name="sync", parent_id="root", depth=1
+    )
+    await service.drain_descendants(SimpleNamespace(id="root"))
+    assert seen == ["mid", "noop"]
