@@ -329,6 +329,11 @@ EXPECTED_ROWS = [
         "config": {"fetch": True, "searchTimeoutMs": 60000},
     },
     {
+        "id": "tool-workflow",
+        "name": "magitech_harness.ptc.workflow:apply",
+        "config": {"timeoutMs": 30000},
+    },
+    {
         "id": "subagent",
         "name": "magitech_harness.subagent.service:SubagentService",
         "config": {"maxActiveSubagents": 10, "maxDepth": 1},

@@ -212,6 +212,7 @@ async def test_phase3_scripted_transcript_replay_and_resume(tmp_path: Path) -> N
         "wait_agent",
         "web_fetch",
         "web_search",
+        "workflow",
         "write_file",
     ]
     assert captured_options[0]["sessionId"] == "replay-sess"

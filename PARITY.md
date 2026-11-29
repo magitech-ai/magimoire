@@ -144,9 +144,9 @@ Each DSH row: package, DSH source, owning repo, Python implementation, verdict, 
 | 73 | tool-subagent-control | `@deepseek-ai/dsh-tool-subagent-control` | packages/subagent/tool-subagent-control/src/index.ts:45 | magitech-harness (base tool) | `src/magitech_harness/subagent/tools.py` | DONE | `tests/unit/magitech_harness/subagent/test_surface.py`, `tests/unit/magitech_harness/subagent/test_manager.py` |
 | 74 | tool-subagent | `@deepseek-ai/dsh-tool-subagent` | packages/subagent/tool-subagent/src/index.ts:103 | magitech-harness (base tool) | `src/magitech_harness/subagent/tools.py` | DONE | `tests/unit/magitech_harness/subagent/test_surface.py`; dsh tool name `subagent` plus `list_subagent_models` |
 | 75 | tool-subagent-fork | `@deepseek-ai/dsh-tool-subagent` (fork) | packages/subagent/tool-subagent/src/index.ts:103 | magitech-harness (base tool) | `src/magitech_harness/subagent/tools.py` | DONE | `tests/unit/magitech_harness/subagent/test_manager.py`; tool name `subagent_fork` |
-| 76 | ptc-runtime | `@deepseek-ai/dsh-ptc-runtime-node` | packages/ptc-runtime/ptc-runtime-node/src/ | magitech-harness | NONE | MISSING | PTC Node runtime IN SCOPE FOR THE GATE (decision 5): sandboxed JS runtime driven from Python; not ported. |
-| 77 | workflow-ptc | `@deepseek-ai/dsh-workflow-ptc` | packages/workflow/workflow-ptc/src/ | magitech-harness | NONE | MISSING | IN SCOPE FOR THE GATE (decision 5): workflow engine with JS/TS script authorship; not ported. |
-| 78 | tool-workflow | `@deepseek-ai/dsh-tool-workflow` | packages/workflow/tool-workflow/src/index.ts | magitech-harness | NONE | MISSING | The `workflow` tool executes JavaScript orchestration scripts through `@deepseek-ai/dsh-workflow-ptc` (row 77). IN SCOPE FOR THE GATE (decision 5): `workflow` tool name, schema, hooks and envelope are model-facing; with no Python-driven JS engine yet, the tool is absent from the catalog. |
+| 76 | ptc-runtime | `@deepseek-ai/dsh-ptc-runtime-node` | packages/ptc-runtime/ptc-runtime-node/src/ | magitech-harness | `src/magitech_harness/ptc/runtime.py`, `worker.js` | DONE | `PtcRuntime` runs model-authored JS in a Node worker through an NDJSON control protocol with the six workflow hooks, serialized-result caps, forwarded worker timeout and abort-driven process termination surfacing `CANCELLED`. Probe: `tests/unit/magitech_harness/ptc/test_workflow.py` (100% statement/branch coverage; real Node worker smoke covering hooks, fatal/non-fatal errors, deep-frozen args and mid-run cancellation). Full sandbox/subprocess confinement and spill are tracked at rows 157–159 |
+| 77 | workflow-ptc | `@deepseek-ai/dsh-workflow-ptc` | packages/workflow/workflow-ptc/src/ | magitech-harness | `src/magitech_harness/ptc/workflow.py` | DONE | `WorkflowEngine` validates meta/script/args, routes `agent()` to managed child agents, applies AGENT_CAP with failed-start slot release, and projects the four durable dsh workflow session events with matching payloads. Probe: `tests/unit/magitech_harness/ptc/test_workflow.py` (100% coverage). Background jobs and full cap fidelity are tracked at row 160 |
+| 78 | tool-workflow | `@deepseek-ai/dsh-tool-workflow` | packages/workflow/tool-workflow/src/index.ts | magitech-harness | `src/magitech_harness/ptc/workflow.py:workflow_definition` | DONE | The `workflow` tool exposes the dsh `meta`/`script`/`args` schema and foreground envelope with `runId`, `agentsStarted` and serialized result; it forwards the caller signal and session, and is mounted by `profiles/base.yaml` (`tool-workflow`). Probe: `tests/unit/magitech_harness/ptc/test_workflow.py`, `test_base_bundle.py` |
 | 79 | timeout-policy | `@deepseek-ai/dsh-tool-call-timeout-policy` | packages/guard/timeout-policy/src/index.ts | magitech-harness | `src/magitech_harness/tools/timeout_guard.py` | DONE | `tests/integration/test_loop_hygiene_guards.py` |
 | 80 | spill-local | `@deepseek-ai/dsh-spill-local` | packages/spill/spill-local/src/index.ts | magitech-harness | `src/magitech_harness/spill/local.py` | DONE | `tests/unit/magitech_harness/spill/test_local.py` |
 | 81 | spill-policy | `@deepseek-ai/dsh-spill-policy` | packages/spill/spill-policy/src/index.ts | magitech-harness | `src/magitech_harness/spill/policy.py` | DONE | `tests/unit/magitech_harness/spill/test_policy.py` |
@@ -200,7 +200,7 @@ DSH base registers these model-facing tool names; each must exist in the Python 
 | `team_task_update` | packages/team/tool-agent-team/src/index.ts:202 | `team_task_update` | `src/magitech_harness/team/tools.py` | DONE | `test_team.py` |
 | `plan` | packages/plan/plan-mode/src/index.ts:252 | `plan` | `src/magitech_harness/plan/tools.py` | DONE | `test_plan.py` |
 | `exit_plan_mode` | packages/plan/plan-mode/src/index.ts | `exit_plan_mode` | `src/magitech_harness/plan/tools.py` | DONE | `test_plan.py` |
-| `workflow` | packages/workflow/tool-workflow/src/index.ts | — | NONE | MISSING | In scope for the gate: depends on the JS runtime at row 77 (ADR 0025 decision 5). |
+| `workflow` | packages/workflow/tool-workflow/src/index.ts | `workflow` | `src/magitech_harness/ptc/workflow.py` | DONE | `test_workflow.py` |
 | `run_code` | packages/core/tool-executor-ptc/src/index.ts | — | NONE | MISSING | In scope for the gate: PTC executor at row 96 (ADR 0025 decision 5). |
 | `web_search` | packages/web/tool-web/src/search.ts:367 | `web_search` | `src/magitech_harness/web/tools.py` | DONE | `test_web.py` |
 | `web_fetch` | packages/web/tool-web/src/fetch.ts:460 | `web_fetch` | `src/magitech_harness/web/tools.py` | DONE | `test_web.py` |
@@ -269,6 +269,11 @@ until it has a Python implementation and a behavioral-equivalence probe.
 | 154 | ACP image prompt admission | `packages/acp/acp/src/content.ts` | magitech-harness | NONE | MISSING | Row 111 admits only text blocks and advertises `promptCapabilities.image: false`; probe when implemented |
 | 155 | ACP app startup lifecycle | `packages/bundle/acp-app/` | magitech-harness | NONE | MISSING | Row 112 has no `--help` command gate, persona override or bounded stdin-EOF exit; probe when implemented |
 | 156 | ACP quiescence and descendants | `packages/acp/acp/src/session.ts` | magitech-harness | NONE | MISSING | Row 111 prompt/close do not drain subagent descendants or ordered output updates before settlement, and prompt stop reasons use the prompted interval rather than a fully correlated inflight-turn record; probe when implemented |
+| 157 | PTC sandbox confinement | `packages/ptc-runtime/ptc-runtime-node/src/` | magitech-harness | NONE | MISSING | Row 76 spawns Node directly rather than through `ctx.sandbox.confine` plus `ctx.subprocess.spawn` with denial facts; probe when implemented |
+| 158 | PTC spill and output limits | `packages/ptc-runtime/ptc-runtime-node/src/` | magitech-harness | NONE | MISSING | Row 76 caps result characters but does not spill bounded worker output to `SpillStore` or surface locator notices; probe when implemented |
+| 159 | PTC worker protocol fidelity | `packages/ptc-runtime/ptc-runtime-node/src/protocol.ts` | magitech-harness | NONE | MISSING | Row 76 implements a simplified NDJSON control protocol; the pinned revisioned frames, heap/message caps and persistent-in-memory isolation are not ported; probe when implemented |
+| 160 | PTC workflow background and caps | `packages/workflow/tool-workflow/src/`, `workflow-ptc/src/` | magitech-harness | NONE | MISSING | Row 77 has no `run_in_background` job mode, `maxItemsPerCall`/`ITEM_CAP` or sync-timeout enforcement; probe when implemented |
+| 161 | PTC `run_code` executor | `packages/core/tool-executor-ptc/src/` | magitech-harness | NONE | MISSING | Row 96 remains unported: the reserved `run_code` tool, generated TypeScript SDK, nested-call limits and dispatch-event pairing are absent; probe when implemented |
 
 `packages/web/tool-web` and `packages/boot/plugin-manager` are base-bundle rows (92, 1, 2) and are
 not duplicated here.
@@ -343,16 +348,16 @@ registrations remain.
 
 ## Acceptance summary
 
-- Phase 0 covers the 101 base-bundle rows; Phase 1 adds 32 application and non-base rows. The tool
+- Phase 0 covers the 101 base-bundle rows; Phase 1 adds 60 application and non-base rows. The tool
   inventory records model-facing names separately. Current verdict counts across the whole ledger:
-  128 DONE, 17 PARTIAL, 37 MISSING, 0 DIVERGED, 2 OUT OF SCOPE.
-- Phase 0: rows 9–12 are accepted substitutions (PARTIAL); rows 76–78 and 96 are in scope for the
-  gate and MISSING; the marketplace-phase DeepSeek rows are PARTIAL with a named acceptor.
+  132 DONE, 17 PARTIAL, 38 MISSING, 0 DIVERGED, 2 OUT OF SCOPE.
+- Phase 0: rows 9–12 are accepted substitutions (PARTIAL); rows 76–78 are DONE with probes; row 96
+  is in scope for the gate and MISSING; the marketplace-phase DeepSeek rows are PARTIAL with a named acceptor.
 - Phase 1: rows 102–119 are DONE with executable probes (launcher, headless, SDK wire/server/client/
-  bundles/runtime, controllers, ACP server and profile); 31 rows are MISSING and in scope; rows
+  bundles/runtime, controllers, ACP, PTC/workflow); 36 rows are MISSING and in scope; rows
   128–131 are deferred; rows 132–133 are explicit exclusions.
-- Tier 1 model-facing tools: every in-scope name is DONE with a probe except `workflow` and
-  `run_code`, which are MISSING pending the JS-runtime gate work.
+- Tier 1 model-facing tools: every in-scope name is DONE with a probe except `run_code`, which is
+  MISSING pending the PTC executor (row 161).
 - The gate (ADR 0025): DONE requires an executable probe and, for rows added under that ADR,
   behavioral equivalence against a pinned fixture. MISSING fails the gate. PARTIAL requires a named
   acceptor and phase. Divergence opens only when the in-scope rows are DONE and the re-probe
