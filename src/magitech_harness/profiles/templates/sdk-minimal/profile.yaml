@@ -1,0 +1,4 @@
+- id: sdk-jsonrpc-server
+  name: magitech_harness.sdk.server:apply
+  config:
+    maxTokensAsSuccess: false
