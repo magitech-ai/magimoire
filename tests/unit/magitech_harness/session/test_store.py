@@ -1256,6 +1256,15 @@ def _user_event(seq: int, text: str = "hi") -> SessionEvent:
 
 def _minimal_payload(type: str) -> dict:
     """A payload that passes payload validation for one event type."""
+    if type == "subagent/end":
+        return {
+            "provider": "spawn",
+            "agentId": "sub-1",
+            "parentSessionId": "parent",
+            "childSessionId": "sub-1",
+            "status": "completed",
+            "stopReason": "completed",
+        }
     if type == "user/question":
         return {"callId": "q1", "questions": [{"id": "q1", "question": "Pick"}]}
     if type == "user/message":
@@ -1370,7 +1379,7 @@ async def test_session_appends_all_64_types_and_replays_in_order(
     service.store.register_message_projection(_ImageOffloadProjection())  # type: ignore[arg-type]
     session = service.create("all64")
     types = sorted(KNOWN_SESSION_EVENT_TYPES)
-    assert len(types) == 64
+    assert len(types) == 65
     for seq, type in enumerate(types):
         event = service.log_event(
             session,
@@ -1381,7 +1390,7 @@ async def test_session_appends_all_64_types_and_replays_in_order(
         assert event.seq == seq
         assert event.type == type
     assert [event.type for event in session.events] == types
-    assert [event.seq for event in session.events] == list(range(64))
+    assert [event.seq for event in session.events] == list(range(65))
     await service.flush(session)
     # The canonical user/message is title-eligible, so the title service
     # commits a deterministic fallback title for it; drain the deferred
@@ -1396,8 +1405,8 @@ async def test_session_appends_all_64_types_and_replays_in_order(
     reloaded = service2.load("all64")
     assert reloaded is not None
     assert [event.type for event in reloaded.events] == [*types, "session/title"]
-    assert [event.seq for event in reloaded.events] == list(range(65))
-    fallback = reloaded.events[64]
+    assert [event.seq for event in reloaded.events] == list(range(66))
+    fallback = reloaded.events[65]
     assert fallback.payload["title"] == "x"
     assert fallback.payload["source"] == {"kind": "fallback"}
 
