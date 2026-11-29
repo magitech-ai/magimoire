@@ -14,10 +14,11 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import inspect
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 from animas import Context, Service
 
@@ -192,9 +193,9 @@ class UserQuestionService(Service):
                 "no user-question answerer is registered", "ASK_UNAVAILABLE"
             )
         try:
-            result = self._answerers[-1](pending, signal)
-            if hasattr(result, "__await__"):
-                result = await result
+            result = await self._invoke_answerer(
+                len(self._answerers) - 1, pending, signal
+            )
         except asyncio.CancelledError:
             raise
         except UserQuestionError:
@@ -212,6 +213,36 @@ class UserQuestionService(Service):
                 "ASK_ABORTED",
             )
         return self._validate_answers(result, normalized)
+
+    async def _invoke_answerer(
+        self, index: int, pending: Pending, signal: AbortSignal | None
+    ) -> Any:
+        """Call one answerer, giving waterfall-aware answerers a next hop."""
+        if index < 0:  # pragma: no cover - internal callers never underflow
+            raise UserQuestionError(
+                "no user-question answerer is registered", "ASK_UNAVAILABLE"
+            )
+        answerer = self._answerers[index]
+        try:
+            params = inspect.signature(answerer).parameters
+            accepts_next = any(
+                name in params for name in ("next", "next_answerer", "next_fn")
+            )
+        except (TypeError, ValueError):  # pragma: no cover - exotic callables
+            accepts_next = False
+        if accepts_next and index > 0:
+
+            async def _next(
+                next_pending: Pending, next_signal: AbortSignal | None
+            ) -> Any:
+                return await self._invoke_answerer(index - 1, next_pending, next_signal)
+
+            result = cast(Any, answerer)(pending, signal, _next)
+        else:
+            result = answerer(pending, signal)
+        if hasattr(result, "__await__"):
+            result = await result
+        return result
 
     @staticmethod
     def _validate_answers(result: Any, questions: list[dict[str, Any]]) -> list[Answer]:

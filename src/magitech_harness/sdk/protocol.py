@@ -304,6 +304,11 @@ class JsonRpcLineTransport:
         self._failure: Exception | None = None
         self._task: asyncio.Task[None] | None = None
         self._started = False
+        self._input_end: Callable[[], None] | None = None
+
+    def on_input_end(self, handler: Callable[[], None]) -> None:
+        """Install a callback invoked once when protocol input reaches EOF."""
+        self._input_end = handler
 
     def on_request(self, handler: RequestHandler) -> None:
         """Install (or replace) the incoming request handler."""
@@ -387,6 +392,8 @@ class JsonRpcLineTransport:
             while True:
                 raw = await self._reader.readline()
                 if raw == b"":
+                    if self._input_end is not None:
+                        self._input_end()
                     self._fail_pending(RuntimeError("JSON-RPC input closed"))
                     return
                 await self._handle_line(raw.decode("utf-8", errors="replace").strip())
