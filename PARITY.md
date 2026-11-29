@@ -262,7 +262,7 @@ until it has a Python implementation and a behavioral-equivalence probe.
 | 147 | SDK client advanced transport | `packages/sdk/client/src/client.ts`, `dispose.ts` | magitech-harness | `src/magitech_harness/sdk/client.py` | DONE | `subscribe_session_tree` filters notifications by live `subagent.started` lineage; requests accept per-call timeouts and abandon late responses with stderr context; close runs an EOF -> SIGTERM -> SIGKILL grace ladder with bounded waits. Probe: `tests/unit/magitech_harness/sdk/test_client_fidelity.py` |
 | 148 | SDK app full composition | `packages/bundle/sdk-app/cordis.patch.yml` | magitech-harness | `src/magitech_harness/profiles/templates/sdk/profile.yaml` | DONE | SDK composition overrides the system-prompt persona, disables GUI-only title production, mounts the schedule service and advertises maxTokensAsSuccess over the base bundle. Probe: `tests/unit/magitech_harness/profiles/test_sdk_composition.py` |
 | 149 | SDK minimal standalone tree | `packages/bundle/sdk-minimal/cordis.patch.yml` | magitech-harness | `src/magitech_harness/profiles/templates/sdk-minimal/profile.yaml`, `profiles/launcher.py` | DONE | A `__standalone__` marker makes the minimal profile a complete component tree with no base overlay; it boots the SDK server over a curated service set. Probe: `tests/unit/magitech_harness/profiles/test_sdk_composition.py` |
-| 150 | Native runtime carrier | `python/sdk-runtime/src/` | magitech-harness | NONE | MISSING | Platform executable, sidecars, manifest identity checks and download staging are not packaged; row 110 resolves a Python module subprocess instead; probe when implemented |
+| 150 | Native runtime carrier | `python/sdk-runtime/src/` | magitech-harness | `src/magitech_harness/runtime/carrier.py` | DONE | Platform carrier tags, executable and sidecar resolution with executable-bit checks, download/resource manifest identity validation including site-packages checks, office staging, opt-in node carrier and an explicit-home launcher. Probe: `tests/unit/magitech_harness/runtime/test_carrier.py` |
 | 151 | ACP MCP attach | `packages/acp/acp/src/mcp.ts` | magitech-harness | `src/magitech_harness/acp/mcp.py`, `mcp/client.py`, `acp/server.py` | DONE | Session declarations are validated (unique normalized names, explicit args, absolute stdio commands/env, strict HTTP URLs/headers), mounted through the registered mcpClient seam before agent publication, and disposed on session close. Probe: `tests/unit/magitech_harness/acp/test_mcp.py` |
 | 152 | ACP permission requests | `packages/acp/acp/src/index.ts` | magitech-harness | `src/magitech_harness/acp/server.py` | DONE | Approval requests with a callId bridge to `session/request_permission` (allow-once/reject-once/cancelled; unknown -> rejected) and delegate to the next composed answerer when unowned or without a callId. Probe: `tests/unit/magitech_harness/acp/test_acp_fidelity.py`, `test_acp_review_edges.py` |
 | 153 | ACP paging and config topology | `packages/acp/acp/src/index.ts`, `model-control.ts` | magitech-harness | `src/magitech_harness/acp/server.py` | DONE | `session/list` sorts newest-first and uses opaque keyset cursors with canonical validation; `session/set_config_option` emits `session/config_option_update`. Probe: `tests/unit/magitech_harness/acp/test_acp_fidelity.py`, `test_acp_review_edges.py` |
@@ -294,8 +294,9 @@ shape-level standard are re-probed where their notes record unported behavior:
 - row 26 `credentials` — cross-process writer lock, hot-reload watcher, and comment-preserving YAML
   edits.
 
-In-scope rows with no Python implementation are recorded as MISSING in Phase 0 (rows 76–78, 96) and
-Phase 1. Deferred rows are PARTIAL with a named acceptor and phase in the table below.
+All in-scope rows now have a Python implementation, an owning repository and an executable probe.
+Rows 52 and 26 have been re-probed against pinned fixtures. Deferred rows are PARTIAL with a named
+acceptor and phase in the table below.
 
 ## Relocation history
 
@@ -351,11 +352,11 @@ registrations remain.
 
 - Phase 0 covers the 101 base-bundle rows; Phase 1 adds 60 application and non-base rows. The tool
   inventory records model-facing names separately. Current verdict counts across the whole ledger:
-  170 DONE, 17 PARTIAL, 1 MISSING, 0 DIVERGED, 2 OUT OF SCOPE.
+  171 DONE, 17 PARTIAL, 0 MISSING, 0 DIVERGED, 2 OUT OF SCOPE.
 - Phase 0: rows 9–12 are accepted substitutions (PARTIAL); rows 76–78 and 96 are DONE with probes;
   the marketplace-phase DeepSeek rows are PARTIAL with a named acceptor.
 - Phase 1: rows 102–127 are DONE with executable probes (launcher, headless, SDK wire/server/client/
-  bundles/runtime, controllers, ACP, PTC/workflow, Web/Desktop and SDK/remote/ACP/PTC fidelity); 1 row is
+  bundles/runtime, controllers, ACP, PTC/workflow, Web/Desktop and SDK/remote/ACP/PTC fidelity); no rows are
   MISSING and in scope; rows 128–131 are deferred; rows 132–133 are explicit exclusions.
 - Tier 1 model-facing tools: every in-scope name is DONE with a probe, including `run_code` (row 161).
 - The gate (ADR 0025): DONE requires an executable probe and, for rows added under that ADR,
