@@ -24,7 +24,7 @@ PROFILE_DIR = "profiles"
 PROFILE_FILE = "profile.yaml"
 COMPONENTS_FILE = "components.yaml"
 TEMPLATES = Path(__file__).parent / "templates"
-SHIPPED_TEMPLATES = frozenset({"base", "headless", "sdk", "sdk-minimal"})
+SHIPPED_TEMPLATES = frozenset({"base", "headless", "sdk", "sdk-minimal", "acp"})
 RESERVED_NAMES = frozenset({"desktop"})
 
 
