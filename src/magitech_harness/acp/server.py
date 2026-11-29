@@ -10,9 +10,11 @@ import json
 import sys
 import uuid
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any, cast
 
 from magitech_harness.acp.codec import turn_end_to_stop_reason
+from magitech_harness.acp.mcp import mount_servers
 from magitech_harness.acp.protocol import CONFIG_OPTIONS, capabilities
 from magitech_harness.acp.startup import AcpStartup, apply_startup
 from magitech_harness.llm.message import create_user_message
@@ -50,6 +52,7 @@ class AcpServer:
         self.activating: set[str] = set()
         self._prompts: set[str] = set()
         self._models: dict[str, str] = {}
+        self._mcp: dict[str, list[dict[str, Any]]] = {}
         self._efforts: dict[str, str] = {}
         self._event_stop: Any = None
         transport.on_request(self.dispatch)
@@ -215,6 +218,9 @@ class AcpServer:
         path = self.ctx.fs.process_path(canonical)
         session_id = f"acp-{uuid.uuid4().hex}"
         self._models[session_id] = str(self.config.get("model", ""))
+        self._mcp[session_id] = await mount_servers(
+            self.ctx, params.get("mcpServers"), path
+        )
         await self._new_agent(session_id, path)
         return {"sessionId": session_id, "configOptions": self._options(session_id)}
 
@@ -304,6 +310,9 @@ class AcpServer:
             raise ValueError("agent registry is unavailable")
         self.activating.add(session_id)
         try:
+            self._mcp[session_id] = await mount_servers(
+                self.ctx, params.get("mcpServers"), str(Path.cwd())
+            )
             handle = await agents.resume(
                 {
                     "resumeSessionId": session_id,
@@ -326,6 +335,11 @@ class AcpServer:
             await result
         self.ctx.sessions.close(session_id)
         self._prompts.discard(session_id)
+        for config in self._mcp.pop(session_id, []):
+            clients = self.ctx.get("mcpClient", None, strict=False)
+            dispose = getattr(clients, "dispose", None)
+            if callable(dispose):
+                dispose(str(config.get("serverName", "")))
         return {}
 
     async def set_config_option(self, params: dict[str, Any]) -> dict[str, Any]:

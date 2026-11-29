@@ -60,6 +60,11 @@ EXPECTED_ROWS = [
         "config": {},
     },
     {
+        "id": "mcp-client",
+        "name": "magitech_harness.mcp.client:apply",
+        "config": {},
+    },
+    {
         "id": "tools",
         "name": "magitech_harness.tools.service:ToolService",
         "config": {},
