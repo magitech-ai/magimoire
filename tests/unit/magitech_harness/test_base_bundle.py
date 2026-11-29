@@ -354,6 +354,11 @@ EXPECTED_ROWS = [
         "config": {"timeoutMs": 30000},
     },
     {
+        "id": "run-code",
+        "name": "magitech_harness.ptc.run_code:apply",
+        "config": {},
+    },
+    {
         "id": "subagent",
         "name": "magitech_harness.subagent.service:SubagentService",
         "config": {"maxActiveSubagents": 10, "maxDepth": 1},
