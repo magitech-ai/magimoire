@@ -15,6 +15,7 @@ dependencies = [
 mth = "magitech_harness.cli:main"
 magitech = "magitech_harness.cli:main"
 magitech-harness = "magitech_harness.cli:main"
+mth-runtime = "magitech_harness.runtime.carrier:main"
 
 [tool.uv.sources]
 animas = { path = "../animas", editable = true }
