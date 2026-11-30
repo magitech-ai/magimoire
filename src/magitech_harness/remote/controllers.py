@@ -60,6 +60,8 @@ class RemoteControllers:
             "terminal/write": self.terminal_write,
             "terminal/reconnect": self.terminal_reconnect,
             "terminal/close": self.terminal_close,
+            "mcp/accounts/list": self.mcp_accounts_list,
+            "mcp/accounts/action": self.mcp_account_action,
         }
 
     @staticmethod
@@ -67,6 +69,45 @@ class RemoteControllers:
         principal = params.get("principal")
         if not isinstance(principal, Mapping) or principal.get("kind") != "owner":
             raise PermissionError("an explicit owner principal is required")
+
+    def _mcp_manager(self) -> Any:
+        manager = self.ctx.get("mcpManager", None, strict=False)
+        if manager is None or getattr(manager, "oauth", None) is None:
+            raise RuntimeError("managed MCP accounts are unavailable")
+        return manager
+
+    async def mcp_accounts_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        """List redacted OAuth statuses for managed MCP servers."""
+        self._require_owner(params)
+        manager = self._mcp_manager()
+        return {
+            "accounts": [
+                manager.oauth.status(name, manager.registry.get(name))
+                for name in manager.registry.names()
+                if manager.registry.get(name).oauth is not None
+            ]
+        }
+
+    async def mcp_account_action(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Run one managed MCP account lifecycle action."""
+        self._require_owner(params)
+        action, server = params.get("action"), params.get("server")
+        if not isinstance(server, str) or not server:
+            raise ValueError("server is required")
+        manager = self._mcp_manager()
+        entry = manager.registry.get(server)
+        oauth = manager.oauth
+        if action == "connect":
+            view = await oauth.start(server, entry)
+        elif action == "cancel":
+            view = await oauth.cancel(server, entry)
+        elif action == "sign-out":
+            view = await oauth.sign_out(server, entry)
+        elif action == "retry":
+            view = await oauth.restart(server, entry)
+        else:
+            raise ValueError(f"unknown MCP account action: {action}")
+        return {"account": view}
 
     @staticmethod
     def _not_archived(session: Any) -> None:
