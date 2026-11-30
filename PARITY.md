@@ -243,7 +243,7 @@ until it has a Python implementation and a behavioral-equivalence probe.
 | 128 | Liveshare bundle | `packages/experimental/liveshare/` | mth-components | NONE | PARTIAL | Deferred to post-parity marketplace phase: viewer roles and the separately deployed relay server. Accepted by Malcom 2026-11-28 (ADR 0025) |
 | 129 | Liveshare protocol | `packages/experimental/liveshare-protocol/src/` | mth-components | NONE | PARTIAL | Deferred with row 128. Accepted by Malcom 2026-11-28 (ADR 0025) |
 | 130 | Notion connector | `packages/connector/notion/src/` | mth-components | NONE | PARTIAL | The only connector ported; deferred to the marketplace phase, after the harness reaches parity. Accepted by Malcom 2026-11-28 (ADR 0025) |
-| 131 | Plugin-market generator | `apps/plugin-market-generator/` | mth-components | NONE | PARTIAL | Reference index generator for the marketplace; deferred to the marketplace phase. Accepted by Malcom 2026-11-28 (ADR 0025) |
+| 131 | Plugin-market generator | `apps/plugin-market-generator/` | mth-components | `src/mth_components/plugin_market_generator/{cli,component,generate,market_index,sources,files,packages,metadata,metrics}.py` | DONE | Faithful Python port with injected npm/Git transports and a validated format-1 index. Source parsing, bundle discovery, DSH range conjunction, display metadata, icons, metrics, caching, incremental generation and CLI all probed against pinned reference fixtures. Probes: `mth-components/tests/unit/mth_components/plugin_market_generator/` (test_sources, test_packages, test_metadata, test_generate, test_coverage*). |
 | 132 | Desktop publisher | `apps/desktop-publisher/` | magitech-ui | NONE | OUT OF SCOPE | Release tooling, not a runtime surface. Accepted by Malcom 2026-11-28 (ADR 0025) |
 | 133 | Unselected experimental bundles | `packages/experimental/` (58 package dirs) | — | NONE | OUT OF SCOPE | See the explicit-exclusion table below; liveshare is tracked at rows 128–129. Accepted by Malcom 2026-11-28 (ADR 0025) |
 | 134 | SDK server subagent notifications | `packages/sdk/server/src/server.ts` | magitech-harness | `src/magitech_harness/sdk/server.py`, `subagent/service.py` | DONE | `subagent.started`/`subagent.finished` notifications are emitted from durable `subagent/descriptor` and `subagent/end` session events; the lifecycle event is recorded once on terminal transition. Probes: `tests/unit/magitech_harness/sdk/test_server.py::test_subagent_lifecycle_notifications`, `tests/unit/magitech_harness/subagent/test_sdk_fidelity.py` |
@@ -295,10 +295,10 @@ shape-level standard are re-probed where their notes record unported behavior:
   edits.
 
 All in-scope rows now have a Python implementation, an owning repository and an executable probe.
-Rows 52 and 26 have been re-probed against pinned fixtures. Rows 89 and 90 were implemented in the
-marketplace phase with behavioral-equivalence probes against the pinned web provider fixtures
-(request bodies, headers, response projections, credential ordering and diagnostics). Deferred rows
-are PARTIAL with a named acceptor and phase in the table below.
+Rows 52 and 26 have been re-probed against pinned fixtures. Rows 89, 90 and 131 were implemented in the
+marketplace phase with behavioral-equivalence probes against the pinned web provider and generator
+fixtures (request bodies, headers, response projections, credential ordering, diagnostics, index
+validation and CLI behavior). Deferred rows are PARTIAL with a named acceptor and phase in the table below.
 
 ## Relocation history
 
@@ -332,7 +332,6 @@ registrations remain.
 | 9, 10, 11, 12 | accepted substitution at the gate | TypeScript/Cordis type and RPC artifacts replaced by the versioned Python host API and the fail-closed single-owner principal seam | Malcom 2026-11-28 |
 | 128, 129 | post-parity marketplace | Liveshare viewer roles and the separately deployed peer-sharing server; the gate keeps a single-owner host | Malcom 2026-11-28 |
 | 130 | marketplace phase | Notion, the only connector ported; the other five are explicit exclusions | Malcom 2026-11-28 |
-| 131 | marketplace phase | Plugin-market index generator for the official marketplace | Malcom 2026-11-28 |
 
 ## OUT OF SCOPE (explicit exclusions, with acceptor)
 
@@ -354,12 +353,12 @@ registrations remain.
 
 - Phase 0 covers the 101 base-bundle rows; Phase 1 adds 60 application and non-base rows. The tool
   inventory records model-facing names separately. Current verdict counts across the whole ledger:
-  173 DONE, 15 PARTIAL, 0 MISSING, 0 DIVERGED, 2 OUT OF SCOPE.
+  174 DONE, 14 PARTIAL, 0 MISSING, 0 DIVERGED, 2 OUT OF SCOPE.
 - Phase 0: rows 9–12 are accepted substitutions (PARTIAL); rows 76–78, 89, 90 and 96 are DONE with
   probes; the remaining marketplace-phase DeepSeek rows are PARTIAL with a named acceptor.
 - Phase 1: rows 102–127 are DONE with executable probes (launcher, headless, SDK wire/server/client/
   bundles/runtime, controllers, ACP, PTC/workflow, Web/Desktop and SDK/remote/ACP/PTC fidelity); no rows are
-  MISSING and in scope; rows 128–131 are deferred; rows 132–133 are explicit exclusions.
+  MISSING and in scope; rows 128–130 are deferred and row 131 is DONE in the marketplace phase; rows 132–133 are explicit exclusions.
 - Tier 1 model-facing tools: every in-scope name is DONE with a probe, including `run_code` (row 161).
 - The gate (ADR 0025): DONE requires an executable probe and, for rows added under that ADR,
   behavioral equivalence against a pinned fixture. MISSING fails the gate. PARTIAL requires a named
