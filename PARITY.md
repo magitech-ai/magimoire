@@ -157,8 +157,8 @@ Each DSH row: package, DSH source, owning repo, Python implementation, verdict, 
 | 86 | tool-goal | `@deepseek-ai/dsh-tool-goal` | packages/goal/tool-goal/src/index.ts:197 | magitech-harness (base tool) | `src/magitech_harness/goal/tools.py` | DONE | `tests/unit/magitech_harness/goal/test_goal.py` |
 | 87 | repeat-tool-reminder | `@deepseek-ai/dsh-repeat-tool-reminder` | packages/guard/repeat-tool-reminder/src/index.ts | magitech-harness | `src/magitech_harness/tools/repeat_guard.py` | DONE | `tests/integration/test_loop_hygiene_guards.py` |
 | 88 | web | `@deepseek-ai/dsh-web` | packages/web/web/src/index.ts | magitech-harness | `src/magitech_harness/web/service.py` | DONE | `tests/unit/magitech_harness/web/test_web.py` (provider protocol, route selection, duplicate-id rejection, `list_providers`, `web/providers-changed`, `WEB_*` taxonomy, central result cap). Typert Remote RPC wrapper is out of scope (row 12). |
-| 89 | web-search-deepseek | `@deepseek-ai/dsh-web-search-deepseek` | packages/web/web-search-deepseek/src/index.ts | mth-components (marketplace phase) | NONE | PARTIAL | DeepSeek account-sign-in provider: requires `dsh-deepseek-auth`, `dsh-credentials` and `dsh-launch-environment`, none of which exist in this harness (default route is Kilo). The provider-neutral `ctx.web` seam is ported (row 88) and accepts any registered search provider. DEFERRED: account-backed search provider; provider-neutral seam ported (row 88). Accepted by Malcom 2026-11-28 (ADR 0025). |
-| 90 | web-deepseek-api | `@deepseek-ai/dsh-web-deepseek-api` | packages/web/web-deepseek-api/src/index.ts | mth-components (marketplace phase) | NONE | PARTIAL | DeepSeek Search/Fetch API provider with the same `dsh-deepseek-auth` account-credential dependency as row 89; no equivalent account service in this harness. DEFERRED: DeepSeek Search/Fetch API provider as an opt-in web provider. Accepted by Malcom 2026-11-28 (ADR 0025). |
+| 89 | web-search-deepseek | `@deepseek-ai/dsh-web-search-deepseek` | packages/web/web-search-deepseek/src/index.ts | mth-components | `src/mth_components/web_deepseek/{component,native_search}.py` | DONE | Native server-side search provider (`deepseek-official`) on the provider-neutral `ctx.web` seam: Anthropic Messages body with `web_search_20250305`, citation-snippet joining, credential ordering through an injected `deepseek_auth`, redirect rejection, cancellation and the pinned `WEB_*` diagnostics. Probes: `mth-components/tests/unit/mth_components/web_deepseek/{test_native_search,test_transport,test_component}.py` with pinned request bodies and error messages. |
+| 90 | web-deepseek-api | `@deepseek-ai/dsh-web-deepseek-api` | packages/web/web-deepseek-api/src/index.ts | mth-components | `src/mth_components/web_deepseek/{search_api,fetch_api,transport}.py` | DONE | Direct Search API and Fetch API providers (`deepseek-search-api`, `deepseek-fetch-api`): ordered credential sources, `ori_question` bounding, per-second pacing, response projection, HTTP/redirect/cancellation handling and the exact endpoint guidance. Probes: `mth-components/tests/unit/mth_components/web_deepseek/{test_search_api,test_fetch_api,test_transport}.py` with pinned request bodies and diagnostics. |
 | 91 | web-fetch-http | `@deepseek-ai/dsh-web-fetch-http` | packages/web/web-fetch-http/src/index.ts | magitech-harness | `src/magitech_harness/web/service.py` | DONE | `tests/unit/magitech_harness/web/test_web.py` (byte/char caps, content-type classification, charset, same-origin redirects, bounded timeout, User-Agent) |
 | 92 | tool-web | `@deepseek-ai/dsh-tool-web` | packages/web/tool-web/src/search.ts:367 | magitech-harness (base tool) | `src/magitech_harness/web/tools.py` | DONE | `tests/unit/magitech_harness/web/test_web.py` (`web_search`, `web_fetch`; route-aware `when` admission, untrusted-data guidance) |
 | 93 | mcp-resources | `@deepseek-ai/dsh-mcp-resources` | packages/mcp/mcp-resources/src/index.ts | mth-components | `src/mth_components/bridges/mcp/component.py` | DONE | mth-components: `tests/unit/mth_components/bridges/mcp/test_component.py`, `tests/unit/mth_components/bridges/mcp/test_protocol.py` |
@@ -295,8 +295,10 @@ shape-level standard are re-probed where their notes record unported behavior:
   edits.
 
 All in-scope rows now have a Python implementation, an owning repository and an executable probe.
-Rows 52 and 26 have been re-probed against pinned fixtures. Deferred rows are PARTIAL with a named
-acceptor and phase in the table below.
+Rows 52 and 26 have been re-probed against pinned fixtures. Rows 89 and 90 were implemented in the
+marketplace phase with behavioral-equivalence probes against the pinned web provider fixtures
+(request bodies, headers, response projections, credential ordering and diagnostics). Deferred rows
+are PARTIAL with a named acceptor and phase in the table below.
 
 ## Relocation history
 
@@ -326,7 +328,7 @@ registrations remain.
 
 | Rows | Phase | Scope | Accepted by |
 |---|---|---|---|
-| 6, 8, 17, 24, 25, 40, 89, 90, 101 | marketplace phase | DeepSeek service-coupled extensions and connectors; the base bundle stays provider-neutral | Malcom 2026-11-28 |
+| 6, 8, 17, 24, 25, 40, 101 | marketplace phase | DeepSeek service-coupled extensions and connectors; rows 89 and 90 closed with pinned web-provider probes; the base bundle stays provider-neutral | Malcom 2026-11-28 |
 | 9, 10, 11, 12 | accepted substitution at the gate | TypeScript/Cordis type and RPC artifacts replaced by the versioned Python host API and the fail-closed single-owner principal seam | Malcom 2026-11-28 |
 | 128, 129 | post-parity marketplace | Liveshare viewer roles and the separately deployed peer-sharing server; the gate keeps a single-owner host | Malcom 2026-11-28 |
 | 130 | marketplace phase | Notion, the only connector ported; the other five are explicit exclusions | Malcom 2026-11-28 |
@@ -352,9 +354,9 @@ registrations remain.
 
 - Phase 0 covers the 101 base-bundle rows; Phase 1 adds 60 application and non-base rows. The tool
   inventory records model-facing names separately. Current verdict counts across the whole ledger:
-  171 DONE, 17 PARTIAL, 0 MISSING, 0 DIVERGED, 2 OUT OF SCOPE.
-- Phase 0: rows 9–12 are accepted substitutions (PARTIAL); rows 76–78 and 96 are DONE with probes;
-  the marketplace-phase DeepSeek rows are PARTIAL with a named acceptor.
+  173 DONE, 15 PARTIAL, 0 MISSING, 0 DIVERGED, 2 OUT OF SCOPE.
+- Phase 0: rows 9–12 are accepted substitutions (PARTIAL); rows 76–78, 89, 90 and 96 are DONE with
+  probes; the remaining marketplace-phase DeepSeek rows are PARTIAL with a named acceptor.
 - Phase 1: rows 102–127 are DONE with executable probes (launcher, headless, SDK wire/server/client/
   bundles/runtime, controllers, ACP, PTC/workflow, Web/Desktop and SDK/remote/ACP/PTC fidelity); no rows are
   MISSING and in scope; rows 128–131 are deferred; rows 132–133 are explicit exclusions.
