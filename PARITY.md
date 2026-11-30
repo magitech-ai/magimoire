@@ -77,10 +77,10 @@ Each DSH row: package, DSH source, owning repo, Python implementation, verdict, 
 | 6 | deepseek-llm-api-extensions | `@deepseek-ai/dsh-deepseek-llm-api-extensions` | packages/llm/deepseek-llm-api-extensions/src/ | mth-components (marketplace phase) | NONE | PARTIAL | DeepSeek-specific extension DEFERRED: DeepSeek LLM API extension; Search/Fetch ship as opt-in `ctx.web` providers on the provider-neutral seam (row 88). Accepted by Malcom 2026-11-28 (ADR 0025). |
 | 7 | session | `@deepseek-ai/dsh-session` | packages/core/session/src/index.ts | magitech-harness | `src/magitech_harness/session/service.py` | DONE | `tests/unit/magitech_harness/session/test_service.py` |
 | 8 | session-log-deepseek | `@deepseek-ai/dsh-session-log-deepseek` | packages/session/session-log-deepseek/src/ | mth-components (marketplace phase) | NONE | PARTIAL | DSH-specific log contributor DEFERRED: DeepSeek log contributor tied to the Platform account stack. Accepted by Malcom 2026-11-28 (ADR 0025). |
-| 9 | typert | `@deepseek-ai/dsh-typert-registry` | packages/typert/registry/src/ | magitech-harness (capability equivalent) | NONE | PARTIAL | type graph runtime SUBSTITUTION (decision 4): the type graph is a TypeScript/Cordis artifact; the host-facing API is an explicit versioned Python surface. Accepted by Malcom 2026-11-28 (ADR 0025). |
-| 10 | typert-loader | `@deepseek-ai/dsh-typert-loader` | packages/typert/loader/src/ | magitech-harness (capability equivalent) | NONE | PARTIAL | SUBSTITUTION (decision 4): TypeScript build-time schema generation has no Python counterpart; controller behavior is the parity target. Accepted by Malcom 2026-11-28 (ADR 0025). |
-| 11 | typert-gateway | `@deepseek-ai/dsh-api-gateway` | packages/api/gateway/src/ | magitech-harness (capability equivalent) | NONE | PARTIAL | API gateway SUBSTITUTION (decision 4): typed RPC descriptors and stream multiplexing collapse into the Python host API and NiceGUI transport. Accepted by Malcom 2026-11-28 (ADR 0025). |
-| 12 | remote-access | `@deepseek-ai/dsh-api-remote-access` | packages/api/remote-access/src/ | magitech-harness (capability equivalent) | NONE | PARTIAL | remote access The single-owner fail-closed principal seam is the gate; the liveshare role model is a post-parity marketplace component (decision 4). Accepted by Malcom 2026-11-28 (ADR 0025). |
+| 9 | typert | `@deepseek-ai/dsh-typert-registry` | packages/typert/registry/src/ | magitech-harness | `src/magitech_harness/tools/schema.py` | DONE | Capability-equivalent (ADR 0027): typed tool descriptors and input validation replace the TS/Cordis type-graph runtime. Probes: `tests/unit/magitech_harness/tools/test_schema.py`, `test_json_schema.py`. |
+| 10 | typert-loader | `@deepseek-ai/dsh-typert-loader` | packages/typert/loader/src/ | magitech-harness | `src/magitech_harness/tools/schema.py`, `src/magitech_harness/remote/controllers.py` | DONE | Capability-equivalent (ADR 0027): Python type annotations and runtime schema derivation replace build-time generation; controller behavior is the parity target. Probe: `tests/unit/magitech_harness/remote/test_controllers.py`. |
+| 11 | typert-gateway | `@deepseek-ai/dsh-api-gateway` | packages/api/gateway/src/ | magitech-harness | `src/magitech_harness/sdk/{protocol,server}.py`, `src/magitech_harness/remote/controllers.py` | DONE | Capability-equivalent (ADR 0027): typed JSON-RPC frames, stream multiplexing and the versioned host API replace the TS RPC gateway; NiceGUI transport lives in `magitech-ui`. Probes: `tests/unit/magitech_harness/sdk/test_protocol.py`, `test_server.py`, `test_sdk_fidelity_rows.py`, `test_sdk_fidelity_rows3.py`. |
+| 12 | remote-access | `@deepseek-ai/dsh-api-remote-access` | packages/api/remote-access/src/ | magitech-harness | `src/magitech_harness/remote/controllers.py` | DONE | Capability-equivalent (ADR 0027): single-owner fail-closed principal gate and versioned method routing (`_require_owner`). Probes: `tests/unit/magitech_harness/remote/test_controllers.py`, `test_advanced_controllers.py`. |
 | 13 | session-title | `@deepseek-ai/dsh-session-title` | packages/session/session-title/src/index.ts | magitech-harness | `src/magitech_harness/session/title.py` | DONE | `tests/unit/magitech_harness/session/test_title.py` |
 | 14 | session-title-llm | `@deepseek-ai/dsh-session-title-first-prompt-llm` | packages/session/session-title-first-prompt-llm/src/index.ts | magitech-harness | `src/magitech_harness/session/title_first_prompt.py` | DONE | `tests/unit/magitech_harness/session/test_title_first_prompt.py` |
 | 15 | user-questions | `@deepseek-ai/dsh-user-questions` | packages/interaction/user-questions/src/index.ts | magitech-harness | `src/magitech_harness/context/user_questions.py` | DONE | `tests/unit/magitech_harness/compaction/test_pruner_and_default_model.py` |
@@ -298,7 +298,8 @@ All in-scope rows now have a Python implementation, an owning repository and an 
 Rows 52 and 26 have been re-probed against pinned fixtures. Rows 89, 90 and 131 were implemented in the
 marketplace phase with behavioral-equivalence probes against the pinned web provider and generator
 fixtures (request bodies, headers, response projections, credential ordering, diagnostics, index
-validation and CLI behavior). Deferred rows are PARTIAL with a named acceptor and phase in the table below.
+validation and CLI behavior). Rows 9–12 are DONE as capability equivalents under ADR 0027. Deferred
+rows are PARTIAL with a named acceptor and phase in the table below.
 
 ## Relocation history
 
@@ -329,7 +330,6 @@ registrations remain.
 | Rows | Phase | Scope | Accepted by |
 |---|---|---|---|
 | 6, 8, 17, 24, 25, 40, 101 | marketplace phase | DeepSeek service-coupled extensions and connectors; rows 89 and 90 closed with pinned web-provider probes; the base bundle stays provider-neutral | Malcom 2026-11-28 |
-| 9, 10, 11, 12 | accepted substitution at the gate | TypeScript/Cordis type and RPC artifacts replaced by the versioned Python host API and the fail-closed single-owner principal seam | Malcom 2026-11-28 |
 | 128, 129 | post-parity marketplace | Liveshare viewer roles and the separately deployed peer-sharing server; the gate keeps a single-owner host | Malcom 2026-11-28 |
 | 130 | marketplace phase | Notion, the only connector ported; the other five are explicit exclusions | Malcom 2026-11-28 |
 
@@ -353,9 +353,8 @@ registrations remain.
 
 - Phase 0 covers the 101 base-bundle rows; Phase 1 adds 60 application and non-base rows. The tool
   inventory records model-facing names separately. Current verdict counts across the whole ledger:
-  174 DONE, 14 PARTIAL, 0 MISSING, 0 DIVERGED, 2 OUT OF SCOPE.
-- Phase 0: rows 9–12 are accepted substitutions (PARTIAL); rows 76–78, 89, 90 and 96 are DONE with
-  probes; the remaining marketplace-phase DeepSeek rows are PARTIAL with a named acceptor.
+  178 DONE, 10 PARTIAL, 0 MISSING, 0 DIVERGED, 2 OUT OF SCOPE.
+- Phase 0: rows 9–12 are capability-equivalent DONE under ADR 0027; rows 76–78, 89, 90 and 96 are DONE with probes; the remaining marketplace-phase DeepSeek rows are PARTIAL with a named acceptor.
 - Phase 1: rows 102–127 are DONE with executable probes (launcher, headless, SDK wire/server/client/
   bundles/runtime, controllers, ACP, PTC/workflow, Web/Desktop and SDK/remote/ACP/PTC fidelity); no rows are
   MISSING and in scope; rows 128–130 are deferred and row 131 is DONE in the marketplace phase; rows 132–133 are explicit exclusions.
