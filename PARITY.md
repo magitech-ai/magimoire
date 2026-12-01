@@ -240,8 +240,8 @@ until it has a Python implementation and a behavioral-equivalence probe.
 | 125 | Desktop application | `apps/desktop/` | magitech-ui | `src/magitech_ui/{desktop,cli}.py` | DONE | `mth-desktop` entry point on shared NiceGUI primitives with window geometry, keybindings, update schedule and owned directory. Probe: `magitech-ui/tests/test_desktop_host_auth.py`, `test_cli.py` |
 | 126 | Desktop host process | `apps/desktop-host/` | magitech-ui | `src/magitech_ui/host.py` | DONE | Private host process with an in-memory IPC queue, explicit owner principal, drain-before-stop and exception propagation. Probe: `magitech-ui/tests/test_desktop_host_auth.py` |
 | 127 | Desktop authentication | `packages/host/authentication-desktop/src/` | magitech-ui | `src/magitech_ui/auth.py` | DONE | In-memory startup credential, constant-time verification, duplicate/malformed cookie rejection and a renderer-safe redacted view. Probe: pinned `desktop_auth.json` equivalence test plus `test_desktop_host_auth.py` |
-| 128 | Liveshare bundle | `packages/experimental/liveshare/` | mth-components | NONE | PARTIAL | Deferred to post-parity marketplace phase: viewer roles and the separately deployed relay server. Accepted by Malcom 2026-11-28 (ADR 0025) |
-| 129 | Liveshare protocol | `packages/experimental/liveshare-protocol/src/` | mth-components | NONE | PARTIAL | Deferred with row 128. Accepted by Malcom 2026-11-28 (ADR 0025) |
+| 128 | Liveshare bundle | `packages/experimental/liveshare/` | mth-components | `src/mth_components/liveshare/{fork_policy,fork_registry,relay_authority,relay_fetch,viewer_read,viewer_capabilities,viewer_read_model,shared_tools,wire_json,share_types}.py`, `src/mth_components/liveshare_relay/{app,auth,storage,types,service}.py`, `src/mth_components/liveshare_owner/{persistence,operations,relay_client}.py`; `magitech-harness/src/magitech_harness/remote/controllers.py`; `magitech-ui/src/magitech_ui/{liveshare,liveshare_viewer,pages}.py` | PARTIAL | Relay, owner and viewer-read surfaces landed and probed end-to-end: owned relay service (pluggable auth, atomic JSON storage, share CRUD, viewer admission, viewer-channel ingress, admission-checked viewer-context), durable owner persistence and share operations, owner-only `liveshare/shares/*` Remote methods, and a browser-driven `/share/{id}` viewer page. Remaining gap: the live source-session event stream (real-time viewer turn streaming). Accepted by Malcom 2026-11-28 (ADR 0025); relay/owner/viewer surfaces landed 2026-12-01 |
+| 129 | Liveshare protocol | `packages/experimental/liveshare-protocol/src/` | mth-components | `src/mth_components/liveshare_protocol/{identity,viewer_states,share_access,viewer_channel}.py` | PARTIAL | Protocol primitives landed and probed: provider-neutral identity keys and tenant normalization, viewer-state reach vocabulary, committed share-access-state frame parser, and the viewer read-channel request vocabulary/parser. Remaining gap: the live stream-frame projection consumed by the session event stream (row 128). Accepted by Malcom 2026-11-28 (ADR 0025); primitives landed 2026-11-30/2026-12-01 |
 | 130 | Notion connector | `packages/connector/notion/src/` | mth-components | NONE | PARTIAL | The only connector ported; deferred to the marketplace phase, after the harness reaches parity. Accepted by Malcom 2026-11-28 (ADR 0025) |
 | 131 | Plugin-market generator | `apps/plugin-market-generator/` | mth-components | `src/mth_components/plugin_market_generator/{cli,component,generate,market_index,sources,files,packages,metadata,metrics}.py` | DONE | Faithful Python port with injected npm/Git transports and a validated format-1 index. Source parsing, bundle discovery, DSH range conjunction, display metadata, icons, metrics, caching, incremental generation and CLI all probed against pinned reference fixtures. Probes: `mth-components/tests/unit/mth_components/plugin_market_generator/` (test_sources, test_packages, test_metadata, test_generate, test_coverage*). |
 | 132 | Desktop publisher | `apps/desktop-publisher/` | magitech-ui | NONE | OUT OF SCOPE | Release tooling, not a runtime surface. Accepted by Malcom 2026-11-28 (ADR 0025) |
@@ -298,8 +298,11 @@ All in-scope rows now have a Python implementation, an owning repository and an 
 Rows 52 and 26 have been re-probed against pinned fixtures. Rows 89, 90 and 131 were implemented in the
 marketplace phase with behavioral-equivalence probes against the pinned web provider and generator
 fixtures (request bodies, headers, response projections, credential ordering, diagnostics, index
-validation and CLI behavior). Rows 9–12 are DONE as capability equivalents under ADR 0027. Deferred
-rows are PARTIAL with a named acceptor and phase in the table below.
+validation and CLI behavior). Rows 9–12 are DONE as capability equivalents under ADR 0027. The
+Liveshare relay, owner and viewer-read surfaces (rows 128–129) landed in the post-parity marketplace
+phase with behavioral-equivalence probes and a browser-driven `/share/{id}` smoke test; those rows stay
+PARTIAL only for the live source-session event stream. Deferred rows are PARTIAL with a named acceptor
+and phase in the table below.
 
 ## Relocation history
 
@@ -330,7 +333,7 @@ registrations remain.
 | Rows | Phase | Scope | Accepted by |
 |---|---|---|---|
 | 6, 8, 17, 24, 25, 40, 101 | marketplace phase | DeepSeek service-coupled extensions and connectors; rows 89 and 90 closed with pinned web-provider probes; the base bundle stays provider-neutral | Malcom 2026-11-28 |
-| 128, 129 | post-parity marketplace | Liveshare viewer roles and the separately deployed peer-sharing server; the gate keeps a single-owner host | Malcom 2026-11-28 |
+| 128, 129 | post-parity marketplace | Liveshare relay, owner and viewer-read surfaces landed (relay service, owner persistence/operations, `liveshare/shares/*` Remote methods, `/share/{id}` viewer page, protocol primitives); the live source-session event stream remains | Malcom 2026-11-28 |
 | 130 | marketplace phase | Notion, the only connector ported; the other five are explicit exclusions | Malcom 2026-11-28 |
 
 ## OUT OF SCOPE (explicit exclusions, with acceptor)
