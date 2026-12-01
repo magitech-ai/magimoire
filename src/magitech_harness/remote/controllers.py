@@ -62,6 +62,11 @@ class RemoteControllers:
             "terminal/close": self.terminal_close,
             "mcp/accounts/list": self.mcp_accounts_list,
             "mcp/accounts/action": self.mcp_account_action,
+            "liveshare/shares/list": self.liveshare_shares_list,
+            "liveshare/shares/create": self.liveshare_shares_create,
+            "liveshare/shares/update": self.liveshare_shares_update,
+            "liveshare/shares/remove": self.liveshare_shares_remove,
+            "liveshare/shares/access": self.liveshare_shares_access,
         }
 
     @staticmethod
@@ -108,6 +113,77 @@ class RemoteControllers:
         else:
             raise ValueError(f"unknown MCP account action: {action}")
         return {"account": view}
+
+    def _liveshare_owner(self) -> Any:
+        owner = self.ctx.get("liveshareOwner", None, strict=False)
+        if owner is None or getattr(owner, "operations", None) is None:
+            raise RuntimeError("Liveshare owner operations are unavailable")
+        return owner.operations
+
+    async def liveshare_shares_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        operations = self._liveshare_owner()
+        shares = operations.state.shares
+        return {
+            "shares": [
+                {
+                    "shareId": s["share_id"],
+                    "sessionIds": list(s["session_ids"]),
+                    "sessionTitle": s["session_title"],
+                    "accessMode": s["access_mode"],
+                    "sessionMode": s["session_mode"],
+                    "allowsFork": s["allows_fork"],
+                    "expiresAt": s["expires_at"],
+                    "revision": s["revision"],
+                    "online": s["online"],
+                }
+                for s in shares.values()
+            ]
+        }
+
+    async def liveshare_shares_create(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        operations = self._liveshare_owner()
+        body = {k: v for k, v in params.items() if k != "principal"}
+        share = await operations.create(body)
+        return {
+            "shareId": share["share_id"],
+            "gatewayToken": share["gateway_token"],
+            "link": share["link"],
+        }
+
+    async def liveshare_shares_update(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        operations = self._liveshare_owner()
+        share_id = params.get("shareId")
+        if not isinstance(share_id, str) or not share_id:
+            raise ValueError("shareId is required")
+        body = {k: v for k, v in params.items() if k not in ("principal", "shareId")}
+        share = await operations.update(share_id, body)
+        return {
+            "shareId": share["share_id"],
+            "revision": share["revision"],
+            "sessionMode": share["session_mode"],
+            "allowsFork": share["allows_fork"],
+        }
+
+    async def liveshare_shares_remove(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        operations = self._liveshare_owner()
+        share_id = params.get("shareId")
+        if not isinstance(share_id, str) or not share_id:
+            raise ValueError("shareId is required")
+        removed = await operations.remove(share_id)
+        return {"removed": removed}
+
+    async def liveshare_shares_access(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        operations = self._liveshare_owner()
+        share_id = params.get("shareId")
+        if not isinstance(share_id, str) or not share_id:
+            raise ValueError("shareId is required")
+        state = await operations.read_access(share_id)
+        return {"accessState": state}
 
     @staticmethod
     def _not_archived(session: Any) -> None:
