@@ -44,11 +44,9 @@ def test_prepare_profile_initializes_and_resets(home: Path) -> None:
     custom = home / "custom"
     custom.mkdir(parents=True)
     (custom / launcher.PROFILE_FILE).write_text("[]\n", encoding="utf-8")
-    (custom / launcher.COMPONENTS_FILE).write_text('["old"]\n', encoding="utf-8")
+    launcher.write_components("custom", ["old"])
     launcher.prepare_profile("custom", from_default="base")
-    assert (custom / launcher.COMPONENTS_FILE).read_text(
-        encoding="utf-8"
-    ).strip() == "[]"
+    assert launcher.read_components("custom") == []
 
     with pytest.raises(ValueError, match="needs a name"):
         launcher.prepare_profile("custom", from_default="  ")
@@ -106,10 +104,17 @@ def test_component_list_lifecycle(home: Path) -> None:
 
     empty = home / "empty"
     empty.mkdir(parents=True)
-    (empty / launcher.COMPONENTS_FILE).write_text("", encoding="utf-8")
+    (empty / launcher.MANIFEST_FILE).write_text("", encoding="utf-8")
     assert launcher.read_components("empty") == []
-    (empty / launcher.COMPONENTS_FILE).write_text("- 7\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="list of component names"):
+    (empty / launcher.MANIFEST_FILE).write_text(
+        "[tool.mth.profile]\nbundles = [7]\n", encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="bundles must be a list of strings"):
+        launcher.read_components("empty")
+    (empty / launcher.MANIFEST_FILE).write_text(
+        "[project]\ndependencies = [7]\n", encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="dependencies must be a list of strings"):
         launcher.read_components("empty")
 
     with pytest.raises(ValueError, match="needs a component name"):
@@ -123,10 +128,9 @@ def test_component_list_lifecycle(home: Path) -> None:
 def test_prepare_profile_preserves_existing_files_on_first_use(home: Path) -> None:
     destination = home / "headless"
     destination.mkdir(parents=True)
-    marker = destination / launcher.COMPONENTS_FILE
-    marker.write_text('["keep"]\n', encoding="utf-8")
+    launcher.write_components("headless", ["keep"])
     launcher.prepare_profile("headless")
-    assert marker.read_text(encoding="utf-8").strip() == '["keep"]'
+    assert launcher.read_components("headless") == ["keep"]
     assert (destination / launcher.PROFILE_FILE).exists()
 
 
@@ -148,9 +152,45 @@ def test_copy_template_skips_directories(
 def test_prepare_profile_completes_a_component_created_directory(home: Path) -> None:
     destination = home / "component-first"
     destination.mkdir(parents=True)
-    components = destination / launcher.COMPONENTS_FILE
-    components.write_text('["notion"]\n', encoding="utf-8")
+    launcher.write_components("component-first", ["notion"])
     prepared = launcher.prepare_profile("component-first")
     assert prepared == destination
     assert (destination / launcher.PROFILE_FILE).exists()
-    assert components.read_text(encoding="utf-8").strip() == '["notion"]'
+    assert launcher.read_components("component-first") == ["notion"]
+
+
+def test_web_template_and_upsert_profile_row(home: Path, tmp_path: Path) -> None:
+    prepared = launcher.prepare_profile("web")
+    assert (prepared / launcher.PROFILE_FILE).is_file()
+    assert launcher.read_components("web") == []
+
+    target = tmp_path / "profile.yaml"
+    rows = launcher.upsert_profile_row(
+        target,
+        "llm-pi-ai",
+        name="magitech_harness.llm.pi_ai.component:apply",
+        config={"providers": {"openrouter": {"apiKeyEnv": "OPENROUTER_API_KEY"}}},
+    )
+    assert len(rows) == 1
+    assert rows[0]["id"] == "llm-pi-ai"
+
+    # Update existing row in place + set disabled
+    rows2 = launcher.upsert_profile_row(
+        target,
+        "llm-pi-ai",
+        config={"providers": {}},
+        disabled=True,
+    )
+    assert len(rows2) == 1
+    assert rows2[0]["disabled"] is True
+    assert rows2[0]["config"] == {"providers": {}}
+
+    # Non-list YAML resets cleanly on upsert
+    bad = tmp_path / "nonlist.yaml"
+    bad.write_text("key: value\n", encoding="utf-8")
+    rows3 = launcher.upsert_profile_row(bad, "schedule", disabled=False)
+    assert rows3 == [{"id": "schedule", "disabled": False}]
+
+    # Updating second row exercises non-matching loop iteration
+    rows4 = launcher.upsert_profile_row(target, "other", name="x:y")
+    assert len(rows4) == 2

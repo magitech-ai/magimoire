@@ -12,19 +12,22 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import tomllib
 from pathlib import Path
 from typing import Any
 
+from animas.loader import save_profile
 from animas.profile_yaml import load_yaml
 
 from magitech_harness.profiles.merge import merge_bundle_rows, profile_rows_from_source
 
 HOME_ENV = "MTH_HOME"
 PROFILE_DIR = "profiles"
-PROFILE_FILE = "profile.yaml"
-COMPONENTS_FILE = "components.yaml"
+PROFILE_FILE = "animas.patch.yaml"
+MANIFEST_FILE = "pyproject.toml"
+COMPONENTS_FILE = MANIFEST_FILE
 TEMPLATES = Path(__file__).parent / "templates"
-SHIPPED_TEMPLATES = frozenset({"base", "headless", "sdk", "sdk-minimal", "acp"})
+SHIPPED_TEMPLATES = frozenset({"base", "headless", "sdk", "sdk-minimal", "acp", "web"})
 RESERVED_NAMES = frozenset({"desktop"})
 
 
@@ -173,35 +176,89 @@ def dump_config_schema() -> dict[str, Any]:
     }
 
 
+def _format_toml_list(values: list[str]) -> str:
+    return "[" + ", ".join(json.dumps(item) for item in values) + "]"
+
+
+def _render_profile_pyproject(
+    name: str, bundles: list[str], dependencies: list[str]
+) -> str:
+    return (
+        "[project]\n"
+        f"name = {json.dumps(f'mth-profile-{name}')}\n"
+        'version = "0.1.0"\n'
+        f"dependencies = {_format_toml_list(dependencies)}\n\n"
+        "[tool.mth.profile]\n"
+        f"bundles = {_format_toml_list(bundles)}\n"
+    )
+
+
+def manifest_path(name: str) -> Path:
+    """Return the uv-native pyproject.toml manifest for a named profile."""
+    return profile_dir(name) / MANIFEST_FILE
+
+
 def component_path(name: str) -> Path:
-    """Return the marketplace component list for a named profile."""
-    return profile_dir(name) / COMPONENTS_FILE
+    """Return the manifest path holding enabled bundles for a named profile."""
+    return manifest_path(name)
+
+
+def read_profile_manifest(path: Path | str) -> tuple[list[str], list[str]]:
+    """Read (bundles, dependencies) from a profile pyproject.toml file."""
+    target = Path(path)
+    if not target.is_file():
+        return [], []
+    raw_text = target.read_text(encoding="utf-8")
+    if not raw_text.strip():
+        return [], []
+    data = tomllib.loads(raw_text)
+    project = data.get("project", {})
+    raw_deps = project.get("dependencies", []) if isinstance(project, dict) else []
+    if not isinstance(raw_deps, list) or not all(isinstance(x, str) for x in raw_deps):
+        raise ValueError(f"{target}: [project].dependencies must be a list of strings")
+    tool = data.get("tool", {})
+    mth = tool.get("mth", {}) if isinstance(tool, dict) else {}
+    profile = mth.get("profile", {}) if isinstance(mth, dict) else {}
+    raw_bundles = profile.get("bundles", []) if isinstance(profile, dict) else []
+    if not isinstance(raw_bundles, list) or not all(
+        isinstance(x, str) for x in raw_bundles
+    ):
+        raise ValueError(
+            f"{target}: [tool.mth.profile].bundles must be a list of strings"
+        )
+    return list(raw_bundles), list(raw_deps)
+
+
+def write_profile_manifest(
+    path: Path | str,
+    profile_name: str,
+    bundles: list[str],
+    dependencies: list[str] | None = None,
+) -> Path:
+    """Atomically write [project] and [tool.mth.profile] to pyproject.toml."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    deps = list(dependencies) if dependencies is not None else []
+    temporary = target.with_suffix(".toml.tmp")
+    temporary.write_text(
+        _render_profile_pyproject(profile_name, bundles, deps),
+        encoding="utf-8",
+    )
+    temporary.replace(target)
+    return target
 
 
 def read_components(name: str) -> list[str]:
-    """Read a profile's component list; an absent file means no components."""
-    path = component_path(name)
-    if not path.exists():
-        return []
-    with path.open(encoding="utf-8") as stream:
-        loaded = load_yaml(stream)
-    if loaded is None:
-        return []
-    if not isinstance(loaded, list) or not all(
-        isinstance(item, str) for item in loaded
-    ):
-        raise ValueError(f"{path} must be a list of component names")
-    return list(loaded)
+    """Read a profile's enabled bundle list from pyproject.toml."""
+    bundles, _ = read_profile_manifest(manifest_path(name))
+    return bundles
 
 
 def write_components(name: str, components: list[str]) -> Path:
-    """Write a profile's component list atomically with an owner-only file."""
-    path = component_path(name)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".yaml.tmp")
-    temporary.write_text(json.dumps(components, indent=2) + "\n", encoding="utf-8")
-    temporary.replace(path)
-    return path
+    """Write a profile's enabled bundle list atomically to pyproject.toml."""
+    path = manifest_path(name)
+    _, existing_deps = read_profile_manifest(path)
+    return write_profile_manifest(path, name, components, existing_deps)
 
 
 def edit_components(name: str, action: str, component: str | None = None) -> list[str]:
@@ -224,3 +281,37 @@ def edit_components(name: str, action: str, component: str | None = None) -> lis
         return [component]
     write_components(name, components)
     return components
+
+
+def upsert_profile_row(
+    path: Path | str,
+    row_id: str,
+    *,
+    name: str | None = None,
+    config: dict[str, Any] | None = None,
+    disabled: bool | None = None,
+) -> list[dict[str, Any]]:
+    """Insert or update one row override by id in a profile YAML file."""
+    target = Path(path)
+    existing: list[dict[str, Any]] = []
+    if target.is_file():
+        with target.open(encoding="utf-8") as stream:
+            loaded = load_yaml(stream)
+        if isinstance(loaded, list):
+            existing = [dict(item) for item in loaded if isinstance(item, dict)]
+    updated: dict[str, Any] | None = None
+    for row in existing:
+        if row.get("id") == row_id:
+            updated = row
+            break
+    if updated is None:
+        updated = {"id": row_id}
+        existing.append(updated)
+    if name is not None:
+        updated["name"] = name
+    if config is not None:
+        updated["config"] = config
+    if disabled is not None:
+        updated["disabled"] = disabled
+    save_profile(target, existing)
+    return existing

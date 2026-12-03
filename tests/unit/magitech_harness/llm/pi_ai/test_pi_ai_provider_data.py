@@ -10,8 +10,8 @@ from magitech_harness.llm.pi_ai.provider_data import (
 
 
 def test_provider_data_ships_every_catalog_entry() -> None:
-    """Verifies the catalog ships all forty-two provider entries."""
-    assert len(PROVIDER_DATA) == 42
+    """Verifies the catalog ships all forty-three provider entries."""
+    assert len(PROVIDER_DATA) == 43
     assert all("env" in data for data in PROVIDER_DATA.values())
 
 
@@ -51,6 +51,7 @@ def test_default_lanes_and_supported_protocols() -> None:
     """Verifies the default lanes and the four served wire protocols."""
     assert LANES == (
         "openrouter",
+        "pollinations",
         "opencode",
         "anthropic",
         "openai",

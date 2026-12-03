@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from magitech_harness import create_harness
+from magitech_harness.llm.adapter_failure import LlmError
 from magitech_harness.remote.controllers import RemoteControllers
 
 
@@ -44,6 +45,27 @@ async def test_session_methods(ctx: Any) -> None:
     assert fresh["sessionId"] == "fresh"
     assert fresh["messageId"]
     assert await controllers.call("session/close", {"sessionId": "fresh"}) == {
+        "closed": True
+    }
+    assert await controllers.call("session/cancel", {"sessionId": "fresh"}) == {
+        "sessionId": "fresh",
+        "cancelled": False,
+    }
+
+    await controllers.call(
+        "session/prompt",
+        {
+            "sessionId": "cancel-me",
+            "text": "hello",
+            "provider": "mock",
+            "model": "mock",
+        },
+    )
+    assert await controllers.call("session/cancel", {"sessionId": "cancel-me"}) == {
+        "sessionId": "cancel-me",
+        "cancelled": True,
+    }
+    assert await controllers.call("session/close", {"sessionId": "cancel-me"}) == {
         "closed": True
     }
 
@@ -283,3 +305,257 @@ async def test_terminal_controller_validation(
     assert await controllers.call(
         "terminal/write", {"terminalId": "t", "data": "x"}
     ) == {"terminalId": "t", "written": 1}
+
+
+@pytest.mark.asyncio
+async def test_llm_catalog_methods(ctx: Any) -> None:
+    """llm/providers/list and llm/models/list surface the adapter registry."""
+    controllers = RemoteControllers(ctx)
+    # The base bundle mounts no adapter routes, so the catalog starts empty.
+    assert await controllers.call("llm/providers/list") == {"providers": []}
+    with pytest.raises(LlmError, match="no adapter registered"):
+        await controllers.call("llm/models/list", {"provider": "mock"})
+
+    from magitech_harness.llm.service import MockLlmAdapter
+
+    ctx.llm.register_adapter(["mock"], MockLlmAdapter())
+    providers = (await controllers.call("llm/providers/list"))["providers"]
+    assert any(info["id"] == "mock" for info in providers)
+    models = (await controllers.call("llm/models/list", {"provider": "mock"}))["models"]
+    assert models
+    assert all(entry["provider"] == "mock" for entry in models)
+
+    with pytest.raises(ValueError, match="provider"):
+        await controllers.call("llm/models/list", {})
+
+
+@pytest.mark.asyncio
+async def test_configurable_providers_and_live_configure_remove(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """llm-pi-ai is dormant in base; configure/remove updates live + persists redacted profile."""
+    harness = create_harness(storage_dir=tmp_path)
+    await harness.flush()
+    profile_file = tmp_path / "profile.yaml"
+    harness.provide("profileContext", {"name": "web", "profileFile": str(profile_file)})
+    controllers = RemoteControllers(harness)
+    owner = {"kind": "owner", "id": "web"}
+
+    # Dormant by default: directory has openrouter/openai/anthropic, active providers == []
+    listing = await controllers.call(
+        "llm/configurable-providers/list", {"principal": owner}
+    )
+    assert any(p["provider"] == "openrouter" for p in listing["providers"])
+    assert listing["configured"] == {}
+    assert await controllers.call("llm/providers/list") == {"providers": []}
+
+    # Configure openrouter with an API key stored via CredentialService (not in profile.yaml)
+    res = await controllers.call(
+        "llm/providers/configure",
+        {
+            "principal": owner,
+            "provider": "openrouter",
+            "displayName": "OpenRouter",
+            "apiKey": "sk-or-test-secret",
+        },
+    )
+    assert res["configured"] is True
+    assert any(p["id"] == "openrouter" for p in res["providers"])
+
+    # Secret must NOT be in profile.yaml
+    written = profile_file.read_text(encoding="utf-8")
+    assert "sk-or-test-secret" not in written
+    assert "OPENROUTER_API_KEY" in written
+
+    # Models are now discoverable via credentials seam without env var
+    models = (await controllers.call("llm/models/list", {"provider": "openrouter"}))[
+        "models"
+    ]
+    assert models
+
+    # Configurable listing includes redacted credential status
+    listing2 = await controllers.call(
+        "llm/configurable-providers/list", {"principal": owner}
+    )
+    assert "openrouter" in listing2["configured"]
+    assert (
+        listing2["configured"]["openrouter"]["credentialStatus"]["configured"] is True
+    )
+
+    # Configure without credentials service raises RuntimeError when apiKey supplied
+    orig_get = harness.get
+    monkeypatch.setattr(
+        harness,
+        "get",
+        lambda key, *a, **k: None if key == "credentials" else orig_get(key, *a, **k),
+    )
+    listing_no_creds = await controllers.call(
+        "llm/configurable-providers/list", {"principal": owner}
+    )
+    assert "credentialStatus" not in listing_no_creds["configured"]["openrouter"]
+    with pytest.raises(RuntimeError, match="credentials service is unavailable"):
+        await controllers.call(
+            "llm/providers/configure",
+            {"principal": owner, "provider": "openai", "apiKey": "sk-test"},
+        )
+    # Missing llm raises ValueError
+    monkeypatch.setattr(
+        harness,
+        "get",
+        lambda key, *a, **k: None if key == "llm" else orig_get(key, *a, **k),
+    )
+    with pytest.raises(ValueError, match="llm service is unavailable"):
+        await controllers.call("llm/providers/list")
+    # Missing loader raises ValueError
+    monkeypatch.setattr(
+        harness,
+        "get",
+        lambda key, *a, **k: None if key == "loader" else orig_get(key, *a, **k),
+    )
+    assert controllers._pi_ai_providers() == {}
+    with pytest.raises(ValueError, match="loader service is unavailable"):
+        controllers._loader()
+    monkeypatch.setattr(harness, "get", orig_get)
+
+    # Remove openrouter drops route live
+    removed = await controllers.call(
+        "llm/providers/remove", {"principal": owner, "provider": "openrouter"}
+    )
+    assert removed["removed"] is True
+    assert removed["providers"] == []
+
+    # Without profileFile configured, configure/remove still works in memory
+    harness.provide("profileContext", {"name": "web"})
+    await controllers.call(
+        "llm/providers/configure",
+        {
+            "principal": owner,
+            "provider": "openrouter",
+            "apiKeyEnv": "OPENROUTER_API_KEY",
+        },
+    )
+    await controllers.call(
+        "llm/providers/remove", {"principal": owner, "provider": "openrouter"}
+    )
+
+
+@pytest.mark.asyncio
+async def test_capabilities_inventory_and_plugin_rpcs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """host/capabilities, pluginInventory/list, and plugins/* reflect live Animas state."""
+    harness = create_harness(storage_dir=tmp_path)
+    await harness.flush()
+    controllers = RemoteControllers(harness)
+    owner = {"kind": "owner", "id": "web"}
+
+    caps = await controllers.call("host/capabilities", {})
+    assert caps["liveshare"] is False
+    assert caps["automations"] is False
+    assert caps["browser"] is False
+    assert caps["agentTeam"] is False
+    assert caps["subagents"] is True
+    assert caps["jobs"] is True
+    assert caps["terminal"] is True
+    assert caps["modelsConfigured"] is False
+    assert caps["pluginManager"] is False
+
+    # Desktop profile enables browser capability
+    harness.provide("profileContext", {"name": "desktop"})
+    caps_desktop = await controllers.call("host/capabilities", {})
+    assert caps_desktop["profile"] == "desktop"
+    assert caps_desktop["browser"] is True
+
+    # Inventory lists live Loader entries
+    inv = await controllers.call("pluginInventory/list", {"principal": owner})
+    assert any(
+        e["entryId"] == "llm-pi-ai" and e["phase"] == "active" for e in inv["entries"]
+    )
+    assert inv["components"] == []
+
+    # Unavailable pluginManager fails closed
+    with pytest.raises(RuntimeError, match="plugin manager is unavailable"):
+        await controllers.call("plugins/list", {"principal": owner})
+
+    # Stub pluginManager exercises all 6 plugin RPC routes
+    class _PM:
+        async def list_bundles(self) -> list[dict[str, Any]]:
+            return [{"name": "pollinations-provider", "enabled": False}]
+
+        async def list_plugins(self) -> list[dict[str, Any]]:
+            return [{"entryId": "llm-pi-ai", "enabled": True}]
+
+        async def set_bundle_enabled(self, name: str, enabled: bool) -> dict[str, Any]:
+            return {"target": name, "enabled": enabled, "application": "applied"}
+
+        async def set_plugin_enabled(
+            self, entry_id: str, enabled: bool
+        ) -> dict[str, Any]:
+            return {"target": entry_id, "enabled": enabled, "application": "applied"}
+
+        async def install_bundle(
+            self, spec: str, *, enabled: bool = True
+        ) -> dict[str, Any]:
+            return {"target": spec, "enabled": enabled, "application": "applied"}
+
+        async def remove_bundle(self, name: str) -> dict[str, Any]:
+            return {"target": name, "removed": True, "application": "applied"}
+
+        async def read_bundle_detail(self, name: str) -> dict[str, Any]:
+            return {"name": name, "status": "ok"}
+
+    harness.provide("pluginManager", _PM())
+    assert (await controllers.call("host/capabilities", {}))["pluginManager"] is True
+    listed = await controllers.call("plugins/list", {"principal": owner})
+    assert listed["bundles"][0]["name"] == "pollinations-provider"
+    assert (
+        await controllers.call(
+            "plugins/enable", {"principal": owner, "name": "pollinations-provider"}
+        )
+    )["enabled"] is True
+    assert (
+        await controllers.call(
+            "plugins/disable", {"principal": owner, "name": "pollinations-provider"}
+        )
+    )["enabled"] is False
+    assert (
+        await controllers.call(
+            "plugins/enable", {"principal": owner, "entryId": "llm-pi-ai"}
+        )
+    )["enabled"] is True
+    assert (
+        await controllers.call(
+            "plugins/disable", {"principal": owner, "entryId": "llm-pi-ai"}
+        )
+    )["enabled"] is False
+    assert (
+        await controllers.call(
+            "plugins/install", {"principal": owner, "spec": "my-pkg"}
+        )
+    )["target"] == "my-pkg"
+    assert (
+        await controllers.call("plugins/remove", {"principal": owner, "name": "my-pkg"})
+    )["removed"] is True
+    assert (
+        await controllers.call(
+            "plugins/detail", {"principal": owner, "name": "pollinations-provider"}
+        )
+    )["status"] == "ok"
+
+    # Branch coverage when loader/components absent
+    orig_get = harness.get
+    monkeypatch.setattr(
+        harness,
+        "get",
+        lambda key, *a, **k: (
+            None if key in ("loader", "components", "llm") else orig_get(key, *a, **k)
+        ),
+    )
+    assert await controllers.call("pluginInventory/list", {"principal": owner}) == {
+        "entries": [],
+        "components": [],
+    }
+    assert (await controllers.call("host/capabilities", {}))[
+        "modelsConfigured"
+    ] is False
+    monkeypatch.setattr(harness, "get", orig_get)

@@ -1,0 +1,35 @@
+{
+  "provider": "pollinations",
+  "models": {
+    "openai-fast": {
+      "api": "openai-completions",
+      "baseUrl": "https://text.pollinations.ai/openai",
+      "contextWindow": 128000,
+      "id": "openai-fast",
+      "input": ["text"],
+      "maxTokens": 16384,
+      "name": "OpenAI Fast (Free)",
+      "reasoning": false
+    },
+    "openai": {
+      "api": "openai-completions",
+      "baseUrl": "https://text.pollinations.ai/openai",
+      "contextWindow": 128000,
+      "id": "openai",
+      "input": ["text"],
+      "maxTokens": 16384,
+      "name": "OpenAI (Free)",
+      "reasoning": false
+    },
+    "mistral": {
+      "api": "openai-completions",
+      "baseUrl": "https://text.pollinations.ai/openai",
+      "contextWindow": 128000,
+      "id": "mistral",
+      "input": ["text"],
+      "maxTokens": 16384,
+      "name": "Mistral (Free)",
+      "reasoning": false
+    }
+  }
+}

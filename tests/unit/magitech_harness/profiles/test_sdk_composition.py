@@ -16,8 +16,8 @@ from magitech_harness.profiles.launcher import (
     standalone_marker,
 )
 
-SDK = TEMPLATES / "sdk" / "profile.yaml"
-MINIMAL = TEMPLATES / "sdk-minimal" / "profile.yaml"
+SDK = TEMPLATES / "sdk" / "animas.patch.yaml"
+MINIMAL = TEMPLATES / "sdk-minimal" / "animas.patch.yaml"
 
 
 def _ids(rows: list[Any]) -> set[str]:
