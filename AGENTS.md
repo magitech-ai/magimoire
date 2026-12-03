@@ -25,7 +25,7 @@ Shared standards, workflow and quality gates:
 Run `python3 ../agents-home/scripts/check_all.py --fast` before committing;
 CI runs the full gate.
 
-## Agent skills
+## Harness-Specific References
 
 ### Issue tracker
 
