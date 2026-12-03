@@ -257,6 +257,8 @@ class RemoteControllers:
             "schedule/run": self.schedule_run,
             "goal/apply": self.goal_apply,
             "goal/get": self.goal_get,
+            "permission/catalog": self.permission_catalog,
+            "permission/set": self.permission_set,
         }
 
     @staticmethod
@@ -1222,6 +1224,36 @@ class RemoteControllers:
             elif paused is False and view.phase == "paused":
                 view = goals.resume(agent, GoalRef(id=view.id, revision=view.revision))
         return {"goal": self._goal_view(view)}
+
+    # permission preset seam
+    def _permission_service(self) -> Any:
+        service = self.ctx.get("permissionPresets", None, strict=False)
+        if service is None:
+            raise RuntimeError("permission preset service is unavailable")
+        return service
+
+    async def permission_catalog(self, params: dict[str, Any]) -> dict[str, Any]:
+        """The preset catalog, plus the live session's current selection."""
+        service = self._permission_service()
+        current: str | None = None
+        session_id = params.get("sessionId")
+        if isinstance(session_id, str) and session_id:
+            session = self.ctx.sessions.get(session_id)
+            if session is not None:
+                current = service.current(session)
+        return {**service.catalog(), "current": current}
+
+    async def permission_set(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Settle one live session's permission preset for an owner."""
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        preset = _require_string(params, "preset")
+        result = self._permission_service().set_preset(session_id, preset)
+        return {
+            "sessionId": session_id,
+            "preset": preset,
+            "currentValue": result["currentValue"],
+        }
 
     # settings and terminal seams
     def _settings_service(self) -> Any:
