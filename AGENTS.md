@@ -25,14 +25,17 @@ Shared standards, workflow and quality gates:
 Run `python3 ../agents-home/scripts/check_all.py --fast` before committing;
 CI runs the full gate.
 
-## Harness-Specific References
+## Agent skills
 
 ### Issue tracker
-GitHub Issues via `gh` CLI (`magitech-ai` organization). See `docs/agents/issue-tracker.md`.
+
+Issues live in this repo's GitHub Issues (magitech-ai/magitech-harness), used via the `gh` CLI. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
-Canonical five-role triage vocabulary. See `docs/agents/triage-labels.md`.
+
+The five canonical triage roles use their default label strings (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
 
 ### Domain docs
+
 Single-context layout (`CONTEXT.md` + `docs/adr/`). See `docs/agents/domain.md`.
 
