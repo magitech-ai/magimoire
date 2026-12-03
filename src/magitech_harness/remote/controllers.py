@@ -18,6 +18,7 @@ from magitech_harness.agent.cancellation import AbortSignal
 from magitech_harness.context.user_questions import UserQuestionError
 from magitech_harness.credentials.engine import CredentialRef
 from magitech_harness.goal.types import GoalRef
+from magitech_harness.headless_json import bound_json_line
 from magitech_harness.llm.message import create_user_message
 from magitech_harness.llm.pi_ai.config import resolve_profiles
 from magitech_harness.profiles.launcher import upsert_profile_row
@@ -260,6 +261,15 @@ class RemoteControllers:
             "goal/get": self.goal_get,
             "permission/catalog": self.permission_catalog,
             "permission/set": self.permission_set,
+            "session/rename": self.session_rename,
+            "workspace/pinSession": self.workspace_pin_session,
+            "workspace/unpinSession": self.workspace_unpin_session,
+            "workspace/archiveSession": self.workspace_archive_session,
+            "workspace/unarchiveSession": self.workspace_unarchive_session,
+            "deliverables/list": self.deliverables_list,
+            "workflow/list": self.workflow_list,
+            "workflow/cancel": self.workflow_cancel,
+            "session/export": self.session_export,
         }
 
     @staticmethod
@@ -1257,6 +1267,152 @@ class RemoteControllers:
             "preset": preset,
             "currentValue": result["currentValue"],
         }
+
+    # workspace session actions (dsh workspace-controller / session-controller parity)
+    def _session_lists(self) -> Any:
+        service = self.ctx.get("sessionLists", None, strict=False)
+        if service is None:
+            raise RuntimeError("session list registry is unavailable")
+        return service
+
+    async def session_rename(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Append a durable, user-sourced title that pins against retitling."""
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        title = _require_string(params, "title")
+        service = self.ctx.get("sessionTitle", None, strict=False)
+        if service is None:
+            raise RuntimeError("session title service is unavailable")
+        session = self._workspace_session(session_id)
+        snapshot = service.rename(session, title)
+        await self.ctx.sessions.flush(session)
+        return {
+            "sessionId": session_id,
+            "title": str(snapshot.get("title", "")),
+            "seq": int(snapshot.get("seq", 0)),
+        }
+
+    def _workspace_session(self, session_id: str) -> Any:
+        session = self.ctx.sessions.read(session_id)
+        if session is None:
+            raise ValueError(f"session not found: {session_id}")
+        return session
+
+    async def workspace_pin_session(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Prepend one session to the durable pinned set (archived is refused)."""
+        self._require_owner(params)
+        state = self._session_lists().pin(_require_string(params, "sessionId"))
+        return {"pinnedSessionIds": state["pinnedSessionIds"]}
+
+    async def workspace_unpin_session(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Remove one session from the durable pinned set (idempotent)."""
+        self._require_owner(params)
+        state = self._session_lists().unpin(_require_string(params, "sessionId"))
+        return {"pinnedSessionIds": state["pinnedSessionIds"]}
+
+    async def workspace_archive_session(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Archive one idle session, dropping its pin (dsh activity gate)."""
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        state = self._session_lists().archive(
+            session_id, active=session_id in self._agents
+        )
+        return {
+            "archivedSessionIds": state["archivedSessionIds"],
+            "pinnedSessionIds": state["pinnedSessionIds"],
+        }
+
+    async def workspace_unarchive_session(
+        self, params: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Remove one session from the durable archived set (idempotent)."""
+        self._require_owner(params)
+        state = self._session_lists().unarchive(_require_string(params, "sessionId"))
+        return {
+            "archivedSessionIds": state["archivedSessionIds"],
+            "pinnedSessionIds": state["pinnedSessionIds"],
+        }
+
+    # deliverables / workflow / export seams
+    async def deliverables_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Fold durable `deliverables/presented` events into UI rows."""
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        session = self._workspace_session(session_id)
+        rows: list[dict[str, Any]] = []
+        for event in session.events:
+            if event.type != "deliverables/presented":
+                continue
+            payload = event.payload if isinstance(event.payload, dict) else {}
+            files = payload.get("files")
+            if not isinstance(files, list):
+                continue
+            for item in files:
+                if not isinstance(item, dict):
+                    continue
+                path = item.get("path")
+                if not isinstance(path, str) or not path:
+                    continue
+                description = item.get("description")
+                row: dict[str, Any] = {
+                    "sessionId": session_id,
+                    "seq": event.seq,
+                    "turn": payload.get("turn"),
+                    "callId": str(payload.get("callId", "")),
+                    "path": path,
+                }
+                if isinstance(description, str):
+                    row["description"] = description
+                rows.append(row)
+        return {"deliverables": rows}
+
+    async def workflow_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        """List workflow jobs from the live job registry."""
+        self._require_owner(params)
+        jobs = self._jobs().list()
+        return {
+            "jobs": [
+                dict(job)
+                for job in jobs
+                if isinstance(job, dict) and job.get("kind") == "workflow"
+            ]
+        }
+
+    async def workflow_cancel(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Cancel one owned workflow job."""
+        self._require_owner(params)
+        job_id = _require_string(params, "jobId")
+        reason = params.get("reason")
+        if reason is not None and not isinstance(reason, str):
+            raise ValueError("reason must be a string")
+        self._jobs().kill(job_id, reason=str(reason) if reason else None)
+        return {"jobId": job_id, "cancelled": True}
+
+    async def session_export(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Project a bounded NDJSON event trace for an owner."""
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        limit = params.get("limit", 500)
+        if (
+            isinstance(limit, bool)
+            or not isinstance(limit, int)
+            or not 1 <= limit <= 1000
+        ):
+            raise ValueError("limit must be between 1 and 1000")
+        session = self._workspace_session(session_id)
+        lines: list[str] = []
+        for event in session.events[:limit]:
+            lines.append(
+                bound_json_line(
+                    {
+                        "type": event.type,
+                        "seq": event.seq,
+                        "timestamp": event.timestamp,
+                        "payload": event.payload,
+                    }
+                )
+            )
+        return {"sessionId": session_id, "ndjson": "\n".join(lines)}
 
     # settings and terminal seams
     def _settings_service(self) -> Any:
