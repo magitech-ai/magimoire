@@ -280,6 +280,11 @@ EXPECTED_ROWS = [
         "config": {},
     },
     {
+        "id": "session-lists",
+        "name": "magitech_harness.session.lists:apply",
+        "config": {},
+    },
+    {
         "id": "session-title",
         "name": "magitech_harness.session.title:SessionTitleService",
         "config": {
