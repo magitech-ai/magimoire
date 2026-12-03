@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import os
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, cast
@@ -961,8 +962,10 @@ class RemoteControllers:
         )
         llm = self.ctx.get("llm", None, strict=False)
         models_configured = bool(llm.list_providers()) if llm is not None else False
+        app_origin = str(os.environ.get("MTH_WEB_URL", "") or "").strip()
         return {
             "profile": profile_name if isinstance(profile_name, str) else None,
+            "appOrigin": app_origin,
             "liveshare": self.ctx.get("liveshareOwner", None, strict=False) is not None,
             "automations": self.ctx.get("schedule", None, strict=False) is not None,
             "browser": profile_name == "desktop"
