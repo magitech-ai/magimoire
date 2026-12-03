@@ -1,0 +1,11 @@
+# Web GUI application overlay over the shipped base bundle.
+# Matches dsh-web-app: mounts Schedule (Automations) and web persona defaults;
+# zero model providers are enabled until configured in Settings -> Models or
+# enabled as optional plugins in components.yaml.
+- id: system-prompt
+  name: magitech_harness.system_prompt.service:SystemPromptService
+  config:
+    personaPrefix: "You are a coding agent powered by the {{model}} model."
+- id: schedule
+  name: magitech_harness.schedule.engine:ScheduleService
+  config: {}

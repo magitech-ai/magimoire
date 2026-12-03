@@ -1659,9 +1659,10 @@ async def test_cli_named_profile_component_and_template_reset(
     import json as _json
 
     from magitech_harness.profiles.launcher import (
-        COMPONENTS_FILE,
         HOME_ENV,
+        MANIFEST_FILE,
         PROFILE_FILE,
+        read_profile_manifest,
     )
 
     root = tmp_path / "home"
@@ -1671,8 +1672,8 @@ async def test_cli_named_profile_component_and_template_reset(
     assert capsys.readouterr().out.strip() == "notion"
     assert await main_async(["plugin", "--profile", "work", "list"]) == 0
     assert capsys.readouterr().out.strip() == "notion"
-    stored = root / "profiles" / "work" / COMPONENTS_FILE
-    assert _json.loads(stored.read_text(encoding="utf-8")) == ["notion"]
+    stored = root / "profiles" / "work" / MANIFEST_FILE
+    assert read_profile_manifest(stored) == (["notion"], [])
 
     assert await main_async(["--profile", "work", "--dump-config"]) == 0
     report = _json.loads(capsys.readouterr().out)
@@ -1686,7 +1687,7 @@ async def test_cli_named_profile_component_and_template_reset(
     )
     capsys.readouterr()
     assert (root / "profiles" / "work" / PROFILE_FILE).exists()
-    assert _json.loads(stored.read_text(encoding="utf-8")) == []
+    assert read_profile_manifest(stored) == ([], [])
 
     assert await main_async(["plugin", "--profile", "work", "bogus"]) == 1
     assert "unknown component action" in capsys.readouterr().err

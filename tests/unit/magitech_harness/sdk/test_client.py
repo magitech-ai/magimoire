@@ -386,7 +386,7 @@ async def test_sdk_profile_apply(
     monkeypatch.setenv("MTH_HOME", str(tmp_path))
     for name in ("sdk", "sdk-minimal"):
         directory = prepare_profile(name)
-        assert "sdk-jsonrpc-server" in (directory / "profile.yaml").read_text()
+        assert "sdk-jsonrpc-server" in (directory / "animas.patch.yaml").read_text()
 
     ctx = create_harness(storage_dir=tmp_path / "harness")
     await ctx.flush()

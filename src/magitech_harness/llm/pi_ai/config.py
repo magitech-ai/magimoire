@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -103,11 +103,14 @@ class ResolvedProfile:
         provider: str,
         profile: ProviderProfile,
         models: dict[str, ModelSpec],
+        *,
+        credential_resolver: Callable[[str], str | None] | None = None,
     ) -> None:
         """Bind a validated profile to its resolved model catalog."""
         self.provider = provider
         self.profile = profile
         self.models = models
+        self._credential_resolver = credential_resolver
         self.display_name = profile.display_name or provider
         self.api_key_env = profile.api_key_env
         self.headers = dict(profile.headers or {})
@@ -154,7 +157,11 @@ class ResolvedProfile:
         env_name = self.api_key_env
         if env_name is None:
             return None
-        raw = os.environ.get(env_name)
+        raw: str | None = None
+        if self._credential_resolver is not None:
+            raw = self._credential_resolver(env_name)
+        if raw is None or raw == "":
+            raw = os.environ.get(env_name)
         if raw is None or raw == "":
             raise LlmError(
                 f'pi-ai: no credential for provider route "{self.provider}"; set '
@@ -175,7 +182,11 @@ def parse_config(config: Any) -> PiAiConfig:
     raise TypeError("pi-ai provider configuration must be a mapping")
 
 
-def resolve_profiles(config: Any) -> dict[str, ResolvedProfile]:
+def resolve_profiles(
+    config: Any,
+    *,
+    credential_resolver: Callable[[str], str | None] | None = None,
+) -> dict[str, ResolvedProfile]:
     """Resolve provider profiles from component configuration."""
     parsed = parse_config(config)
     resolved: dict[str, ResolvedProfile] = {}
@@ -183,5 +194,10 @@ def resolve_profiles(config: Any) -> dict[str, ResolvedProfile]:
         if not provider:
             raise LlmError("pi-ai: provider names must be non-empty", "INVALID_CONFIG")
         models = resolve_route_models(provider, profile.to_profile_mapping())
-        resolved[provider] = ResolvedProfile(provider, profile, models)
+        resolved[provider] = ResolvedProfile(
+            provider,
+            profile,
+            models,
+            credential_resolver=credential_resolver,
+        )
     return resolved

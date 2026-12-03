@@ -124,7 +124,17 @@ def apply(
     if kwargs:
         raw.setdefault("providers", dict(kwargs))
 
-    resolved = resolve_profiles(raw)
+    def _resolve_credential(ref: str) -> str | None:
+        creds = ctx.get("credentials", None, strict=False)
+        if creds is None or not hasattr(creds, "resolve"):
+            return None
+        entry = creds.resolve(ref)
+        if isinstance(entry, Mapping):
+            val = entry.get("value")
+            return val if isinstance(val, str) and val else None
+        return None
+
+    resolved = resolve_profiles(raw, credential_resolver=_resolve_credential)
     adapter = PiAiAdapter(profiles=lambda: resolved)
 
     llm = ctx.get("llm", None, strict=False)
@@ -149,7 +159,7 @@ def apply(
         nonlocal directory_handle, registration
         nonlocal current_dir_facts, current_route_facts, resolved
         live = dict(fiber.raw_config or {})
-        new_resolved = resolve_profiles(live)
+        new_resolved = resolve_profiles(live, credential_resolver=_resolve_credential)
         new_entries = directory_entries(new_resolved)
         new_dir_facts = _directory_facts(new_entries)
         new_routes = list(new_resolved)

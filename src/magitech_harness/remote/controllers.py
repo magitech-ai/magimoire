@@ -13,7 +13,10 @@ from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, cast
 
 from magitech_harness.agent.cancellation import AbortSignal
+from magitech_harness.credentials.engine import CredentialRef
 from magitech_harness.llm.message import create_user_message
+from magitech_harness.llm.pi_ai.config import resolve_profiles
+from magitech_harness.profiles.launcher import upsert_profile_row
 from magitech_harness.session.events import EventType
 
 DEFAULT_WORKSPACE_MAX_BYTES = 1_048_576
@@ -40,6 +43,7 @@ class RemoteControllers:
             "session/create": self.session_create,
             "session/close": self.session_close,
             "session/prompt": self.session_prompt,
+            "session/cancel": self.session_cancel,
             "session/events": self.session_events,
             "session/fork": self.session_fork,
             "session/history": self.session_history,
@@ -60,6 +64,19 @@ class RemoteControllers:
             "terminal/write": self.terminal_write,
             "terminal/reconnect": self.terminal_reconnect,
             "terminal/close": self.terminal_close,
+            "llm/providers/list": self.llm_providers_list,
+            "llm/models/list": self.llm_models_list,
+            "llm/configurable-providers/list": self.llm_configurable_providers_list,
+            "llm/providers/configure": self.llm_providers_configure,
+            "llm/providers/remove": self.llm_providers_remove,
+            "host/capabilities": self.host_capabilities,
+            "pluginInventory/list": self.plugin_inventory_list,
+            "plugins/list": self.plugins_list,
+            "plugins/enable": self.plugins_enable,
+            "plugins/disable": self.plugins_disable,
+            "plugins/install": self.plugins_install,
+            "plugins/remove": self.plugins_remove,
+            "plugins/detail": self.plugins_detail,
             "mcp/accounts/list": self.mcp_accounts_list,
             "mcp/accounts/action": self.mcp_account_action,
             "liveshare/shares/list": self.liveshare_shares_list,
@@ -263,6 +280,14 @@ class RemoteControllers:
         )
         handle["agent"].followup(message)
         return {"sessionId": session_id, "messageId": str(message.get("id", ""))}
+
+    async def session_cancel(self, params: dict[str, Any]) -> dict[str, Any]:
+        session_id = _require_string(params, "sessionId")
+        handle = self._agents.get(session_id)
+        if handle is None:
+            return {"sessionId": session_id, "cancelled": False}
+        handle["agent"].cancel({"kind": "user"})
+        return {"sessionId": session_id, "cancelled": True}
 
     async def session_events(self, params: dict[str, Any]) -> dict[str, Any]:
         session_id = _require_string(params, "sessionId")
@@ -518,6 +543,249 @@ class RemoteControllers:
         job_id = _require_string(params, "jobId")
         self._jobs().kill(job_id)
         return {"jobId": job_id, "killed": True}
+
+    # llm model-catalog seam
+    def _llm_service(self) -> Any:
+        service = self.ctx.get("llm", None, strict=False)
+        if service is None:
+            raise ValueError("llm service is unavailable")
+        return service
+
+    async def llm_providers_list(self, _params: dict[str, Any]) -> dict[str, Any]:
+        return {"providers": self._llm_service().list_providers()}
+
+    async def llm_models_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        provider = _require_string(params, "provider")
+        return {"models": await self._llm_service().list_models(provider)}
+
+    def _loader(self) -> Any:
+        loader = self.ctx.get("loader", None, strict=False)
+        if loader is None:
+            raise ValueError("loader service is unavailable")
+        return loader
+
+    def _profile_context(self) -> Mapping[str, Any]:
+        raw = self.ctx.get("profileContext", None, strict=False)
+        return raw if isinstance(raw, Mapping) else {}
+
+    def _pi_ai_providers(self) -> dict[str, dict[str, Any]]:
+        loader = self.ctx.get("loader", None, strict=False)
+        if loader is None:
+            return {}
+        for entry in loader.entries():
+            if getattr(entry, "id", None) == "llm-pi-ai":
+                options = getattr(entry, "options", None)
+                raw = options.get("config") if isinstance(options, Mapping) else None
+                providers = raw.get("providers") if isinstance(raw, Mapping) else None
+                if isinstance(providers, Mapping):
+                    return {
+                        str(k): dict(v)
+                        for k, v in providers.items()
+                        if isinstance(v, Mapping)
+                    }
+        return {}
+
+    async def llm_configurable_providers_list(
+        self, _params: dict[str, Any]
+    ) -> dict[str, Any]:
+        llm = self._llm_service()
+        creds = self.ctx.get("credentials", None, strict=False)
+        configured: dict[str, dict[str, Any]] = {}
+        for route, cfg in self._pi_ai_providers().items():
+            item = dict(cfg)
+            ref = item.get("apiKeyEnv")
+            if isinstance(ref, str) and ref and creds is not None:
+                item["credentialStatus"] = creds.describe(CredentialRef(ref))
+            configured[route] = item
+        return {
+            "providers": llm.list_configurable_providers(),
+            "configured": configured,
+        }
+
+    async def llm_providers_configure(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        provider = _require_string(params, "provider").strip()
+        profile: dict[str, Any] = {}
+        for key in (
+            "displayName",
+            "api",
+            "baseURL",
+            "models",
+            "apiKeyEnv",
+            "reasoning",
+        ):
+            value = params.get(key)
+            if value is not None and value != "":
+                profile[key] = value
+        api_key = params.get("apiKey")
+        if isinstance(api_key, str) and api_key.strip():
+            creds = self.ctx.get("credentials", None, strict=False)
+            if creds is None:
+                raise RuntimeError("credentials service is unavailable")
+            env_ref = str(
+                profile.get("apiKeyEnv")
+                or f"{provider.upper().replace('-', '_')}_API_KEY"
+            )
+            creds.set(CredentialRef(env_ref), api_key.strip())
+            profile["apiKeyEnv"] = env_ref
+
+        updated = self._pi_ai_providers()
+        updated[provider] = profile
+        resolve_profiles({"providers": updated})
+
+        loader = self._loader()
+        await loader.update("llm-pi-ai", {"config": {"providers": updated}})
+        await self.ctx.flush()
+        profile_file = self._profile_context().get("profileFile")
+        if profile_file:
+            upsert_profile_row(
+                str(profile_file),
+                "llm-pi-ai",
+                name="magitech_harness.llm.pi_ai.component:apply",
+                config={"providers": updated},
+            )
+        return {
+            "provider": provider,
+            "configured": True,
+            "providers": self._llm_service().list_providers(),
+        }
+
+    async def llm_providers_remove(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        provider = _require_string(params, "provider").strip()
+        updated = self._pi_ai_providers()
+        removed = updated.pop(provider, None) is not None
+        loader = self._loader()
+        await loader.update("llm-pi-ai", {"config": {"providers": updated}})
+        await self.ctx.flush()
+        profile_file = self._profile_context().get("profileFile")
+        if profile_file:
+            upsert_profile_row(
+                str(profile_file),
+                "llm-pi-ai",
+                name="magitech_harness.llm.pi_ai.component:apply",
+                config={"providers": updated},
+            )
+        return {
+            "provider": provider,
+            "removed": removed,
+            "providers": self._llm_service().list_providers(),
+        }
+
+    async def host_capabilities(self, _params: dict[str, Any]) -> dict[str, Any]:
+        """Truthful capability flags derived from live mounted Animas services."""
+        profile_name = self._profile_context().get("name")
+        team = self.ctx.get("agentTeams", None, strict=False)
+        components = self.ctx.get("components", None, strict=False)
+        mounted_names = (
+            set(components.mounted_components.keys())
+            if components is not None and hasattr(components, "mounted_components")
+            else set()
+        )
+        team_enabled = bool(getattr(team, "_default_enabled", False)) or (
+            "agent-team" in mounted_names
+        )
+        llm = self.ctx.get("llm", None, strict=False)
+        models_configured = bool(llm.list_providers()) if llm is not None else False
+        return {
+            "profile": profile_name if isinstance(profile_name, str) else None,
+            "liveshare": self.ctx.get("liveshareOwner", None, strict=False) is not None,
+            "automations": self.ctx.get("schedule", None, strict=False) is not None,
+            "browser": profile_name == "desktop"
+            or self.ctx.get("browser", None, strict=False) is not None,
+            "subagents": self.ctx.get("subagents", None, strict=False) is not None,
+            "agentTeam": team_enabled,
+            "trajectory": self.ctx.get("sessions", None, strict=False) is not None,
+            "jobs": self.ctx.get("jobs", None, strict=False) is not None,
+            "terminal": self.ctx.get("terminal", None, strict=False) is not None,
+            "mcpAccounts": self.ctx.get("mcpManager", None, strict=False) is not None,
+            "pluginManager": self.ctx.get("pluginManager", None, strict=False)
+            is not None,
+            "modelsConfigured": models_configured,
+        }
+
+    async def plugin_inventory_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Read-only projection of live Loader rows and mounted components."""
+        self._require_owner(params)
+        loader = self.ctx.get("loader", None, strict=False)
+        entries: list[dict[str, Any]] = []
+        if loader is not None:
+            for entry in loader.entries():
+                fiber = getattr(entry, "fiber", None)
+                raw_phase = fiber.state.value.lower() if fiber is not None else None
+                phase = None if raw_phase == "disposed" else raw_phase
+                err = getattr(fiber, "error", None) if fiber is not None else None
+                entries.append(
+                    {
+                        "entryId": str(getattr(entry, "id", "")),
+                        "moduleName": str(getattr(entry, "name", "")),
+                        "enabled": not bool(getattr(entry, "disabled", False)),
+                        "phase": phase,
+                        "error": str(err) if err is not None else None,
+                    }
+                )
+        components = self.ctx.get("components", None, strict=False)
+        mounted = (
+            list(components.list_components())
+            if components is not None and hasattr(components, "list_components")
+            else []
+        )
+        return {"entries": entries, "components": mounted}
+
+    def _plugin_manager(self) -> Any:
+        manager = self.ctx.get("pluginManager", None, strict=False)
+        if manager is None:
+            raise RuntimeError("plugin manager is unavailable")
+        return manager
+
+    async def plugins_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        manager = self._plugin_manager()
+        return {
+            "bundles": await manager.list_bundles(),
+            "plugins": await manager.list_plugins(),
+        }
+
+    async def plugins_enable(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        manager = self._plugin_manager()
+        if "entryId" in params:
+            entry_id = _require_string(params, "entryId")
+            return cast(
+                dict[str, Any], await manager.set_plugin_enabled(entry_id, True)
+            )
+        bundle = _require_string(params, "name")
+        return cast(dict[str, Any], await manager.set_bundle_enabled(bundle, True))
+
+    async def plugins_disable(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        manager = self._plugin_manager()
+        if "entryId" in params:
+            entry_id = _require_string(params, "entryId")
+            return cast(
+                dict[str, Any], await manager.set_plugin_enabled(entry_id, False)
+            )
+        bundle = _require_string(params, "name")
+        return cast(dict[str, Any], await manager.set_bundle_enabled(bundle, False))
+
+    async def plugins_install(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        manager = self._plugin_manager()
+        spec = _require_string(params, "spec")
+        enabled = bool(params.get("enabled", True))
+        return cast(dict[str, Any], await manager.install_bundle(spec, enabled=enabled))
+
+    async def plugins_remove(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        manager = self._plugin_manager()
+        name = _require_string(params, "name")
+        return cast(dict[str, Any], await manager.remove_bundle(name))
+
+    async def plugins_detail(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        manager = self._plugin_manager()
+        name = _require_string(params, "name")
+        return cast(dict[str, Any], await manager.read_bundle_detail(name))
 
     # settings and terminal seams
     def _settings_service(self) -> Any:

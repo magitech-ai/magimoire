@@ -236,7 +236,7 @@ until it has a Python implementation and a behavioral-equivalence probe.
 | 121 | Web frontend entry | `apps/web/` | magitech-ui | `src/magitech_ui/pages.py` | DONE | NiceGUI page tree (`/`, `/plugins`, `/boot`) built on `nicegui_ai.mth.MthApp`; composer sends through the host contract. Probe: `magitech-ui/tests/test_pages.py` renders real pages with the NiceGUI test user |
 | 122 | Web client boot kernel | `packages/client/web/src/` | magitech-ui | `src/magitech_ui/boot.py` | DONE | Two-stage immediate prefetch, concurrent activation and required-entry audit before renderer handoff, with boot-page state. Probe: `magitech-ui/tests/test_boot_marketplace.py` |
 | 123 | Web host server | `packages/host/webserver/src/` | magitech-ui | `src/magitech_ui/{cli,startup,web_app}.py` | DONE | `mth-web` parses and validates host/port/TLS/public-url/trusted-host flags, binds one concrete interface and announces entry URLs. Probe: pinned `web_startup.json` equivalence test plus CLI tests |
-| 124 | Plugin-manager UI | `packages/client/ui-plugin-manager/src/client/` | magitech-ui | `src/magitech_ui/{marketplace,pages}.py` | DONE | Plugins page backed by the mth-components marketplace seam with Notion as the only installable connector; refresh notices and install denials are probed. Probe: `magitech-ui/tests/test_boot_marketplace.py`, `test_pages.py` |
+| 124 | Plugin-manager UI | `packages/client/ui-plugin-manager/src/client/` | magitech-ui | `src/magitech_ui/{marketplace,pages}.py` | MISSING | The rendered page uses `InMemoryMarketplace`; installs only flip process-local state. It is not connected to the existing `RemoteControllers.plugins_*` operations, and `HostContract` exposes no plugin-management methods. The add dialog's git/path affordance therefore cannot install a bundle. Existing probes cover the demo seam, not the pinned install/enable/disable/remove/version/detail flows. |
 | 125 | Desktop application | `apps/desktop/` | magitech-ui | `src/magitech_ui/{desktop,cli}.py` | DONE | `mth-desktop` entry point on shared NiceGUI primitives with window geometry, keybindings, update schedule and owned directory. Probe: `magitech-ui/tests/test_desktop_host_auth.py`, `test_cli.py` |
 | 126 | Desktop host process | `apps/desktop-host/` | magitech-ui | `src/magitech_ui/host.py` | DONE | Private host process with an in-memory IPC queue, explicit owner principal, drain-before-stop and exception propagation. Probe: `magitech-ui/tests/test_desktop_host_auth.py` |
 | 127 | Desktop authentication | `packages/host/authentication-desktop/src/` | magitech-ui | `src/magitech_ui/auth.py` | DONE | In-memory startup credential, constant-time verification, duplicate/malformed cookie rejection and a renderer-safe redacted view. Probe: pinned `desktop_auth.json` equivalence test plus `test_desktop_host_auth.py` |
@@ -275,6 +275,41 @@ until it has a Python implementation and a behavioral-equivalence probe.
 | 160 | PTC workflow background and caps | `packages/workflow/tool-workflow/src/`, `workflow-ptc/src/` | magitech-harness | `src/magitech_harness/ptc/workflow.py`, `runtime.py` | DONE | `run_in_background` registers an owned job with holder hooks, a distinct runId and cancellation that settles the job; `maxItemsPerCall` and `syncTimeoutMs` are configurable and forwarded to the worker. Probe: `tests/unit/magitech_harness/ptc/test_workflow.py` |
 | 161 | PTC `run_code` executor | `packages/core/tool-executor-ptc/src/` | magitech-harness | `src/magitech_harness/ptc/run_code.py` | DONE | Row 96 is mounted as an opt-in tool row; the generated TS SDK, nested-call cap and dispatch-event pairing are ported. Probe: `tests/unit/magitech_harness/ptc/test_run_code.py` |
 | 162 | Remote filesystem-observation change feed | `packages/api/workspace-files/src/changes.ts` | magitech-harness | `src/magitech_harness/remote/controllers.py` | DONE | Path-keyed `ctx.fs.watch` observation confined to the session workspace, with sequenced present(version)/absent frames, locked get-or-create, post-close append guard and teardown on session close. Probes: real-watcher and fake-watcher cases in `test_advanced_controllers.py` |
+| 163 | Web/Desktop GUI interaction parity | `packages/bundle/web-app/cordis.patch.yml`; `packages/client/ui-*/src/client/` | nicegui-ai, magitech-ui | `nicegui-ai/src/nicegui_ai/mth/`; `magitech-ui/src/magitech_ui/` | MISSING | Interaction crosswalk below. Row 121 remains DONE for the frontend entry/page tree; this row tracks the distinct behavioral surface, where multiple rendered controls do not reach equivalent host operations. |
+
+### GUI interaction crosswalk (DSH pin `4b399c39a6d1479cd84ca591b4d7c88e24d38a96`)
+
+The inventory is the browser roster in `packages/bundle/web-app/cordis.patch.yml`, including
+`ui-session`, `ui-sidebar`, `ui-conversation`, `ui-approval`, `ui-attachment`,
+`ui-plugin-manager`, `ui-schedule`, `ui-settings-*`, `ui-model-selection`, `ui-permission`,
+`ui-agent-preset`, `ui-plan`, `ui-goal`, `ui-user-questions`, `ui-jobs`, `ui-subagent`,
+`ui-agent-team`, `ui-deliverables`, `ui-trajectory`, and the right-sidebar files, terminal,
+browser, and document-preview panels. Status is behavioral, not visual:
+
+| DSH interaction | Verdict | MTH behavior and evidence |
+|---|---|---|
+| Shell, sidebar navigation, Chat/Trajectory, theme, and session-panel toggles | PARTIAL | `nicegui-ai/src/nicegui_ai/mth/app.py` renders the shell and local view state. Magitech branding is an intentional product divergence. |
+| Session list, resume/history, archive, pin, rename, delete, and fork | PARTIAL | `ShellController` starts with one synthetic session and does not call `session.list` or `session.history`; selection changes the event-feed cursor, while pin/rename/archive mutate only `MthAppState`. The host has list/history/fork operations, but the UI does not hydrate them. |
+| Text prompt, stop-turn, and live text/tool events | PARTIAL | `ShellController.send_prompt` calls `session.prompt`, `abort_turn` calls `session.cancel` (which invokes `Agent.cancel`), and `SessionEventFeed` reads events. The prompt path sends text and a model id only; session history is not replayed into the timeline. |
+| Model, reasoning effort, permission preset, and agent-preset selection | PARTIAL | `set_model` stores the selected ID locally and the prompt sends that ID, but provider and effort are not sent; `set_permission` and profile selection remain local. `session.prompt` does not receive permission. `SettingsModal` also starts from defaults rather than reading `settings.get`. |
+| File upload and workspace attachments | MISSING | `MthComposer._on_upload` reads the upload only to calculate its size, then retains just name/size/type. The composer callback sends text; attachment bytes/references never reach `session.prompt`. |
+| Tool approval and user-question response | MISSING | The harness logs `approval/asked` and `user/question` (`magitech-harness/src/magitech_harness/session/events.py`), while `magitech-ui/src/magitech_ui/events.py` recognizes `approval/request` and `question/ask`. Even those callbacks only notify or send a new prompt; `HostContract` has no decision/answer method. Existing projection tests use the non-durable event names, so they do not prove the live path. |
+| Plan review and autonomous goal controls | PARTIAL | Plan mode is a local boolean. Goal changes are written to `ui.active_goal` settings, not routed to the harness goal service; approval callbacks likewise do not settle plan review. |
+| Plugin install/manage/detail/update | MISSING | Row 124 details the in-memory marketplace path; the host plugin operations are not exposed through `HostContract` or called by the page. |
+| Schedule/automation create, edit, enable, run, and delete | MISSING | The view edits `ShellController.automations` in memory and serializes it as a UI setting. “Run now” sends an ordinary prompt; it does not create or invoke a host Schedule task. |
+| General/model/preset settings and shortcuts | PARTIAL | The MTH Settings modal has four local sections (General, Models, Agent Presets, Built-in Plugins); DSH's enabled settings pages also cover shell, agent loop, subagent, web search, and session log. Settings are written but not loaded on startup, and shortcuts use a local registry. |
+| Workspace files, file actions, document preview, and directory picking | PARTIAL | `MthFileTree` traverses local `Path` objects rather than the host workspace API. Preview is basic diff/Markdown; DSH also offers bounded code, HTML, PDF, Office, image, and text previews and file actions. |
+| Terminal and browser panels | PARTIAL | Terminal commands are written then read once; the UI has no live terminal stream/reconnect lifecycle. DSH Web disables its Browser panel, but DSH Desktop enables it; MTH does not populate the browser capability from `host.capabilities`. |
+| Jobs, subagents, and agent-team controls | PARTIAL | Job list/kill are host-backed with manual refresh. Teamwork toggles and subagent/shared-task panels are local state; no corresponding host interaction is wired from the composer. |
+| Deliverables, feedback, workflow lifecycle, recommendations, and session export | PARTIAL | Changed-file/diff and trajectory views render a subset of projected events. Feedback is stored as `ui.last_feedback`; workflow/recommendation/export interactions from the DSH roster have no equivalent end-to-end UI flow. |
+| MCP account actions and Liveshare | DONE | The connected account and Liveshare flows use their mounted services and existing lifecycle probes; they are not the source of the GUI parity verdict. |
+
+The main evidence is `magitech-ui/src/magitech_ui/shell_controller.py`,
+`contract.py`, `events.py`, and `inline_views.py`, plus
+`nicegui-ai/src/nicegui_ai/mth/{app,composer,session_drawer,inspector_drawer}.py`.
+`session.cancel` is covered through the UI controller and host remote-controller probes.
+`magitech-ui/tests/test_providers_catalog.py::test_phase_b_events_shortcuts_inline_views_and_shell_actions`
+still exercises synthetic event names for approvals/questions; those paths need a durable-event-to-user-response probe.
 
 `packages/web/tool-web` and `packages/boot/plugin-manager` are base-bundle rows (92, 1, 2) and are
 not duplicated here.
@@ -294,11 +329,11 @@ shape-level standard are re-probed where their notes record unported behavior:
 - row 26 `credentials` — cross-process writer lock, hot-reload watcher, and comment-preserving YAML
   edits.
 
-All in-scope rows now have a Python implementation, an owning repository and an executable probe.
 Rows 52 and 26 have been re-probed against pinned fixtures. Rows 89, 90 and 131 were implemented in the
 marketplace phase with behavioral-equivalence probes against the pinned web provider and generator
 fixtures (request bodies, headers, response projections, credential ordering, diagnostics, index
-validation and CLI behavior). Rows 9–12 are DONE as capability equivalents under ADR 0027. The
+validation and CLI behavior). Rows 9–12 are DONE as capability equivalents under ADR 0027. The GUI
+crosswalk at row 163 records in-scope interaction gaps; rows 124 and 163 remain MISSING. The
 Liveshare bundle and protocol (rows 128–129) are DONE: the relay, owner and viewer surfaces landed in
 the post-parity marketplace phase with behavioral-equivalence probes and a browser-driven live-turn
 smoke test. Deferred rows are PARTIAL with a named acceptor and phase in the table below.
@@ -352,13 +387,14 @@ registrations remain.
 
 ## Acceptance summary
 
-- Phase 0 covers the 101 base-bundle rows; Phase 1 adds 60 application and non-base rows. The tool
+- Phase 0 covers the 101 base-bundle rows; Phase 1 adds application and non-base rows. The tool
   inventory records model-facing names separately. Current verdict counts across the whole ledger:
-  180 DONE, 8 PARTIAL, 0 MISSING, 0 DIVERGED, 2 OUT OF SCOPE.
+  179 DONE, 8 PARTIAL, 2 MISSING, 0 DIVERGED, 2 OUT OF SCOPE.
 - Phase 0: rows 9–12 are capability-equivalent DONE under ADR 0027; rows 76–78, 89, 90 and 96 are DONE with probes; the remaining marketplace-phase DeepSeek rows are PARTIAL with a named acceptor.
-- Phase 1: rows 102–127 are DONE with executable probes (launcher, headless, SDK wire/server/client/
-  bundles/runtime, controllers, ACP, PTC/workflow, Web/Desktop and SDK/remote/ACP/PTC fidelity); no rows are
-  MISSING and in scope; rows 128–130 are deferred and row 131 is DONE in the marketplace phase; rows 132–133 are explicit exclusions.
+- Phase 1: rows 102–123 and 125–127 are DONE with executable probes (launcher, headless, SDK wire/server/client/
+  bundles/runtime, controllers, ACP, PTC/workflow, Web/Desktop and SDK/remote/ACP/PTC fidelity); GUI
+  interactions remain MISSING at rows 124 and 163; rows 128–130 are deferred and row 131 is DONE in
+  the marketplace phase; rows 132–133 are explicit exclusions.
 - Tier 1 model-facing tools: every in-scope name is DONE with a probe, including `run_code` (row 161).
 - The gate (ADR 0025): DONE requires an executable probe and, for rows added under that ADR,
   behavioral equivalence against a pinned fixture. MISSING fails the gate. PARTIAL requires a named

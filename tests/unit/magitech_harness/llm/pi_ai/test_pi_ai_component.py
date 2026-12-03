@@ -22,7 +22,7 @@ def _ctx() -> Context:
 def test_directory_entries_cover_every_catalog_provider() -> None:
     """Verifies the directory offers the whole provider catalog."""
     entries = directory_entries({})
-    assert len(entries) == 42
+    assert len(entries) == 43
     providers = {entry["provider"] for entry in entries}
     assert "deepseek" in providers
     assert "openrouter" in providers
@@ -67,7 +67,7 @@ def test_component_mounts_dormant_without_configuration() -> None:
     ctx = _ctx()
     apply(ctx)
     assert ctx.llm.list_providers() == []
-    assert len(ctx.llm.list_configurable_providers()) == 42
+    assert len(ctx.llm.list_configurable_providers()) == 43
 
 
 def test_component_registers_configured_routes() -> None:
@@ -106,7 +106,7 @@ def test_component_withdraws_a_dormant_mount_when_unmounted() -> None:
     """Verifies a dormant mount releases its directory entries."""
     ctx = _ctx()
     dispose = apply(ctx)
-    assert len(ctx.llm.list_configurable_providers()) == 42
+    assert len(ctx.llm.list_configurable_providers()) == 43
     dispose()
     assert ctx.llm.list_configurable_providers() == []
 
@@ -279,3 +279,38 @@ async def test_component_replaces_directory_on_display_name_change() -> None:
         e["provider"]: e["displayName"] for e in ctx.llm.list_configurable_providers()
     }
     assert after["groq"] == "Groq Two"
+
+
+@pytest.mark.asyncio
+async def test_pi_ai_resolves_credentials_from_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """pi-ai checks ctx.credentials before falling back to os.environ."""
+    from magitech_harness.credentials.engine import CredentialRef, CredentialService
+
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    ctx = Context()
+    ctx.use(LLMService)
+    await ctx.flush()
+    fiber = ctx.use(
+        apply,
+        config={"providers": {"groq": {"apiKeyEnv": "GROQ_API_KEY"}}},
+    )
+    await ctx.flush()
+    # Without credentials service or env var, list_models returns empty
+    assert await ctx.llm.list_models("groq") == []
+
+    # With credentials service mounted (empty -> still empty, then set -> models resolve)
+    ctx.use(CredentialService)
+    await ctx.flush()
+    assert await ctx.llm.list_models("groq") == []
+    ctx.credentials.set(CredentialRef("GROQ_API_KEY"), "gsk-secret")
+    models = await ctx.llm.list_models("groq")
+    assert models
+
+    # Keyless pollinations route works in llm-pi-ai without any API key
+    await fiber.update(
+        {"providers": {"groq": {"apiKeyEnv": "GROQ_API_KEY"}, "pollinations": {}}}
+    )
+    poll_models = await ctx.llm.list_models("pollinations")
+    assert any(m["id"] == "openai-fast" for m in poll_models)

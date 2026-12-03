@@ -156,6 +156,10 @@ PROVIDER_DATA: Final[dict[str, ProviderData]] = {
         "env": ["OPENROUTER_API_KEY"],
         "defaultBaseURL": "https://openrouter.ai/api/v1",
     },
+    "pollinations": {
+        "env": [],
+        "defaultBaseURL": "https://text.pollinations.ai/openai",
+    },
     "qwen-token-plan": {
         "env": ["QWEN_TOKEN_PLAN_API_KEY"],
         "defaultBaseURL": "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
@@ -213,6 +217,7 @@ PROVIDER_DATA: Final[dict[str, ProviderData]] = {
 
 LANES: Final[tuple[str, ...]] = (
     "openrouter",
+    "pollinations",
     "opencode",
     "anthropic",
     "openai",

@@ -80,6 +80,16 @@ EXPECTED_ROWS = [
         "config": {},
     },
     {
+        "id": "credentials",
+        "name": "magitech_harness.credentials.engine:CredentialService",
+        "config": {},
+    },
+    {
+        "id": "llm-pi-ai",
+        "name": "magitech_harness.llm.pi_ai.component:apply",
+        "config": {},
+    },
+    {
         "id": "fs",
         "name": "magitech_harness.fs.local:LocalFileSystem",
         "config": {},
