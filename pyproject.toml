@@ -5,7 +5,7 @@ description = "Magitech Harness: Composable Agent Runtime by Magitech"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "animas>=2,<3",
+    "animas>=2.1,<3",
     "httpx>=0.27.0",
     "pydantic>=2.14.3",
     "pyyaml>=6.0.3",
