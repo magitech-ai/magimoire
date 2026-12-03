@@ -9,17 +9,177 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, cast
 
 from magitech_harness.agent.cancellation import AbortSignal
+from magitech_harness.context.user_questions import UserQuestionError
 from magitech_harness.credentials.engine import CredentialRef
+from magitech_harness.goal.types import GoalRef
 from magitech_harness.llm.message import create_user_message
 from magitech_harness.llm.pi_ai.config import resolve_profiles
 from magitech_harness.profiles.launcher import upsert_profile_row
 from magitech_harness.session.events import EventType
 
 DEFAULT_WORKSPACE_MAX_BYTES = 1_048_576
+
+# The outcomes a UI principal may settle an approval with. "unavailable" is a
+# system verdict produced when no answerer is live, never a user decision.
+USER_APPROVAL_OUTCOMES = frozenset({"allowed-once", "rejected", "cancelled"})
+
+
+class InteractionBridge:
+    """Bridges pending approvals and user questions to UI decisions.
+
+    DSH Web parity: the browser is the answerer. For every session with a live
+    agent handle on the controller surface (i.e. a session the UI spawned),
+    the bridge owns the ``approval/request`` waterfall and the user-question
+    answerer seam, parks the request until a UI decision arrives over the
+    remote method surface, and settles it. Requests from foreign sessions
+    delegate to the next listener.
+    """
+
+    def __init__(self, controllers: RemoteControllers) -> None:
+        self._controllers = controllers
+        self._approvals: dict[str, dict[str, Any]] = {}
+        self._questions: dict[str, dict[str, Any]] = {}
+
+    def attach(self) -> None:
+        """Register the approval waterfall handler and question answerer."""
+        ctx = self._controllers.ctx
+        ctx.on("approval/request", self._on_approval)
+        questions = ctx.get("userQuestions", None, strict=False)
+        if questions is not None:
+            questions.register_answerer(self._answer_question)
+
+    def _owned(self, session_id: Any) -> bool:
+        return isinstance(session_id, str) and session_id in self._controllers._agents
+
+    async def _on_approval(self, payload: Any, next_fn: Any) -> str:
+        req = payload if isinstance(payload, Mapping) else {}
+        session_id = getattr(getattr(req.get("agent"), "session", None), "id", None)
+        if not self._owned(session_id):
+            return cast(str, await next_fn(req))
+        request_id = str(req.get("requestId", "") or "")
+        if not request_id:
+            return cast(str, await next_fn(req))
+        pending: dict[str, Any] = {
+            "sessionId": session_id,
+            "future": asyncio.get_running_loop().create_future(),
+            "snapshot": {
+                "requestId": request_id,
+                "toolName": str(req.get("toolName", "")),
+                "callId": str(req.get("callId", "") or ""),
+                "reason": str(req.get("reason", "") or ""),
+            },
+        }
+        self._approvals[request_id] = pending
+        try:
+            return cast(str, await pending["future"])
+        finally:
+            self._approvals.pop(request_id, None)
+
+    async def _answer_question(
+        self, pending: Any, signal: AbortSignal | None, next_fn: Any = None
+    ) -> Any:
+        session_id = getattr(getattr(pending, "session", None), "id", None)
+        if not self._owned(session_id):
+            if next_fn is not None:
+                return await next_fn(pending, signal)
+            raise UserQuestionError("question from a foreign session", "NO_PROVIDER")
+        call_id = str(getattr(pending, "call_id", "") or "")
+        if not call_id:
+            raise UserQuestionError("pending question has no call id", "NO_PROVIDER")
+        waiter: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+        record: dict[str, Any] = {
+            "sessionId": session_id,
+            "future": waiter,
+            "questions": list(getattr(pending, "questions", []) or []),
+        }
+        self._questions[call_id] = record
+
+        def _abort() -> None:
+            if not waiter.done():
+                waiter.set_exception(
+                    UserQuestionError(
+                        "The user dismissed the question", "ASK_CANCELLED"
+                    )
+                )
+
+        disposer = signal.on_abort(_abort) if signal is not None else None
+        try:
+            return await waiter
+        finally:
+            if disposer is not None:
+                disposer()
+            self._questions.pop(call_id, None)
+
+    def decide(self, request_id: str, outcome: str) -> bool:
+        """Settle one parked approval; False when the id is unknown or closed."""
+        pending = self._approvals.get(request_id)
+        if pending is None:
+            return False
+        future: asyncio.Future[str] = pending["future"]
+        if future.done():
+            return False
+        future.set_result(outcome)
+        return True
+
+    def answer(self, call_id: str, result: Any) -> bool:
+        """Settle one parked question with parsed answers or a cancellation."""
+        record = self._questions.get(call_id)
+        if record is None:
+            return False
+        future: asyncio.Future[Any] = record["future"]
+        if future.done():
+            return False
+        if isinstance(result, UserQuestionError):
+            future.set_exception(result)
+        else:
+            future.set_result(result)
+        return True
+
+    def pending_for(self, session_id: str) -> dict[str, list[dict[str, Any]]]:
+        """Snapshot the open approvals and questions of one session."""
+        approvals = [
+            record["snapshot"]
+            for record in self._approvals.values()
+            if record["sessionId"] == session_id and not record["future"].done()
+        ]
+        questions = [
+            {"callId": call_id, "questions": record["questions"]}
+            for call_id, record in self._questions.items()
+            if record["sessionId"] == session_id and not record["future"].done()
+        ]
+        return {"approvals": approvals, "questions": questions}
+
+    @staticmethod
+    def parse_answers(params: Mapping[str, Any]) -> list[dict[str, Any]]:
+        """Validate an untrusted answer payload before it reaches the service."""
+        answers = params.get("answers")
+        if not isinstance(answers, list):
+            raise TypeError("answers must be a list")
+        parsed: list[dict[str, Any]] = []
+        for item in answers:
+            if not isinstance(item, Mapping):
+                raise TypeError("each answer must be a record")
+            answer_id = item.get("id")
+            selected = item.get("selected", [])
+            if not isinstance(answer_id, str) or not answer_id:
+                raise ValueError("answer.id must be a non-empty string")
+            if not isinstance(selected, list) or not all(
+                isinstance(label, str) for label in selected
+            ):
+                raise ValueError("answer.selected must be an array of strings")
+            row: dict[str, Any] = {"id": answer_id, "selected": selected}
+            custom = item.get("custom")
+            if custom is not None:
+                if not isinstance(custom, str):
+                    raise ValueError("answer.custom must be a string")
+                row["custom"] = custom
+            parsed.append(row)
+        return parsed
 
 
 def _require_string(params: Mapping[str, Any], key: str) -> str:
@@ -32,11 +192,15 @@ def _require_string(params: Mapping[str, Any], key: str) -> str:
 class RemoteControllers:
     """Typed host API over sessions, workspace, jobs, settings and terminals."""
 
-    def __init__(self, ctx: Any) -> None:
+    def __init__(self, ctx: Any, *, interactions: bool = False) -> None:
         self.ctx = ctx
         self._agents: dict[str, Any] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._change_feeds: dict[str, dict[str, Any]] = {}
+        self._bridge: InteractionBridge | None = None
+        if interactions:
+            self._bridge = InteractionBridge(self)
+            self._bridge.attach()
         self.handlers: dict[str, Callable[[dict[str, Any]], Awaitable[Any]]] = {
             "session/list": self.session_list,
             "session/get": self.session_get,
@@ -84,6 +248,15 @@ class RemoteControllers:
             "liveshare/shares/update": self.liveshare_shares_update,
             "liveshare/shares/remove": self.liveshare_shares_remove,
             "liveshare/shares/access": self.liveshare_shares_access,
+            "approval/decide": self.approval_decide,
+            "question/answer": self.question_answer,
+            "interactions/list": self.interactions_list,
+            "schedule/list": self.schedule_list,
+            "schedule/create": self.schedule_create,
+            "schedule/edit": self.schedule_edit,
+            "schedule/run": self.schedule_run,
+            "goal/apply": self.goal_apply,
+            "goal/get": self.goal_get,
         }
 
     @staticmethod
@@ -202,6 +375,46 @@ class RemoteControllers:
         state = await operations.read_access(share_id)
         return {"accessState": state}
 
+    # interaction bridge (approvals, user questions)
+    def _interactions(self) -> InteractionBridge:
+        if self._bridge is None:
+            raise RuntimeError("interactions are not enabled on this surface")
+        return self._bridge
+
+    async def approval_decide(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Settle one pending approval with a UI decision."""
+        self._require_owner(params)
+        request_id = _require_string(params, "requestId")
+        outcome = params.get("outcome")
+        if outcome not in USER_APPROVAL_OUTCOMES:
+            raise ValueError("outcome must be one of allowed-once, rejected, cancelled")
+        if not self._interactions().decide(request_id, str(outcome)):
+            raise ValueError(f"unknown approval request: {request_id}")
+        return {"requestId": request_id, "outcome": outcome, "decided": True}
+
+    async def question_answer(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Settle one pending user question with answers or a dismissal."""
+        self._require_owner(params)
+        call_id = _require_string(params, "callId")
+        bridge = self._interactions()
+        if params.get("cancelled") is True:
+            if not bridge.answer(
+                call_id,
+                UserQuestionError("The user dismissed the question", "ASK_CANCELLED"),
+            ):
+                raise ValueError(f"unknown user question: {call_id}")
+            return {"callId": call_id, "cancelled": True}
+        answers = bridge.parse_answers(params)
+        if not bridge.answer(call_id, answers):
+            raise ValueError(f"unknown user question: {call_id}")
+        return {"callId": call_id, "answered": len(answers)}
+
+    async def interactions_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Snapshot the open approvals and questions of one session."""
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        return self._interactions().pending_for(session_id)
+
     @staticmethod
     def _not_archived(session: Any) -> None:
         header = getattr(session, "header", None)
@@ -253,16 +466,69 @@ class RemoteControllers:
             await self._close_feed(key)
         return {"closed": bool(handle is not None or detached)}
 
-    async def session_prompt(self, params: dict[str, Any]) -> dict[str, str]:
-        session_id = _require_string(params, "sessionId")
-        text = _require_string(params, "text")
-        agents = self.ctx.get("agents", None, strict=False)
-        if agents is None:
-            raise ValueError("agent registry is unavailable")
-        agent_options = {
+    @staticmethod
+    def _prompt_agent_options(params: Mapping[str, Any]) -> dict[str, Any]:
+        """Resolve the agent options a prompt carries (provider/model/effort)."""
+        options: dict[str, Any] = {
             "provider": params.get("provider", "mock"),
             "model": params.get("model", "mock"),
         }
+        effort = params.get("effort")
+        if isinstance(effort, str) and effort:
+            options["reasoningEffort"] = effort
+        return options
+
+    def _prompt_content(
+        self, params: Mapping[str, Any], text: str
+    ) -> list[dict[str, Any]]:
+        """Build the durable prompt content, admitting uploaded images."""
+        content: list[dict[str, Any]] = [{"type": "text", "text": text}]
+        images = params.get("images")
+        if images is None:
+            return content
+        if not isinstance(images, list):
+            raise TypeError("images must be a list")
+        store = self.ctx.get("attachments", None, strict=False)
+        if store is None:
+            raise ValueError("attachment store is unavailable")
+        rows: list[dict[str, Any]] = []
+        for image in images:
+            if not isinstance(image, Mapping):
+                raise TypeError("each image must be a record")
+            data = image.get("data")
+            media_type = image.get("mediaType")
+            if not isinstance(data, str) or not data:
+                raise ValueError("image.data must be a non-empty string")
+            if not isinstance(media_type, str) or not media_type:
+                raise ValueError("image.mediaType must be a non-empty string")
+            row: dict[str, Any] = {"data": data, "mediaType": media_type}
+            name = image.get("name")
+            if isinstance(name, str) and name:
+                row["name"] = name
+            rows.append(row)
+        for ref in store.save_images(rows):
+            content.append(
+                {
+                    "type": "image",
+                    "attachment": {
+                        "id": ref.id,
+                        "mediaType": ref.mediaType,
+                        "size": ref.size,
+                    },
+                }
+            )
+        return content
+
+    async def _deliver_text(
+        self,
+        session_id: str,
+        content: list[dict[str, Any]],
+        agent_options: dict[str, Any],
+    ) -> dict[str, str]:
+        """Create or resume the session's agent and deliver one user message."""
+        agents = self.ctx.get("agents", None, strict=False)
+        if agents is None:
+            raise ValueError("agent registry is unavailable")
         async with self._session_lock(session_id):
             handle = self._agents.get(session_id)
             if handle is None:
@@ -275,11 +541,17 @@ class RemoteControllers:
                         {"sessionId": session_id, "agentOptions": agent_options}
                     )
                 self._agents[session_id] = handle
-        message = create_user_message(
-            content=[{"type": "text", "text": text}], source={"kind": "user-rpc"}
-        )
+        message = create_user_message(content=content, source={"kind": "user-rpc"})
         handle["agent"].followup(message)
         return {"sessionId": session_id, "messageId": str(message.get("id", ""))}
+
+    async def session_prompt(self, params: dict[str, Any]) -> dict[str, str]:
+        session_id = _require_string(params, "sessionId")
+        text = _require_string(params, "text")
+        content = self._prompt_content(params, text)
+        return await self._deliver_text(
+            session_id, content, self._prompt_agent_options(params)
+        )
 
     async def session_cancel(self, params: dict[str, Any]) -> dict[str, Any]:
         session_id = _require_string(params, "sessionId")
@@ -786,6 +1058,170 @@ class RemoteControllers:
         manager = self._plugin_manager()
         name = _require_string(params, "name")
         return cast(dict[str, Any], await manager.read_bundle_detail(name))
+
+    # schedule seam
+    def _schedule_service(self) -> Any:
+        service = self.ctx.get("schedule", None, strict=False)
+        if service is None:
+            raise RuntimeError("schedule service is unavailable")
+        return service
+
+    async def schedule_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        """List scheduled automations, optionally filtered and paged."""
+        self._require_owner(params)
+        service = self._schedule_service()
+        active = params.get("active")
+        if active is not None and not isinstance(active, bool):
+            raise ValueError("active must be a boolean")
+        limit = params.get("limit")
+        if limit is not None and (
+            isinstance(limit, bool) or not isinstance(limit, int) or limit < 1
+        ):
+            raise ValueError("limit must be a positive integer")
+        offset = params.get("offset")
+        if offset is not None and (
+            isinstance(offset, bool) or not isinstance(offset, int) or offset < 0
+        ):
+            raise ValueError("offset must be a non-negative integer")
+        result = service.schedule_list(active=active, limit=limit, offset=offset)
+        return {"tasks": list(result["tasks"])}
+
+    async def schedule_create(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Create one scheduled automation."""
+        self._require_owner(params)
+        name = _require_string(params, "name")
+        instruction = _require_string(params, "instruction")
+        timing = params.get("timing")
+        if not isinstance(timing, Mapping) or "kind" not in timing:
+            raise ValueError("timing must be a record with a kind")
+        target = params.get("target")
+        if target is not None and not isinstance(target, Mapping):
+            raise ValueError("target must be a record")
+        create_input: dict[str, Any] = {
+            "name": name,
+            "instruction": instruction,
+            "timing": dict(timing),
+        }
+        if target is not None:
+            create_input["target"] = dict(target)
+        task = self._schedule_service().schedule_create(create_input)
+        return {"task": dict(task)}
+
+    async def schedule_edit(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Update, pause, resume or delete one scheduled automation."""
+        self._require_owner(params)
+        task_id = _require_string(params, "taskId")
+        action = params.get("action")
+        if action not in ("update", "pause", "resume", "delete"):
+            raise ValueError("action must be update, pause, resume or delete")
+        service = self._schedule_service()
+        if service.schedule_view(task_id) is None:
+            raise ValueError(f"unknown schedule task: {task_id}")
+        edit_input: dict[str, Any] = {"id": task_id, "action": action}
+        if action == "update":
+            patch = params.get("patch")
+            if not isinstance(patch, Mapping) or not patch:
+                raise ValueError("update requires a patch record")
+            edit_input["patch"] = dict(patch)
+            expected = params.get("expectedUpdatedAt")
+            if expected is not None:
+                edit_input["expected_updated_at"] = str(expected)
+        task = service.schedule_edit(edit_input)
+        if action == "delete":
+            return {"taskId": task_id, "deleted": True}
+        return {"task": dict(task)} if task is not None else {"task": None}
+
+    async def schedule_run(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Run one scheduled automation now by delivering its prompt."""
+        self._require_owner(params)
+        task_id = _require_string(params, "taskId")
+        task = self._schedule_service().schedule_view(task_id)
+        if task is None:
+            raise ValueError(f"unknown schedule task: {task_id}")
+        prompt = str(task.get("prompt", "") or "").strip()
+        if not prompt:
+            raise ValueError("scheduled task has no prompt to deliver")
+        target = task.get("target") or {}
+        kind = str(target.get("kind", "new_once"))
+        if kind == "session":
+            session_id = str(target.get("session_id", "") or "")
+            if not session_id:
+                raise ValueError("session target requires a session_id")
+        else:
+            # The agent factory materializes the fresh session on first
+            # delivery; pre-creating it live would claim the write handle.
+            session_id = uuid.uuid4().hex
+        delivered = await self._deliver_text(
+            session_id, [{"type": "text", "text": prompt}], {}
+        )
+        return {"taskId": task_id, **delivered}
+
+    # goal seam
+    def _goal_service(self) -> Any:
+        service = self.ctx.get("goals", None, strict=False)
+        if service is None:
+            raise RuntimeError("goal service is unavailable")
+        return service
+
+    @staticmethod
+    def _goal_view(view: Any) -> dict[str, Any]:
+        return {
+            "id": str(view.id),
+            "revision": int(view.revision),
+            "objective": str(view.objective),
+            "phase": str(view.phase),
+            "activation": str(view.activation),
+        }
+
+    async def goal_get(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Read the current goal of one UI-owned session."""
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        handle = self._agents.get(session_id)
+        if handle is None:
+            return {"goal": None}
+        view = self._goal_service().get(handle["agent"])
+        return {"goal": self._goal_view(view) if view is not None else None}
+
+    async def goal_apply(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Create, edit, pause, resume or clear the goal of a UI session."""
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        handle = self._agents.get(session_id)
+        if handle is None:
+            raise ValueError(f"no live agent for session: {session_id}")
+        goals = self._goal_service()
+        agent = handle["agent"]
+        action = params.get("action")
+        if action not in (None, "set", "clear"):
+            raise ValueError("action must be set or clear")
+        current = goals.get(agent)
+        if action == "clear":
+            if current is not None:
+                goals.clear(agent, GoalRef(id=current.id, revision=current.revision))
+            return {"goal": None}
+        objective = params.get("objective")
+        if not isinstance(objective, str) or not objective.strip():
+            raise ValueError("objective must be a non-empty string")
+        objective = objective.strip()
+        paused = params.get("paused")
+        if paused is not None and not isinstance(paused, bool):
+            raise ValueError("paused must be a boolean")
+        if current is None:
+            view: Any = goals.create(agent, objective)
+        else:
+            view = current
+            if view.objective != objective:
+                view = goals.edit(
+                    agent,
+                    GoalRef(id=view.id, revision=view.revision),
+                    objective=objective,
+                )
+            if paused is True and view.phase == "active":
+                view = goals.pause(agent, GoalRef(id=view.id, revision=view.revision))
+            elif paused is False and view.phase == "paused":
+                view = goals.resume(agent, GoalRef(id=view.id, revision=view.revision))
+        return {"goal": self._goal_view(view)}
 
     # settings and terminal seams
     def _settings_service(self) -> Any:

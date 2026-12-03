@@ -39,7 +39,12 @@ def calculate_argument_digest(arguments: dict[str, Any]) -> str:
 
 
 class ApprovalRequest(TypedDict, total=False):
-    """A pending decision: the agent, tool identity, reason and signal."""
+    """A pending decision: the agent, tool identity, reason and signal.
+
+    ``requestId`` is set by :meth:`ApprovalService.request` on the copy handed
+    to answerers, so an interactive bridge can correlate its decision with the
+    durable ``approval/asked`` / ``approval/decided`` audit pair.
+    """
 
     agent: Any
     toolName: str
@@ -47,6 +52,7 @@ class ApprovalRequest(TypedDict, total=False):
     reason: str
     displayReason: dict[str, str]
     signal: Any
+    requestId: str
 
 
 class _ApprovalState(TypedDict):
@@ -170,7 +176,7 @@ class ApprovalService(Service):
             },
         )
 
-        outcome = await self._decide(req, session)
+        outcome = await self._decide({**req, "requestId": request_id}, session)
         session.append(
             EventType.APPROVAL_DECIDED, {"id": request_id, "outcome": outcome}
         )
