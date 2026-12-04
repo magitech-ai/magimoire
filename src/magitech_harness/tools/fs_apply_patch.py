@@ -1,16 +1,19 @@
 """Model-facing ``apply_patch`` tool over the harness patch executor.
 
-Ports ``packages/fs/tool-fs/src/{apply-patch,patch/*}.ts`` from the pinned dsh
-source. The pure parser and hunk applier live in :mod:`magitech_harness.fs.patch`;
-this module adds path resolution, read-only preflight, sequential commit, and
-the compact model-facing rendering. The whole patch is checked before any
-mutation; a commit stops at the first failure without rolling back earlier
-operations, exactly as in dsh.
+Ports ``packages/fs/tool-fs/src/{apply-patch,patch/*,apply-patch-output,
+apply-patch-presentation}.ts`` from the pinned dsh source. The pure parser and
+hunk applier live in :mod:`magitech_harness.fs.patch`; pure output rendering and
+presentation live in :mod:`magitech_harness.tools.fs_presentation`. This module
+adds path resolution, read-only preflight, a truthful sequential commit, typed
+refusals, observation events, and the compact model-facing rendering. The whole
+patch is checked before any mutation; a commit stops at the first failure
+without rolling back earlier operations, exactly as in dsh.
 """
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
 
@@ -21,6 +24,9 @@ from magitech_harness.fs.patch import (
     apply_hunks,
     parse_patch,
 )
+from magitech_harness.fs.types import FsError
+from magitech_harness.tools import fs_observations as observations
+from magitech_harness.tools import fs_presentation as presentation
 from magitech_harness.tools.fs import _tool_path_denied
 from magitech_harness.tools.path_guard import PathEscapeError, confined_path
 from magitech_harness.tools.schema import define_tool
@@ -52,7 +58,14 @@ _INPUT_DESCRIPTION = (
 
 
 class _PatchFailure(Exception):
-    """One preflight refusal with a model-facing message."""
+    """One preflight or commit failure with a stable machine-routable code."""
+
+    def __init__(
+        self, message: str, code: str = "FS_IO_ERROR", hunk_line: int | None = None
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.hunk_line = hunk_line
 
 
 class _PartialMove(Exception):
@@ -71,7 +84,7 @@ def _resolve(path_str: str, workspace_root: Path | str | None) -> Path:
     try:
         return confined_path(workspace_root, path_str)
     except (PathEscapeError, OSError) as error:
-        raise _PatchFailure(str(error)) from error
+        raise _PatchFailure(str(error), "FS_SANDBOX_DENIED") from error
 
 
 def _denied(
@@ -84,7 +97,7 @@ def _denied(
         return None
     checked = str(resolved) if resolved is not None else path_str
     reason = _tool_path_denied(ctx, exec_view, checked)
-    return reason[7:] if reason is not None and reason.startswith("Error: ") else reason
+    return observations.denied_reason(reason)
 
 
 def _state_of(states: dict[Path, _State], path: Path) -> _State:
@@ -109,11 +122,15 @@ def _content_of(state: _State, path: Path, display: str) -> str:
         try:
             text = path.read_text(encoding="utf-8")
         except UnicodeDecodeError as error:
-            raise _PatchFailure(f'cannot patch "{display}": binary file') from error
+            raise _PatchFailure(
+                f'cannot patch "{display}": binary file', "FS_NOT_TEXT"
+            ) from error
         except OSError as error:
-            raise _PatchFailure(f'cannot read "{display}": {error}') from error
+            raise _PatchFailure(
+                f'cannot read "{display}": {error}', "FS_IO_ERROR"
+            ) from error
         if "\0" in text:
-            raise _PatchFailure(f'cannot patch "{display}": binary file')
+            raise _PatchFailure(f'cannot patch "{display}": binary file', "FS_NOT_TEXT")
         state["content"] = text.replace("\r\n", "\n")
     return cast(str, state["content"])
 
@@ -122,10 +139,53 @@ def _publish(state: _State, content: str | None) -> None:
     state["exists"] = content is not None
     state["is_file"] = content is not None
     state["content"] = content
+    state["touched"] = True
+
+
+async def _guard_intent(
+    ctx: Context | None,
+    exec_view: Any,
+    display_path: str,
+    event: str,
+    exists: bool,
+) -> None:
+    """Dispatch one mutation intent; an unread or stale target refuses the patch.
+
+    Mirrors dsh's ``sourceIntent`` / ``destinationIntent``: the waterfall may
+    reject with ``FS_NOT_OBSERVED``/``FS_NOT_FOUND``, and its version basis is
+    checked against the present target before any write.
+    """
+    try:
+        intent = await observations.resolve_intent(ctx, event, display_path, exec_view)
+    except FsError as error:
+        raise _PatchFailure(error.message, error.code) from error
+    if not isinstance(intent, Mapping):
+        return
+    if event == "fs/write-intent" and intent.get("kind") == "createIfAbsent" and exists:
+        raise _PatchFailure(
+            f'cannot overwrite existing "{display_path}" without reading it first',
+            "FS_NOT_OBSERVED",
+        )
+    if (
+        "version" in intent
+        and exists
+        and observations.file_version(display_path) != intent.get("version")
+    ):
+        raise _PatchFailure(
+            f'cannot modify "{display_path}": file changed since it was read',
+            "FS_STALE_VERSION",
+        )
 
 
 def _preview(pattern: str) -> str:
     return pattern[:80] + ("…" if len(pattern) > 80 else "")
+
+
+def _failure_record(error: _PatchFailure) -> dict[str, Any]:
+    record: dict[str, Any] = {"code": error.code, "message": str(error)}
+    if error.hunk_line is not None:
+        record["hunkLine"] = error.hunk_line
+    return record
 
 
 def _render_refusals(refusals: list[_Refusal]) -> str:
@@ -190,98 +250,155 @@ def _render_commit(outcomes: list[_Outcome]) -> str:
                 f"{label}{destination}, patch line {item['patch_line']}): "
                 f"{item.get('message', '')}"
             )
+            if item.get("partial_move"):
+                lines.append(
+                    f"  destination {item.get('destination')} was written; "
+                    f"source {item['path']} remains"
+                )
     return "\n".join(lines)
 
 
-async def handle_apply_patch(
+def _record_of(operation: Mapping[str, Any], index: int) -> dict[str, Any]:
+    move_to = operation.get("moveTo") if operation["kind"] == "update" else None
+    return {
+        "index": index,
+        "kind": "move" if move_to is not None else operation["kind"],
+        "path": operation["path"],
+        "destination": move_to,
+        "patch_line": operation["lineNumber"],
+    }
+
+
+async def build_patch_report(
     args: dict[str, Any],
     *,
     ctx: Context | None = None,
     exec_view: Any = None,
     workspace_root: Path | str | None = None,
-) -> str:
-    """Preflight and commit one multi-file patch, rendering the dsh result."""
+    policy: Any = None,
+) -> dict[str, Any]:
+    """Preflight and commit one patch, returning a lossless executor report."""
     raw = args.get("input")
     if not isinstance(raw, str) or not raw.strip():
-        return "Error: 'input' argument is required."
+        failure = _PatchFailure("'input' argument is required.", "INVALID_ARGS")
+        return {"phase": "syntax", "failure": _failure_record(failure)}
     try:
         operations = parse_patch(raw)
     except PatchParseError as error:
-        return f"Error: {error}"
+        return {
+            "phase": "syntax",
+            "failure": {"code": "PATCH_SYNTAX", "message": str(error)},
+        }
 
+    signal = exec_view.get("signal") if isinstance(exec_view, Mapping) else None
+    reach = (
+        {**exec_view, "sandboxPolicyOverride": policy}
+        if isinstance(exec_view, Mapping) and policy is not None
+        else exec_view
+    )
     states: dict[Path, _State] = {}
     plans: list[_Plan] = []
     refusals: list[_Refusal] = []
     for index, operation in enumerate(operations):
-        raw = cast(dict[str, Any], operation)
+        raw_operation = cast(dict[str, Any], operation)
         kind = operation["kind"]
         path_str = operation["path"]
-        move_to = cast(str | None, raw.get("moveTo")) if kind == "update" else None
-        record_kind = "move" if move_to is not None else kind
-        record: dict[str, Any] = {
-            "index": index,
-            "kind": record_kind,
-            "path": path_str,
-            "destination": move_to,
-            "patch_line": operation["lineNumber"],
-        }
+        move_to = (
+            cast(str | None, raw_operation.get("moveTo")) if kind == "update" else None
+        )
+        record = _record_of(operation, index)
         try:
             source = _resolve(path_str, workspace_root)
-            reason = _denied(ctx, exec_view, path_str, source)
+            reason = _denied(ctx, reach, path_str, source)
             if reason is not None:
-                raise _PatchFailure(reason)
+                raise _PatchFailure(reason, "FS_SANDBOX_DENIED")
             destination = (
                 _resolve(move_to, workspace_root) if move_to is not None else None
             )
             if destination is not None:
-                reason = _denied(ctx, exec_view, str(move_to), destination)
+                reason = _denied(ctx, reach, str(move_to), destination)
                 if reason is not None:
-                    raise _PatchFailure(reason)
-            if record_kind == "move" and source == destination:
-                raise _PatchFailure(f'cannot move "{path_str}" to itself')
+                    raise _PatchFailure(reason, "FS_SANDBOX_DENIED")
+            if record["kind"] == "move" and source == destination:
+                raise _PatchFailure(
+                    f'cannot move "{path_str}" to itself', "FS_SAME_TARGET"
+                )
             raw_path = (
                 Path(workspace_root) / path_str
                 if workspace_root is not None
                 else Path(path_str)
             )
-            if record_kind in ("delete", "move") and raw_path.is_symlink():
+            if record["kind"] in ("delete", "move") and raw_path.is_symlink():
                 raise _PatchFailure(
-                    f'cannot {record_kind} "{path_str}": path is a symbolic link — '
-                    "operate on its target path instead"
+                    f'cannot {record["kind"]} "{path_str}": path is a symbolic link — '
+                    "operate on its target path instead",
+                    "PATCH_SYMLINK_SOURCE",
                 )
             source_state = _state_of(states, source)
+            source_display = observations.canonical_path(str(source), workspace_root)
+            source_touched = source_state.get("touched", False)
+            destination_display = source_display
+            destination_touched = False
+            if not source_touched:
+                if kind == "add":
+                    await _guard_intent(
+                        ctx,
+                        exec_view,
+                        source_display,
+                        "fs/write-intent",
+                        source_state["exists"],
+                    )
+                else:
+                    event = "fs/delete-intent" if kind == "delete" else "fs/edit-intent"
+                    await _guard_intent(
+                        ctx, exec_view, source_display, event, source_state["exists"]
+                    )
             if kind == "add":
                 if source_state["exists"] and not source_state["is_file"]:
-                    raise _PatchFailure(f'cannot add "{path_str}": not a regular file')
-                content: str | None = raw["content"]
+                    raise _PatchFailure(
+                        f'cannot add "{path_str}": not a regular file',
+                        "FS_NOT_REGULAR_FILE",
+                    )
+                content: str | None = raw_operation["content"]
                 _publish(source_state, content)
                 target = source
             elif kind == "delete":
                 if not source_state["exists"]:
-                    raise _PatchFailure(f'cannot delete "{path_str}": not found')
+                    raise _PatchFailure(
+                        f'cannot delete "{path_str}": not found', "FS_NOT_FOUND"
+                    )
                 if not source_state["is_file"]:
                     raise _PatchFailure(
-                        f'cannot delete "{path_str}": not a regular file'
+                        f'cannot delete "{path_str}": not a regular file',
+                        "FS_NOT_REGULAR_FILE",
                     )
                 content = None
                 _publish(source_state, None)
                 target = source
             else:
                 if not source_state["exists"]:
-                    raise _PatchFailure(f'cannot {record_kind} "{path_str}": not found')
+                    raise _PatchFailure(
+                        f'cannot {record["kind"]} "{path_str}": not found',
+                        "FS_NOT_FOUND",
+                    )
                 if not source_state["is_file"]:
                     raise _PatchFailure(
-                        f'cannot {record_kind} "{path_str}": not a regular file'
+                        f'cannot {record["kind"]} "{path_str}": not a regular file',
+                        "FS_NOT_REGULAR_FILE",
                     )
                 baseline = _content_of(source_state, source, path_str)
-                result = apply_hunks(baseline, raw["hunks"])
+                result = apply_hunks(baseline, raw_operation["hunks"])
                 if not result["ok"]:
-                    failure = result["failure"]
-                    pattern = failure["pattern"][0] if failure["pattern"] else ""
+                    hunk_failure = result["failure"]
+                    pattern = (
+                        hunk_failure["pattern"][0] if hunk_failure["pattern"] else ""
+                    )
                     raise _PatchFailure(
                         f'cannot patch "{path_str}": hunk at patch line '
-                        f"{failure['hunkLineNumber']} ({failure['stage']}) does not "
-                        f"match — {_preview(pattern)}"
+                        f"{hunk_failure['hunkLineNumber']} ({hunk_failure['stage']}) does not "
+                        f"match — {_preview(pattern)}",
+                        "FS_PATCH_MISMATCH",
+                        hunk_failure["hunkLineNumber"],
                     )
                 content = result["text"]
                 if destination is None:
@@ -289,9 +406,22 @@ async def handle_apply_patch(
                     target = source
                 else:
                     destination_state = _state_of(states, destination)
+                    destination_display = observations.canonical_path(
+                        str(destination), workspace_root
+                    )
+                    destination_touched = destination_state.get("touched", False)
+                    if not destination_touched:
+                        await _guard_intent(
+                            ctx,
+                            exec_view,
+                            destination_display,
+                            "fs/write-intent",
+                            destination_state["exists"],
+                        )
                     if destination_state["exists"] and not destination_state["is_file"]:
                         raise _PatchFailure(
-                            f'cannot move "{move_to}": not a regular file'
+                            f'cannot move "{move_to}": not a regular file',
+                            "FS_NOT_REGULAR_FILE",
                         )
                     _publish(destination_state, content)
                     _publish(source_state, None)
@@ -303,13 +433,21 @@ async def handle_apply_patch(
                     "target": target,
                     "content": content,
                     "baseline": baseline if kind in ("update",) else None,
-                    "hunks": raw["hunks"] if kind == "update" else None,
+                    "hunks": raw_operation["hunks"] if kind == "update" else None,
+                    "canonical_path": observations.canonical_path(
+                        str(target), workspace_root
+                    ),
+                    "destination_path": destination,
+                    "source_display": source_display,
+                    "source_touched": source_touched,
+                    "destination_display": destination_display,
+                    "destination_touched": destination_touched,
                 }
             )
         except _PatchFailure as error:
-            refusals.append({**record, "message": str(error)})
+            refusals.append({**record, **_failure_record(error)})
     if refusals:
-        return _render_refusals(refusals)
+        return {"phase": "preflight", "refusals": refusals}
 
     outcomes: list[_Outcome] = [
         {
@@ -322,11 +460,46 @@ async def handle_apply_patch(
         }
         for plan in plans
     ]
+    observed: list[dict[str, Any]] = []
 
     async def commit(plan: _Plan) -> None:
         target = plan["target"]
+        # Re-resolve intents at commit: a read between preflight and commit can
+        # only make a guarded mutation safer, while a concurrent write can make
+        # it stale. Touched targets inherit the plan's in-patch effect.
+        if not plan["source_touched"]:
+            if plan["kind"] == "add":
+                await _guard_intent(
+                    ctx,
+                    exec_view,
+                    plan["source_display"],
+                    "fs/write-intent",
+                    target.exists(),
+                )
+            else:
+                event = (
+                    "fs/delete-intent" if plan["kind"] == "delete" else "fs/edit-intent"
+                )
+                await _guard_intent(
+                    ctx,
+                    exec_view,
+                    plan["source_display"],
+                    event,
+                    plan["source"].exists(),
+                )
+        if plan["kind"] == "move" and not plan["destination_touched"]:
+            await _guard_intent(
+                ctx,
+                exec_view,
+                plan["destination_display"],
+                "fs/write-intent",
+                plan["destination_path"].exists(),
+            )
         if plan["kind"] == "delete":
             await asyncio.to_thread(target.unlink)
+            observed.append(
+                {"path": plan["canonical_path"], "observation": {"kind": "absent"}}
+            )
             return
 
         content = plan["content"] or ""
@@ -337,17 +510,20 @@ async def handle_apply_patch(
                 )
             except UnicodeDecodeError as error:
                 raise _PatchFailure(
-                    f'cannot patch "{plan["path"]}": binary file'
+                    f'cannot patch "{plan["path"]}": binary file', "FS_NOT_TEXT"
                 ) from error
             normalized = current.replace("\r\n", "\n")
             if normalized != plan["baseline"]:
                 raise _PatchFailure(
-                    f'cannot patch "{plan["path"]}": file changed since it was read'
+                    f'cannot patch "{plan["path"]}": file changed since it was read',
+                    "FS_STALE_VERSION",
                 )
             applied = apply_hunks(normalized, plan["hunks"])
             if not applied["ok"]:
                 raise _PatchFailure(
-                    f'cannot patch "{plan["path"]}": hunk no longer matches'
+                    f'cannot patch "{plan["path"]}": hunk no longer matches',
+                    "FS_PATCH_MISMATCH",
+                    applied["failure"]["hunkLineNumber"],
                 )
             content = applied["text"]
 
@@ -356,88 +532,217 @@ async def handle_apply_patch(
             target.write_text(content, encoding="utf-8")
 
         await asyncio.to_thread(write)
+        if signal is not None and signal.is_aborted:
+            raise _PatchFailure("tool call aborted", "FS_ABORTED")
+        observed.append(
+            {
+                "path": plan["canonical_path"],
+                "observation": {
+                    "kind": "present",
+                    "version": observations.file_version(plan["canonical_path"]),
+                },
+            }
+        )
         if plan["kind"] == "move":
             try:
                 await asyncio.to_thread(plan["source"].unlink)
             except OSError as error:
                 raise _PartialMove(str(error)) from error
 
-    # Sequential, no rollback: the executor commits one operation at a time.
+    cancelled = False
+
+    def mark_cancelled() -> None:
+        nonlocal cancelled
+        if signal is not None and signal.is_aborted:
+            cancelled = True
+
     for index, plan in enumerate(plans):
+        if signal is not None and signal.is_aborted:
+            cancelled = True
+            break
+        before_text = await asyncio.to_thread(_existing_snapshot, plan["target"])
         try:
             await commit(plan)
         except OSError as error:
-            message = f'cannot {plan["kind"]} "{plan["path"]}": {error}'
             outcomes[index] = {
                 **outcomes[index],
                 "status": "failed",
-                "message": message,
+                "code": "FS_IO_ERROR",
+                "message": f'cannot {plan["kind"]} "{plan["path"]}": {error}',
             }
+            mark_cancelled()
             break
         except _PatchFailure as error:
+            uncertain = error.code == "FS_ABORTED" or (
+                error.code == "FS_IO_ERROR"
+                and before_text != _existing_snapshot(plan["target"])
+            )
             outcomes[index] = {
                 **outcomes[index],
-                "status": "failed",
-                "message": str(error),
+                "status": "unknown" if uncertain else "failed",
+                "code": error.code,
+                "message": (
+                    f"{error} — re-read the affected files before retrying"
+                    if uncertain
+                    else str(error)
+                ),
             }
+            if error.hunk_line is not None:
+                outcomes[index]["hunkLine"] = error.hunk_line
+            mark_cancelled()
             break
         except _PartialMove as error:
-            destination_text = cast(str, plan["destination"] or "")
             outcomes[index] = {
                 **outcomes[index],
                 "status": "failed",
-                "message": (
-                    f'cannot move "{plan["path"]}": {error}\n'
-                    f"  destination {destination_text} was written; "
-                    f"source {plan['path']} remains"
-                ),
+                "code": "FS_PERMISSION_DENIED",
+                "message": f'cannot move "{plan["path"]}": {error}',
                 "partial_move": True,
+                "changes": [
+                    {
+                        "path": plan["canonical_path"],
+                        "before": before_text,
+                        "after": plan["content"],
+                    }
+                ],
             }
+            mark_cancelled()
             break
-        outcomes[index] = {**outcomes[index], "status": "completed"}
+        after_text = await asyncio.to_thread(_existing_snapshot, plan["target"])
+        outcomes[index] = {
+            **outcomes[index],
+            "status": "completed",
+            "changes": [
+                {
+                    "path": plan["canonical_path"],
+                    "before": before_text if plan["kind"] != "add" else None,
+                    "after": after_text,
+                }
+            ],
+        }
+    affected = list(
+        dict.fromkeys(
+            change["path"] for item in outcomes for change in item.get("changes", [])
+        )
+    )
+    return {
+        "phase": "commit",
+        "cancelled": cancelled,
+        "outcomes": outcomes,
+        "affectedPaths": affected,
+        "observations": observed,
+    }
+
+
+def _existing_snapshot(path: Path) -> str | None:
+    """Snapshot text before/after a commit for bounded change records."""
+    try:
+        if not path.is_file():
+            return None
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+async def handle_apply_patch(
+    args: dict[str, Any],
+    *,
+    ctx: Context | None = None,
+    exec_view: Any = None,
+    workspace_root: Path | str | None = None,
+) -> str:
+    """Preflight and commit one multi-file patch, rendering the legacy result string."""
+    report = await build_patch_report(
+        args, ctx=ctx, exec_view=exec_view, workspace_root=workspace_root
+    )
+    if report["phase"] == "syntax":
+        return f"Error: {report['failure']['message']}"
+    if report["phase"] == "preflight":
+        return _render_refusals(report["refusals"])
+    outcomes = report["outcomes"]
     if (
         outcomes
         and outcomes[0].get("status") == "failed"
         and not outcomes[0].get("partial_move")
         and all(item.get("status") == "skipped" for item in outcomes[1:])
     ):
-        first = outcomes[0]
-        return _render_refusals(
-            [
-                {
-                    "index": first["index"],
-                    "kind": first["kind"],
-                    "path": first["path"],
-                    "destination": first["destination"],
-                    "patch_line": first["patch_line"],
-                    "message": first.get("message", ""),
-                }
-            ]
-        )
+        return _render_refusals([outcomes[0]])
     return _render_commit(outcomes)
 
 
 def register_apply_patch(
-    ctx: Context, workspace_root: Path | str | None = None
+    ctx: Context,
+    workspace_root: Path | str | None = None,
+    sandbox: observations.FsSandboxController | None = None,
 ) -> None:
     """Register the config-gated ``apply_patch`` tool and its guidance."""
 
-    async def execute(args: dict[str, Any], exec_view: Any = None) -> str:
-        return await handle_apply_patch(
-            args, ctx=ctx, exec_view=exec_view, workspace_root=workspace_root
+    async def execute(args: dict[str, Any], exec_view: Any = None) -> Any:
+        if exec_view is None or (
+            isinstance(exec_view, Mapping) and "call" in exec_view
+        ):
+            return await handle_apply_patch(
+                args, ctx=ctx, exec_view=exec_view, workspace_root=workspace_root
+            )
+        policy = (
+            await sandbox.resolve_policy("apply_patch", args, exec_view)
+            if sandbox is not None
+            else None
         )
+        try:
+            report = await build_patch_report(
+                args,
+                ctx=ctx,
+                exec_view=exec_view,
+                workspace_root=workspace_root,
+                policy=policy,
+            )
+            if report["phase"] == "commit":
+                for observation in report["observations"]:
+                    observations.emit_observed(
+                        ctx, observation["path"], observation["observation"], exec_view
+                    )
+            value = presentation.patch_tool_value(report)
+        except Exception as error:  # typed errors reach the pipeline
+            if not hasattr(error, "code"):
+                raise
+            display = observations.canonical_path(
+                str(args.get("input", "")), workspace_root
+            )
+            remediated = observations.remediate_fs_error(
+                sandbox.map_error(error, policy) if sandbox is not None else error,
+                display,
+            )
+            raise remediated from error
+        return value
 
+    parameters: dict[str, Any] = {
+        "input": {
+            "type": "string",
+            "required": True,
+            "description": _INPUT_DESCRIPTION,
+        }
+    }
+    if sandbox is not None and sandbox.escalation_modes:
+        parameters.update(sandbox.schema_fields())
     ctx.tools.register(
         define_tool(
             name="apply_patch",
             description=APPLY_PATCH_DESCRIPTION,
-            parameters={
-                "input": {
-                    "type": "string",
-                    "required": True,
-                    "description": _INPUT_DESCRIPTION,
-                }
+            parameters=parameters,
+            output={
+                "schema": presentation.PATCH_OUTPUT_SCHEMA,
+                "render": lambda _args, value: [
+                    {"type": "text", "text": presentation.render_patch(value)}
+                ],
+                "presentationMeta": lambda _args, value: (
+                    presentation.patch_presentation_meta(value)
+                ),
             },
+            presentCall=lambda args: presentation.present_patch_call(
+                str(args.get("input", "")), parse_patch
+            ),
+            presentResult=presentation.present_patch_result,
             execute=execute,
         )
     )
@@ -447,7 +752,9 @@ def register_apply_patch(
             {
                 "name": "tool:apply_patch",
                 "order": system_prompt.get_section_order("TOOL_APPLY_PATCH"),
-                "text": APPLY_PATCH_SECTION_TEXT,
+                "text": observations.ScopeAwareText(
+                    APPLY_PATCH_SECTION_TEXT, ctx.tools, "apply_patch"
+                ),
             }
         )
 
@@ -455,6 +762,7 @@ def register_apply_patch(
 __all__ = [
     "APPLY_PATCH_DESCRIPTION",
     "APPLY_PATCH_SECTION_TEXT",
+    "build_patch_report",
     "handle_apply_patch",
     "register_apply_patch",
 ]

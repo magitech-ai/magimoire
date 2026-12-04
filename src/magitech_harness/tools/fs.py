@@ -11,14 +11,19 @@ reference.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from animas import Context
 
+from magitech_harness.fs.types import FsError
+from magitech_harness.llm.error import HarnessError
 from magitech_harness.sandbox.roots import writable_roots
+from magitech_harness.tools import fs_observations as observations
+from magitech_harness.tools import fs_presentation as presentation
 from magitech_harness.tools.path_guard import PathEscapeError, confined_path
-from magitech_harness.tools.schema import define_tool
+from magitech_harness.tools.schema import ToolArgsError, define_tool
 
 DEFAULT_LIMIT = 2000
 MAX_LIMIT = 2000
@@ -58,6 +63,222 @@ def _validate_limit(limit: Any, default_limit: int, max_limit: int) -> int | Non
     if limit > max_limit:
         raise ValueError(f"Invalid limit '{limit}'. Must not exceed {max_limit}.")
     return limit
+
+
+def _is_legacy(exec_view: Any) -> bool:
+    """Single-call ToolCallData dispatch keeps its string-content contract."""
+    return exec_view is None or (isinstance(exec_view, Mapping) and "call" in exec_view)
+
+
+def _error_from_text(text: str) -> HarnessError | None:
+    """Turn a legacy handler error string into a typed, machine-routable error."""
+    if not text.startswith("Error: "):
+        return None
+    message = text[len("Error: ") :]
+    if "Invalid limit" in message or "Invalid offset" in message:
+        return ToolArgsError([message])
+    if "File not found" in message or "beyond end of file" in message:
+        return FsError(message, "FS_NOT_FOUND")
+    if "Cannot read directory" in message:
+        return FsError(message, "FS_NOT_REGULAR_FILE")
+    if "Binary file" in message:
+        return FsError(message, "FS_NOT_TEXT")
+    if "path escapes workspace" in message:
+        return FsError(message, "FS_SANDBOX_DENIED")
+    return FsError(message, "FS_IO_ERROR")
+
+
+def _file_lines(path: str) -> tuple[list[str], int]:
+    """Read the full LF-normalized line set used to number a read window."""
+    raw = Path(path).read_bytes()
+    text = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+    lines = _split_file_lines(text)
+    return lines, len(lines)
+
+
+def _existing_text(path: str) -> str | None:
+    """Read an existing regular file's LF-normalized text, or None when absent."""
+    try:
+        if not Path(path).is_file():
+            return None
+        return Path(path).read_text(encoding="utf-8").replace("\r\n", "\n")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+async def _read_value(
+    args: dict[str, Any],
+    *,
+    default_limit: int,
+    max_limit: int,
+    workspace_root: Path | str | None,
+    ctx: Context | None,
+    exec_view: Any,
+    legacy: bool,
+) -> str | dict[str, Any]:
+    """Execute a read and produce the pinned structured output value."""
+    text = await handle_read_file(
+        args,
+        default_limit=default_limit,
+        max_limit=max_limit,
+        workspace_root=workspace_root,
+    )
+    error = _error_from_text(text)
+    if error is not None:
+        if error.code == "FS_NOT_FOUND":
+            observations.emit_observed(
+                ctx,
+                observations.canonical_path(str(args.get("path", "")), workspace_root),
+                {"kind": "absent"},
+                exec_view,
+            )
+        if legacy:
+            return text
+        raise error
+    path = observations.canonical_path(str(args.get("path", "")), workspace_root)
+    _, total = await asyncio.to_thread(_file_lines, path)
+    offset = cast(int, args.get("offset") if isinstance(args.get("offset"), int) else 1)
+    window = [
+        {"number": offset + index, "text": line}
+        for index, line in enumerate(text.split("\n"))
+        if text
+    ]
+    observations.emit_observed(
+        ctx,
+        path,
+        {"kind": "present", "version": observations.file_version(path)},
+        exec_view,
+    )
+    if legacy:
+        return text
+    return {"path": path, "offset": offset, "lines": window, "totalLines": total}
+
+
+async def _write_value(
+    args: dict[str, Any],
+    *,
+    workspace_root: Path | str | None,
+    ctx: Context | None,
+    exec_view: Any,
+    policy: dict[str, Any] | None,
+    legacy: bool,
+) -> str | dict[str, Any]:
+    """Execute a guarded write and expose dsh's operation/before/after value."""
+    raw = str(args.get("path") or "")
+    target = observations.canonical_path(raw, workspace_root)
+    if legacy:
+        denied = _tool_path_denied(ctx, exec_view, target)
+        if denied is not None:
+            return f"Error: {denied}"
+        text = await handle_write_file(args, workspace_root=workspace_root)
+        observations.emit_observed(
+            ctx,
+            target,
+            {"kind": "present", "version": observations.file_version(target)},
+            exec_view,
+        )
+        return text
+    denied = _tool_path_denied(ctx, exec_view, target, policy)
+    if denied is not None:
+        raise FsError(denied, "FS_SANDBOX_DENIED")
+    intent = await observations.resolve_intent(
+        ctx, "fs/write-intent", target, exec_view
+    )
+    before = await asyncio.to_thread(_existing_text, target)
+    if (
+        isinstance(intent, Mapping)
+        and intent.get("kind") == "createIfAbsent"
+        and before is not None
+    ):
+        raise FsError(
+            f'cannot write "{target}": file already exists',
+            "FS_NOT_OBSERVED",
+        )
+    if (
+        isinstance(intent, Mapping)
+        and intent.get("kind") == "replaceIfVersion"
+        and observations.file_version(target) != intent.get("version")
+    ):
+        raise FsError(
+            f'cannot write "{target}": file changed since it was read',
+            "FS_STALE_VERSION",
+        )
+    text = await handle_write_file(
+        {**args, "path": target}, workspace_root=workspace_root
+    )
+    error = _error_from_text(text)
+    if error is not None:
+        raise error
+    observations.emit_observed(
+        ctx,
+        target,
+        {"kind": "present", "version": observations.file_version(target)},
+        exec_view,
+    )
+    return {
+        "path": target,
+        "operation": "create" if before is None else "update",
+        "before": before,
+        "after": str(args.get("content", "")),
+    }
+
+
+async def _edit_value(
+    args: dict[str, Any],
+    *,
+    ctx: Context | None,
+    exec_view: Any,
+    policy: dict[str, Any] | None,
+    legacy: bool,
+) -> str | dict[str, Any]:
+    """Execute a guarded literal edit and expose the dsh before/after value."""
+    raw = str(args.get("path") or "")
+    target = observations.canonical_path(raw)
+    before = await asyncio.to_thread(_existing_text, target)
+    if legacy:
+        denied = _tool_path_denied(ctx, exec_view, target)
+        if denied is not None:
+            return f"Error: {denied}"
+        text = await handle_edit_file(args)
+        if not text.startswith("Error: "):
+            observations.emit_observed(
+                ctx,
+                target,
+                {"kind": "present", "version": observations.file_version(target)},
+                exec_view,
+            )
+        return text
+    denied = _tool_path_denied(ctx, exec_view, target, policy)
+    if denied is not None:
+        raise FsError(denied, "FS_SANDBOX_DENIED")
+    intent = await observations.resolve_intent(ctx, "fs/edit-intent", target, exec_view)
+    if (
+        isinstance(intent, Mapping)
+        and "version" in intent
+        and observations.file_version(target) != intent.get("version")
+    ):
+        raise FsError(
+            f'cannot edit "{target}": file changed since it was read',
+            "FS_STALE_VERSION",
+        )
+    text = await handle_edit_file({**args, "path": target})
+    error = _error_from_text(text)
+    if error is not None:
+        raise error
+    old = str(args.get("target", ""))
+    new = str(args.get("replacement", ""))
+    after = (
+        before.replace(old, new, -1 if args.get("replace_all") is True else 1)
+        if before
+        else before
+    )
+    observations.emit_observed(
+        ctx,
+        target,
+        {"kind": "present", "version": observations.file_version(target)},
+        exec_view,
+    )
+    return {"path": target, "before": before or "", "after": after or ""}
 
 
 async def handle_read_file(
@@ -195,20 +416,68 @@ async def handle_edit_file(args: dict[str, Any]) -> str:
     return await asyncio.to_thread(_perform_edit)
 
 
+def _tool_path_denied(
+    ctx: Context | None,
+    exec_view: Any,
+    path_str: str,
+    policy_override: dict[str, Any] | None = None,
+) -> str | None:
+    """Return a denial reason when the resolved sandbox policy forbids a write."""
+    if ctx is None:
+        return None
+    policy_service = ctx.get("sandboxPolicy", None, strict=False)
+    if policy_service is None:
+        return None
+    agent = exec_view.get("agent") if isinstance(exec_view, dict) else None
+    session = getattr(agent, "session", None)
+    if session is None and isinstance(exec_view, dict):
+        session = exec_view.get("session")
+    stamped = (
+        exec_view.get("sandboxPolicyOverride")
+        if isinstance(exec_view, Mapping)
+        else None
+    )
+    policy = (
+        policy_override
+        if policy_override is not None
+        else stamped
+        if stamped is not None
+        else policy_service.resolve(session)
+    )
+    mode = str(policy.get("mode", "read-only"))
+    if mode == "danger-full-access":
+        return None
+    try:
+        path = Path(path_str).resolve(strict=False)
+    except OSError:
+        path = Path(path_str)
+    roots = writable_roots(policy) if mode == "workspace-write" else []
+    for root in roots:
+        try:
+            path.relative_to(root)
+            return None
+        except ValueError:
+            continue
+    return f"[sandbox: file access denied under {mode} mode]"
+
+
 def _register_read(ctx: Context, cfg: dict[str, Any]) -> None:
     default_limit = int(cfg.get("default_limit", DEFAULT_LIMIT))
     max_limit = int(cfg.get("max_limit", MAX_LIMIT))
     configured_root = cfg.get("workspace_root")
 
-    async def _execute(args: dict[str, Any]) -> str:
+    async def _execute(args: dict[str, Any], exec_view: Any = None) -> Any:
         # Resolve the root at call time so branch-worktree children confine to
         # their own workspace, not a captured parent root.
         root = configured_root or getattr(ctx, "workspace_dir", None)
-        return await handle_read_file(
+        return await _read_value(
             args,
             default_limit=default_limit,
             max_limit=max_limit,
             workspace_root=root,
+            ctx=ctx,
+            exec_view=exec_view,
+            legacy=_is_legacy(exec_view),
         )
 
     ctx.tools.register(
@@ -230,110 +499,156 @@ def _register_read(ctx: Context, cfg: dict[str, Any]) -> None:
                     ),
                 },
             },
+            output={
+                "schema": presentation.READ_OUTPUT_SCHEMA,
+                "render": presentation.render_read,
+                "presentationMeta": presentation.read_presentation_meta,
+            },
+            isConcurrencySafe=lambda _args: True,
+            presentCall=presentation.present_read_call,
+            presentResult=presentation.present_read_result,
             execute=_execute,
         )
     )
 
 
-def _tool_path_denied(ctx: Context, exec_view: Any, path_str: str) -> str | None:
-    """Return a denial reason when the resolved sandbox policy forbids a write."""
-    policy_service = ctx.get("sandboxPolicy", None, strict=False)
-    if policy_service is None:
-        return None
-    agent = exec_view.get("agent") if isinstance(exec_view, dict) else None
-    session = getattr(agent, "session", None)
-    if session is None and isinstance(exec_view, dict):
-        session = exec_view.get("session")
-    policy = policy_service.resolve(session)
-    mode = str(policy.get("mode", "read-only"))
-    if mode == "danger-full-access":
-        return None
-    try:
-        path = Path(path_str).resolve(strict=False)
-    except OSError:
-        path = Path(path_str)
-    roots = writable_roots(policy) if mode == "workspace-write" else []
-    for root in roots:
-        try:
-            path.relative_to(root)
-            return None
-        except ValueError:
-            continue
-    return f"[sandbox: file access denied under {mode} mode]"
-
-
-def _register_write(ctx: Context, cfg: dict[str, Any]) -> None:
+def _register_write(
+    ctx: Context,
+    cfg: dict[str, Any],
+    sandbox: observations.FsSandboxController,
+) -> None:
     configured_root = cfg.get("workspace_root")
 
-    async def _execute(args: dict[str, Any], exec_view: Any = None) -> str:
-        denied = _tool_path_denied(ctx, exec_view, str(args.get("path", "")))
-        if denied is not None:
-            return f"Error: {denied}"
+    async def _execute(args: dict[str, Any], exec_view: Any = None) -> Any:
         root = configured_root or getattr(ctx, "workspace_dir", None)
-        return await handle_write_file(args, workspace_root=root)
+        legacy = _is_legacy(exec_view)
+        policy = (
+            await sandbox.resolve_policy("write_file", args, exec_view)
+            if not legacy
+            else None
+        )
+        try:
+            return await _write_value(
+                args,
+                workspace_root=root,
+                ctx=ctx,
+                exec_view=exec_view,
+                policy=policy,
+                legacy=legacy,
+            )
+        except FsError as error:
+            remediated = observations.remediate_fs_error(
+                sandbox.map_error(error, policy),
+                observations.canonical_path(str(args.get("path", "")), root),
+            )
+            raise remediated from error
 
+    parameters: dict[str, Any] = {
+        "path": {
+            "type": "string",
+            "description": "Target file path",
+            "required": True,
+        },
+        "content": {
+            "type": "string",
+            "description": "File content",
+            "required": True,
+        },
+    }
+    if sandbox.escalation_modes:
+        parameters.update(sandbox.schema_fields())
     ctx.tools.register(
         define_tool(
             name="write_file",
             description="Write text content to a file, creating parent directories.",
-            parameters={
-                "path": {
-                    "type": "string",
-                    "description": "Target file path",
-                    "required": True,
-                },
-                "content": {
-                    "type": "string",
-                    "description": "File content",
-                    "required": True,
-                },
+            parameters=parameters,
+            output={
+                "schema": presentation.WRITE_OUTPUT_SCHEMA,
+                "render": presentation.render_write,
+                "presentationMeta": presentation.write_presentation_meta,
             },
+            presentCall=presentation.present_write_call,
+            presentResult=presentation.present_write_result,
             execute=_execute,
         )
     )
 
 
-def _register_edit(ctx: Context) -> None:
-    async def _execute(args: dict[str, Any], exec_view: Any = None) -> str:
-        denied = _tool_path_denied(ctx, exec_view, str(args.get("path", "")))
-        if denied is not None:
-            return f"Error: {denied}"
-        return await handle_edit_file(args)
+def _register_edit(
+    ctx: Context,
+    sandbox: observations.FsSandboxController,
+) -> None:
+    async def _execute(args: dict[str, Any], exec_view: Any = None) -> Any:
+        legacy = _is_legacy(exec_view)
+        policy = (
+            await sandbox.resolve_policy("edit_file", args, exec_view)
+            if not legacy
+            else None
+        )
+        target = observations.canonical_path(str(args.get("path", "")))
+        try:
+            return await _edit_value(
+                args,
+                ctx=ctx,
+                exec_view=exec_view,
+                policy=policy,
+                legacy=legacy,
+            )
+        except FsError as error:
+            remediated = observations.remediate_fs_error(
+                sandbox.map_error(error, policy),
+                target,
+            )
+            raise remediated from error
 
+    parameters: dict[str, Any] = {
+        "path": {
+            "type": "string",
+            "description": "Target file path",
+            "required": True,
+        },
+        "target": {
+            "type": "string",
+            "description": "Exact text to replace",
+            "required": True,
+        },
+        "replacement": {
+            "type": "string",
+            "description": "Replacement text",
+            "required": True,
+        },
+        "replace_all": {
+            "type": "boolean",
+            "description": "Replace all matches. Defaults to false.",
+        },
+    }
+    if sandbox.escalation_modes:
+        parameters.update(sandbox.schema_fields())
     ctx.tools.register(
         define_tool(
             name="edit_file",
             description="Replace target string with replacement string in a file.",
-            parameters={
-                "path": {
-                    "type": "string",
-                    "description": "Target file path",
-                    "required": True,
-                },
-                "target": {
-                    "type": "string",
-                    "description": "Exact text to replace",
-                    "required": True,
-                },
-                "replacement": {
-                    "type": "string",
-                    "description": "Replacement text",
-                    "required": True,
-                },
+            parameters=parameters,
+            output={
+                "schema": presentation.EDIT_OUTPUT_SCHEMA,
+                "render": presentation.render_edit,
+                "presentationMeta": presentation.edit_presentation_meta,
             },
+            presentCall=presentation.present_edit_call,
+            presentResult=presentation.present_edit_result,
             execute=_execute,
         )
     )
 
 
-def _section(ctx: Context, name: str, order: str, text: str) -> None:
+def _section(ctx: Context, name: str, tool_name: str, order: str, text: str) -> None:
     system_prompt = ctx.get("systemPrompt", None, strict=False)
     if system_prompt is not None:
         system_prompt.section(
             {
                 "name": name,
                 "order": system_prompt.get_section_order(order),
-                "text": text,
+                "text": observations.ScopeAwareText(text, ctx.tools, tool_name),
             }
         )
 
@@ -346,16 +661,17 @@ def apply(ctx: Context, config: dict[str, Any] | None = None, **kwargs: Any) -> 
     """
     cfg = {**(config or {}), **kwargs}
     root = cfg.get("workspace_root") or getattr(ctx, "workspace_dir", None)
+    sandbox = observations.FsSandboxController(ctx)
     _register_read(ctx, cfg)
-    _register_write(ctx, cfg)
-    _register_edit(ctx)
-    _section(ctx, "tool:read_file", "TOOL_READ", READ_SECTION_TEXT)
-    _section(ctx, "tool:write_file", "TOOL_WRITE", WRITE_SECTION_TEXT)
-    _section(ctx, "tool:edit_file", "TOOL_EDIT", EDIT_SECTION_TEXT)
+    _register_write(ctx, cfg, sandbox)
+    _register_edit(ctx, sandbox)
+    _section(ctx, "tool:read_file", "read_file", "TOOL_READ", READ_SECTION_TEXT)
+    _section(ctx, "tool:write_file", "write_file", "TOOL_WRITE", WRITE_SECTION_TEXT)
+    _section(ctx, "tool:edit_file", "edit_file", "TOOL_EDIT", EDIT_SECTION_TEXT)
     if cfg.get("apply_patch", False):
         from magitech_harness.tools.fs_apply_patch import register_apply_patch
 
-        register_apply_patch(ctx, root)
+        register_apply_patch(ctx, root, sandbox)
 
 
 apply.inject = ["tools"]  # type: ignore[attr-defined]
