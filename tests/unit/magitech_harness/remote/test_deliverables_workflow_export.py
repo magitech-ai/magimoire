@@ -57,6 +57,7 @@ async def test_deliverables_list_folds_durable_events(ctx: Any) -> None:
             {
                 "sessionId": "s-deliver",
                 "seq": session.events[-3].seq,
+                "index": 0,
                 "turn": 1,
                 "callId": "call-1",
                 "path": "report.md",
@@ -65,6 +66,7 @@ async def test_deliverables_list_folds_durable_events(ctx: Any) -> None:
             {
                 "sessionId": "s-deliver",
                 "seq": session.events[-1].seq,
+                "index": 1,
                 "turn": 3,
                 "callId": "call-x",
                 "path": "no-desc",

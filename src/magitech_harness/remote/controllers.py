@@ -17,6 +17,10 @@ from typing import Any, cast
 from magitech_harness.agent.cancellation import AbortSignal
 from magitech_harness.context.user_questions import UserQuestionError
 from magitech_harness.credentials.engine import CredentialRef
+from magitech_harness.feedback.types import (
+    FEEDBACK_CATEGORIES,
+    SessionFeedbackRecordRequest,
+)
 from magitech_harness.goal.types import GoalRef
 from magitech_harness.headless_json import bound_json_line
 from magitech_harness.llm.message import create_user_message
@@ -270,6 +274,12 @@ class RemoteControllers:
             "workflow/list": self.workflow_list,
             "workflow/cancel": self.workflow_cancel,
             "session/export": self.session_export,
+            "present/host": self.present_host,
+            "present/open": self.present_open,
+            "feedback/record": self.feedback_record,
+            "agentPreset/catalog": self.agent_preset_catalog,
+            "agentPreset/select": self.agent_preset_select,
+            "agentPreset/current": self.agent_preset_current,
         }
 
     @staticmethod
@@ -537,6 +547,7 @@ class RemoteControllers:
         session_id: str,
         content: list[dict[str, Any]],
         agent_options: dict[str, Any],
+        preset: str | None = None,
     ) -> dict[str, str]:
         """Create or resume the session's agent and deliver one user message."""
         agents = self.ctx.get("agents", None, strict=False)
@@ -550,9 +561,13 @@ class RemoteControllers:
                         {"resumeSessionId": session_id, "agentOptions": agent_options}
                     )
                 else:
-                    handle = await agents.create(
-                        {"sessionId": session_id, "agentOptions": agent_options}
-                    )
+                    create_options: dict[str, Any] = {
+                        "sessionId": session_id,
+                        "agentOptions": agent_options,
+                    }
+                    if preset:
+                        create_options["meta"] = {"agentPreset": preset}
+                    handle = await agents.create(create_options)
                 self._agents[session_id] = handle
         message = create_user_message(content=content, source={"kind": "user-rpc"})
         handle["agent"].followup(message)
@@ -562,8 +577,14 @@ class RemoteControllers:
         session_id = _require_string(params, "sessionId")
         text = _require_string(params, "text")
         content = self._prompt_content(params, text)
+        preset = params.get("preset")
+        if preset is not None and not isinstance(preset, str):
+            raise ValueError("preset must be a string")
         return await self._deliver_text(
-            session_id, content, self._prompt_agent_options(params)
+            session_id,
+            content,
+            self._prompt_agent_options(params),
+            str(preset) if preset else None,
         )
 
     async def session_cancel(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -1347,7 +1368,7 @@ class RemoteControllers:
             files = payload.get("files")
             if not isinstance(files, list):
                 continue
-            for item in files:
+            for file_index, item in enumerate(files):
                 if not isinstance(item, dict):
                     continue
                 path = item.get("path")
@@ -1357,6 +1378,7 @@ class RemoteControllers:
                 row: dict[str, Any] = {
                     "sessionId": session_id,
                     "seq": event.seq,
+                    "index": file_index,
                     "turn": payload.get("turn"),
                     "callId": str(payload.get("callId", "")),
                     "path": path,
@@ -1413,6 +1435,136 @@ class RemoteControllers:
                 )
             )
         return {"sessionId": session_id, "ndjson": "\n".join(lines)}
+
+    def _agent_presets(self) -> Any:
+        service = self.ctx.get("agentPresets", None, strict=False)
+        if service is None:
+            raise RuntimeError("agent preset registry is unavailable")
+        return service
+
+    async def agent_preset_catalog(self, params: dict[str, Any]) -> dict[str, Any]:
+        """List the declarative presets and the deployment default."""
+        self._require_owner(params)
+        catalog = self._agent_presets().catalog()
+        return dict(catalog) if isinstance(catalog, dict) else {}
+
+    async def agent_preset_select(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Bind a live agent to a preset before its first turn."""
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        preset_id = _require_string(params, "presetId")
+        handle = self._agents.get(session_id)
+        if handle is None:
+            raise ValueError(f"no live agent for session: {session_id}")
+        selected = await self._agent_presets().select(handle["agent"], preset_id)
+        return {"sessionId": session_id, "preset": selected}
+
+    async def agent_preset_current(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Read the preset selected for a live session."""
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        service = self._agent_presets()
+        session = self.ctx.sessions.read(session_id)
+        if session is None:
+            raise ValueError(f"session not found: {session_id}")
+        return {
+            "sessionId": session_id,
+            "preset": service.preset_for_session(session),
+        }
+
+    async def feedback_record(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Record UI feedback as a durable session event (dsh sessionFeedback/record)."""
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        text = params.get("text")
+        if text is not None and not isinstance(text, str):
+            raise ValueError("text must be a string")
+        category = params.get("category")
+        if category is not None and (
+            not isinstance(category, str) or category not in FEEDBACK_CATEGORIES
+        ):
+            raise ValueError("category must be a supported feedback category")
+        service = self.ctx.get("sessionFeedback", None, strict=False)
+        if service is None:
+            raise RuntimeError("feedback service is unavailable")
+        result = service.record(
+            SessionFeedbackRecordRequest(
+                session_id=session_id, text=text, category=category
+            )
+        )
+        payload = result.to_dict()
+        return dict(payload) if isinstance(payload, dict) else {"recorded": False}
+
+    # native file actions (dsh present.open / present.host parity)
+    async def present_host(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Truthful host metadata for native file actions."""
+        self._require_owner(params)
+        return {
+            "available": True,
+            "name": "magitech",
+            "fileManager": None,
+            "actions": ["open"],
+        }
+
+    async def present_open(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Resolve one declared deliverable to a confined workspace path."""
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        seq = params.get("seq")
+        index = params.get("index")
+        if isinstance(seq, bool) or not isinstance(seq, int) or seq < 0:
+            raise ValueError("seq must be a non-negative integer")
+        if isinstance(index, bool) or not isinstance(index, int) or index < 0:
+            raise ValueError("index must be a non-negative integer")
+        action = params.get("action", "open")
+        if action != "open":
+            raise ValueError("reveal is not available in the Web host")
+        session = self._workspace_session(session_id)
+        event = next(
+            (
+                row
+                for row in session.events
+                if row.seq == seq and row.type == "deliverables/presented"
+            ),
+            None,
+        )
+        if event is None:
+            raise ValueError(f"deliverable event not found: {seq}")
+        files = event.payload.get("files")
+        if not isinstance(files, list) or index >= len(files):
+            raise ValueError("deliverable index is out of range")
+        row = files[index]
+        path_value = row.get("path") if isinstance(row, dict) else None
+        if not isinstance(path_value, str) or not path_value:
+            raise ValueError("deliverable has no path")
+        header = getattr(session, "header", {})
+        cwd = header.get("cwd") if isinstance(header, dict) else None
+        root = await self.ctx.fs.resolve(str(cwd or "."))
+        target = await self.ctx.fs.resolve(path_value, {"cwd": str(cwd or ".")})
+        if not self.ctx.fs.contains(root, target):
+            raise ValueError("path lies outside the session workspace")
+        absolute = str(self.ctx.fs.process_path(target))
+        round_trip = self.ctx.fs.process_path_from_host_path(absolute)
+        if (
+            round_trip is None
+            or str(self.ctx.fs.process_path(await self.ctx.fs.resolve(round_trip)))
+            != absolute
+        ):
+            raise ValueError("path cannot be canonicalized safely")
+        path_info = await self.ctx.fs.lstat(absolute)
+        if path_info is not None and path_info.get("type") == "symlink":
+            raise ValueError("symlinks cannot be opened")
+        info = await self.ctx.fs.stat(target)
+        if info is None or info.get("type") != "file":
+            raise ValueError("deliverable is not a regular file")
+        return {
+            "sessionId": session_id,
+            "seq": seq,
+            "index": index,
+            "action": action,
+            "path": absolute,
+            "name": str(path_value).rstrip("/").rsplit("/", 1)[-1],
+        }
 
     # settings and terminal seams
     def _settings_service(self) -> Any:
