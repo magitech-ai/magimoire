@@ -50,6 +50,29 @@ EXPECTED_ROWS = [
         "config": {},
     },
     {
+        "id": "agent-presets",
+        "name": "magitech_harness.agent.preset:AgentPresetRegistry",
+        "config": {
+            "default": "standard",
+            "presets": [
+                {
+                    "id": "standard",
+                    "name": "Standard",
+                    "description": "The default Magitech agent composition.",
+                    "order": 1,
+                    "plugins": [],
+                },
+                {
+                    "id": "minimal",
+                    "name": "Minimal",
+                    "description": "A reduced composition for focused turns.",
+                    "order": 2,
+                    "plugins": [],
+                },
+            ],
+        },
+    },
+    {
         "id": "agent-instructions",
         "name": "magitech_harness.agent_instructions.service:apply",
         "config": {"maxBytes": 65536},
