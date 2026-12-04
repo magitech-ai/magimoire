@@ -275,7 +275,7 @@ until it has a Python implementation and a behavioral-equivalence probe.
 | 160 | PTC workflow background and caps | `packages/workflow/tool-workflow/src/`, `workflow-ptc/src/` | magitech-harness | `src/magitech_harness/ptc/workflow.py`, `runtime.py` | DONE | `run_in_background` registers an owned job with holder hooks, a distinct runId and cancellation that settles the job; `maxItemsPerCall` and `syncTimeoutMs` are configurable and forwarded to the worker. Probe: `tests/unit/magitech_harness/ptc/test_workflow.py` |
 | 161 | PTC `run_code` executor | `packages/core/tool-executor-ptc/src/` | magitech-harness | `src/magitech_harness/ptc/run_code.py` | DONE | Row 96 is mounted as an opt-in tool row; the generated TS SDK, nested-call cap and dispatch-event pairing are ported. Probe: `tests/unit/magitech_harness/ptc/test_run_code.py` |
 | 162 | Remote filesystem-observation change feed | `packages/api/workspace-files/src/changes.ts` | magitech-harness | `src/magitech_harness/remote/controllers.py` | DONE | Path-keyed `ctx.fs.watch` observation confined to the session workspace, with sequenced present(version)/absent frames, locked get-or-create, post-close append guard and teardown on session close. Probes: real-watcher and fake-watcher cases in `test_advanced_controllers.py` |
-| 163 | Web/Desktop GUI interaction parity | `packages/bundle/web-app/cordis.patch.yml`; `packages/client/ui-*/src/client/` | nicegui-ai, magitech-ui | `nicegui-ai/src/nicegui_ai/mth/`; `magitech-ui/src/magitech_ui/` | PARTIAL | Interaction crosswalk below. Row 121 remains DONE for the frontend entry/page tree. Every former MISSING sub-row is now host-backed (approvals/questions, plan review, file upload, plugin management, automations, goal routing); the recorded gaps are the PARTIAL rows of the crosswalk: permission preset and agent-preset selection, pin/rename/archive, workspace-file browsing and rich previews, the browser capability flag, and deliverables/workflow/export flows. |
+| 163 | Web/Desktop GUI interaction parity | `packages/bundle/web-app/cordis.patch.yml`; `packages/client/ui-*/src/client/` | nicegui-ai, magitech-ui | `nicegui-ai/src/nicegui_ai/mth/`; `magitech-ui/src/magitech_ui/` | PARTIAL | Interaction crosswalk below. Row 121 remains DONE for the frontend entry/page tree. Every former MISSING sub-row is now host-backed (approvals/questions, plan review, file upload, plugin management, automations, goal routing). The shell navigation/theme/session-panel sub-row is DONE with executable probes; four sub-rows remain PARTIAL: settings/shortcuts, workspace files and rich previews, jobs/subagents/agent-team controls, and deliverables/feedback/workflow/recommendations/export. |
 
 ### GUI interaction crosswalk (DSH pin `4b399c39a6d1479cd84ca591b4d7c88e24d38a96`)
 
@@ -288,7 +288,7 @@ browser, and document-preview panels. Status is behavioral, not visual:
 
 | DSH interaction | Verdict | MTH behavior and evidence |
 |---|---|---|
-| Shell, sidebar navigation, Chat/Trajectory, theme, and session-panel toggles | PARTIAL | `nicegui-ai/src/nicegui_ai/mth/app.py` renders the shell and local view state. Magitech branding is an intentional product divergence. |
+| Shell, sidebar navigation, Chat/Trajectory, theme, and session-panel toggles | DONE | `nicegui-ai/src/nicegui_ai/mth/app.py` renders the shell and local view state; the crosswalk behaviour is now probed by `nicegui-ai/tests/test_mth_shell_parity.py`: sidebar nav opens the registered plugin surface and returns to Chat, unknown destinations fall back to Chat, Chat/Trajectory are mutually exclusive with the active tab marked, `toggle_theme` cycles system→dark→light→dark and reaches `apply_theme_mode`, and session-panel/sidebar/inspector toggles round-trip their state and visibility. Counterfactually verified by mutating the theme cycle and `_handle_navigate`'s `set_shell_view` (both probes failed, then passed after restore). Branding is an intentional, already-ratified divergence and **not** a parity claim: the product name is Magimoire (`PRODUCT_NAME` in `nicegui_ai/mth/brand.py`) displayed on the parent Magitech Spark mark and MAGITECH wordmark; repository, package, module and wire ids are unchanged. |
 | Session list, resume/history, archive, pin, rename, delete, and fork | DONE | Startup hydrates the drawer from `session.list`, selection replays the durable log through `session.history`, and pin/rename/archive now call the host's durable endpoints: `workspace/pinSession`/`unpinSession`/`archiveSession`/`unarchiveSession` mutate the `ctx.sessionLists` registry (persisted through layered settings), and `session/rename` appends a user-sourced `session/title` that pins against automatic retitling. Activity-gated archive and archived-pin refusal mirror dsh. Probes: `tests/unit/magitech_harness/remote/test_workspace_session_actions.py`, `magitech-ui/tests/test_session_actions_host.py`; counterfactually verified by removing the owner guard. |
 | Text prompt, stop-turn, and live text/tool events | DONE | `ShellController.send_prompt` sends provider (from the selected route), model, reasoning effort and image attachments; history replays into the timeline and the poll timer ingests live events. Probes: `magitech-ui/tests/test_shell_hydration.py`, `test_durable_interactions.py`. |
 | Model, reasoning effort, permission preset, and agent-preset selection | DONE | Model and effort are host-carried (`session.prompt` `provider`/`model`/`effort`); permission selection uses `permission/catalog` + `permission/set` with durable `permission/preset` and `approval/policy` events; agent presets are a harness service (`ctx.agentPresets`) built on `scope/_core.py` primitives (`bind_scope_parent`/`rebind`), with declarative preset rows, generation retention, a pre-first-turn lock, durable `agent-preset/selected`, projection, tools/change, and the `agentPreset/catalog|select|current` host API. No animas changes. Probes: `tests/unit/magitech_harness/agent/test_preset.py`, `tests/unit/magitech_harness/remote/test_agent_presets.py`, `magitech-ui/tests/test_agent_presets_host.py`; counterfactually verified by mutating the owner guard and observer path. Ratified by Malcom 2026-12-03 in-session. |
@@ -342,8 +342,9 @@ marketplace phase with behavioral-equivalence probes against the pinned web prov
 fixtures (request bodies, headers, response projections, credential ordering, diagnostics, index
 validation and CLI behavior). Rows 9–12 are DONE as capability equivalents under ADR 0027. The GUI
 crosswalk at row 163 records in-scope interaction gaps; row 163 is PARTIAL (its former
-MISSING sub-rows are closed and host-backed; the recorded gaps are the PARTIAL crosswalk rows),
-and row 124 is DONE. The Liveshare bundle and protocol (rows 128–129) are DONE: the relay, owner and viewer surfaces landed in
+MISSING sub-rows are closed and host-backed; four crosswalk sub-rows remain PARTIAL after the
+shell navigation/theme/session-panel sub-row closed with counterfactually verified probes in
+`nicegui-ai/tests/test_mth_shell_parity.py`), and row 124 is DONE. The Liveshare bundle and protocol (rows 128–129) are DONE: the relay, owner and viewer surfaces landed in
 the post-parity marketplace phase with behavioral-equivalence probes and a browser-driven live-turn
 smoke test. Deferred rows are PARTIAL with a named acceptor and phase in the table below.
 
@@ -406,9 +407,13 @@ registrations remain.
 - Phase 0 covers the 101 base-bundle rows; Phase 1 adds application and non-base rows. The tool
   inventory records model-facing names and the GUI crosswalk records interaction sub-rows separately.
   Recounted 2026-12-04 from the `Verdict` column (the prior 185 DONE / 4 PARTIAL tally was stale):
-  192 DONE, 12 PARTIAL, 0 MISSING, 0 DIVERGED, 2 OUT OF SCOPE across all 206 ledger rows. The 12
+  193 DONE, 11 PARTIAL, 0 MISSING, 0 DIVERGED, 2 OUT OF SCOPE across all 206 ledger rows. The 11
   PARTIAL rows are 5 Phase 0 DeepSeek-coupled rows (6, 8, 17, 40, 101), 2 Phase 1 rows (130 Notion
-  connector, 163 Web/Desktop GUI interaction parity), and 5 GUI crosswalk sub-rows nested under 163.
+  connector, 163 Web/Desktop GUI interaction parity), and 4 GUI crosswalk sub-rows nested under 163
+  (the shell navigation/theme/session-panel row is closed here; settings/shortcuts, workspace files
+  and rich previews, jobs/subagents/agent-team controls, and
+  deliverables/feedback/workflow/recommendations/export remain). Row 26 and row 52 keep the notes
+  reconciled in #166; neither row was touched in this increment.
 - Phase 0: rows 9–12 are capability-equivalent DONE under ADR 0027; rows 76–78, 89, 90 and 96 are DONE with probes; the remaining marketplace-phase DeepSeek rows are PARTIAL with a named acceptor.
 - Phase 1: rows 102–123, 125–127 and the host-backed crosswalk sub-rows are DONE with executable probes
   (launcher, headless, SDK wire/server/client/bundles/runtime, controllers, ACP, PTC/workflow,

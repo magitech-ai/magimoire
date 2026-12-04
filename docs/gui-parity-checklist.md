@@ -1,0 +1,35 @@
+# Web/Desktop feature checklist — Magimoire vs dsh
+
+Purpose: drive the GUI parity increments with a user-choice signal, not just a
+verdict column. For each capability, Malcom and Fatima record **which system
+they reached for first** when doing real work: `mth` (the Magimoire Web/Desktop
+host) or `dsh` (the pinned DeepSeek Harness Web build). A blank cell means the
+question has not been answered yet; it is never filled in by an agent.
+
+The reach-for columns are human input. The Verdict column is evidence-backed by
+`PARITY.md` and its executable probes. Repo, package, module, tool and wire ids
+are unchanged; `Magimoire` is the product name only.
+
+## Increment 1 — shell crosswalk (driven by this checklist)
+
+| # | Capability | dsh surface | mth surface | Verdict | Evidence | Malcom — which system did you reach for? (mth/dsh) | Fatima — which system did you reach for? (mth/dsh) |
+|---|---|---|---|---|---|---|---|
+| 1 | Sidebar navigation, Chat/Trajectory tabs, theme, session-panel toggles | `ui-sidebar`, `ui-conversation` | `nicegui_ai/mth/app.py`, `session_drawer.py` | DONE | `nicegui-ai/tests/test_mth_shell_parity.py`; counterfactually verified |  |  |
+| 2 | General/Model/Preset settings and shortcuts; extra dsh pages (shell, agent loop, subagent, web search, session log) | `ui-settings-*` | `magitech_ui/settings_modal.py`, `shortcuts_modal.py` | PARTIAL | `PARITY.md` row 163 crosswalk |  |  |
+| 3 | Workspace files, directory picking, rich PDF/Office/image previews | `ui` file/document-preview panels | `nicegui_ai/mth/inspector_drawer.py`, `magitech_ui/shell_controller.py` | PARTIAL | `PARITY.md` row 163 crosswalk |  |  |
+| 4 | Jobs, subagents and agent-team controls | `ui-jobs`, `ui-subagent`, `ui-agent-team` | `magitech_ui/shell_controller.py`, `nicegui_ai/mth/composer.py` | PARTIAL | `PARITY.md` row 163 crosswalk |  |  |
+| 5 | Deliverables, feedback, workflow lifecycle, recommendations, session export | `ui-deliverables`, feedback, export | `magitech_ui/{shell_controller,inline_views}.py` | PARTIAL | `PARITY.md` row 163 crosswalk |  |  |
+
+### Ratified divergence (not a gap)
+
+Product branding is intentionally different: Magimoire uses the Magitech Spark
+mark and parent wordmark under the endorsed-brand rules, while dsh shows its own
+product identity. This is recorded as a divergence, never counted as a missing
+behaviour. Repo/package/module renames and the wire-id break are deferred work
+owned by a separate change.
+
+## Blank template — copy for the next increment
+
+| # | Capability | dsh surface | mth surface | Verdict | Evidence | Malcom — which system did you reach for? (mth/dsh) | Fatima — which system did you reach for? (mth/dsh) |
+|---|---|---|---|---|---|---|---|
+|  |  |  |  |  |  |  |  |
