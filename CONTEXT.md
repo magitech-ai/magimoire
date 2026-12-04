@@ -1,4 +1,4 @@
-# Magitech Harness
+# Magimoire
 
 The native Python agent runtime substrate and turn execution engine powered by the Animas micro-kernel.
 

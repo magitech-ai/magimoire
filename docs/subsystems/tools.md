@@ -11,7 +11,7 @@ three-phase waterfall. The harness owns no domain tools; all tools come from
 ## Definition API
 
 Every tool definition comes from `define_tool` in
-`magitech_harness.tools.schema`, and the result is registered on `ctx.tools`.
+`magimoire.tools.schema`, and the result is registered on `ctx.tools`.
 Only definitions registered there appear in `ctx.tools.definitions()` and are
 offered to the model.
 
@@ -73,7 +73,7 @@ top-level body.
 ## Example: registering a tool
 
 ```python
-from magitech_harness.tools.schema import define_tool
+from magimoire.tools.schema import define_tool
 
 echo = define_tool(
     {

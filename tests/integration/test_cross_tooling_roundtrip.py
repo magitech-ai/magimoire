@@ -9,29 +9,29 @@ from typing import Any
 import pytest
 from animas import Context
 
-from magitech_harness.session.events import KNOWN_SESSION_EVENT_TYPES
-from magitech_harness.session.format import (
+from magimoire.session.events import KNOWN_SESSION_EVENT_TYPES
+from magimoire.session.format import (
     SessionFormatArtifact,
     assert_released_v4_relationships,
     restore_released_v4_artifact,
 )
-from magitech_harness.session.persistence_jsonl import (
+from magimoire.session.persistence_jsonl import (
     JsonlSessionPersistenceService,
     session_dir,
 )
-from magitech_harness.session.projection_cache import (
+from magimoire.session.projection_cache import (
     ProjectionCacheConfig,
     SessionProjectionCache,
 )
-from magitech_harness.session.projection_registry import SessionProjectionRegistry
-from magitech_harness.session.projections import (
+from magimoire.session.projection_registry import SessionProjectionRegistry
+from magimoire.session.projections import (
     SESSION_STATS_PROJECTION,
     TITLE_INPUT_PROJECTION,
     TITLE_PROJECTION,
     TURN_OUTLINE_PROJECTION,
     WORKING_DIRECTORY_PROJECTION,
 )
-from magitech_harness.session.service import SessionService
+from magimoire.session.service import SessionService
 
 
 def _wire_header(session_id: str, created_at: int, cwd: str) -> dict[str, Any]:

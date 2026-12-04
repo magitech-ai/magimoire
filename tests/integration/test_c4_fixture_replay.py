@@ -18,14 +18,14 @@ from typing import Any
 
 import pytest
 
-from magitech_harness import create_harness
-from magitech_harness.session.events import KNOWN_SESSION_EVENT_TYPES
-from magitech_harness.session.format import (
+from magimoire import create_harness
+from magimoire.session.events import KNOWN_SESSION_EVENT_TYPES
+from magimoire.session.format import (
     SessionFormatArtifact,
     assert_released_v4_relationships,
     restore_released_v4_artifact,
 )
-from magitech_harness.session.persistence_jsonl import session_dir
+from magimoire.session.persistence_jsonl import session_dir
 
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "v4"
 

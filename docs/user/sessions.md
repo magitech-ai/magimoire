@@ -7,8 +7,8 @@ memory for that process.
 ## Inspecting
 
 ```sh
-uv run mth --storage .sessions session list
-uv run mth --storage .sessions session show <id>
+uv run magi --storage .sessions session list
+uv run magi --storage .sessions session show <id>
 ```
 
 The log is the source of truth. A small set of surface events folds into the

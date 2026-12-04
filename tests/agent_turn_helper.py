@@ -9,9 +9,9 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
-from magitech_harness.cli import summarize_headless_outcome
-from magitech_harness.llm.message import create_user_message
-from magitech_harness.llm.service import MockLlmAdapter, MockLLMProvider
+from magimoire.cli import summarize_headless_outcome
+from magimoire.llm.message import create_user_message
+from magimoire.llm.service import MockLlmAdapter, MockLLMProvider
 
 
 class MockProviderComponent:

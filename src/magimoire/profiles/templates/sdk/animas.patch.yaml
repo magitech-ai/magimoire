@@ -1,0 +1,17 @@
+# The SDK application over the shipped base bundle. Stdout belongs exclusively
+# to JSON-RPC, so GUI-only producers stay disabled in this composition.
+- id: system-prompt
+  name: magimoire.system_prompt.service:SystemPromptService
+  config:
+    personaPrefix: "You are a coding agent powered by the {{model}} model."
+    includeHarnessIdentity: false
+- id: schedule
+  name: magimoire.schedule.engine:ScheduleService
+  config: {}
+- id: session-title-first-prompt
+  name: magimoire.session.title_first_prompt:apply
+  disabled: true
+- id: sdk-jsonrpc-server
+  name: magimoire.sdk.server:apply
+  config:
+    maxTokensAsSuccess: true

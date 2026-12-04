@@ -1,4 +1,4 @@
-# Magitech Harness architecture
+# Magimoire architecture
 
 This document is an ordered map of the runtime. It names the composition
 boundary, the kernel, the turn loop, the capability seams, and the extension
@@ -8,8 +8,8 @@ examples, and the [catalogs](tool-catalog.md) for the shipped surface. For the
 three-repository boundary and contracts, see [cross-repo contracts](cross-repo-contracts.md).
 
 Source of truth: the mounted rows in
-[`profiles/base.yaml`](../src/magitech_harness/profiles/base.yaml), the
-composition in [`__init__.py`](../src/magitech_harness/__init__.py), and the
+[`profiles/base.yaml`](../src/magimoire/profiles/base.yaml), the
+composition in [`__init__.py`](../src/magimoire/__init__.py), and the
 decision records in [adr/](adr/).
 
 ## Animas and the Context
@@ -34,7 +34,7 @@ A profile is a declarative bundle of component rows. `create_harness()`
 2. Compute the interpolation environment, setting or clearing
    `MAGITECH_SESSIONS_DIR` from the caller's `storage_dir`.
 3. Install the loader with the shipped base bundle
-   [`profiles/base.yaml`](../src/magitech_harness/profiles/base.yaml).
+   [`profiles/base.yaml`](../src/magimoire/profiles/base.yaml).
 4. Run an optional `prepare(ctx)` hook.
 5. Load the base rows; if a `profile` argument was supplied, merge its rows over
    the base rows with `profiles/merge.py`, then merge each `patches` entry in
@@ -88,22 +88,22 @@ their bodies remain as history.
 ## Guard ownership
 
 This is the single source of truth for which implementation owns each guard.
-"Native" means a row in [`profiles/base.yaml`](../src/magitech_harness/profiles/base.yaml)
+"Native" means a row in [`profiles/base.yaml`](../src/magimoire/profiles/base.yaml)
 shipped by this repository; "marketplace" means an opt-in `mth-components`
 component, not mounted by the default bundle.
 
 | Guard | Canonical implementation | Default-mounted | Home |
 |---|---|---|---|
-| Approval | Native `approval` service + `approval-guard` row (`magitech_harness.approval.guard:apply`) | Yes (`policy: ask`) | [approval](subsystems/approval.md) |
-| Repeat reminder | Native `repeat-tool-reminder-guard` row (`magitech_harness.tools.repeat_guard:apply`, `thresholds: [3, 5, 8]`) | Yes | [tools](subsystems/tools.md) |
-| Timeout | Native `timeout-policy-guard` row (`magitech_harness.tools.timeout_guard:apply`) | Yes | [tools](subsystems/tools.md), [context](subsystems/context.md) |
-| Checkpoint | Native `session-checkpoint-policy` row (`magitech_harness.session.checkpoint_policy:apply`) | Yes | [sessions](subsystems/sessions.md) |
+| Approval | Native `approval` service + `approval-guard` row (`magimoire.approval.guard:apply`) | Yes (`policy: ask`) | [approval](subsystems/approval.md) |
+| Repeat reminder | Native `repeat-tool-reminder-guard` row (`magimoire.tools.repeat_guard:apply`, `thresholds: [3, 5, 8]`) | Yes | [tools](subsystems/tools.md) |
+| Timeout | Native `timeout-policy-guard` row (`magimoire.tools.timeout_guard:apply`) | Yes | [tools](subsystems/tools.md), [context](subsystems/context.md) |
+| Checkpoint | Native `session-checkpoint-policy` row (`magimoire.session.checkpoint_policy:apply`) | Yes | [sessions](subsystems/sessions.md) |
 | Workspace trust | Marketplace `guards/trust` (`workspace-trust-gate`) | No | [approval](subsystems/approval.md#trust-and-workspace-gates) |
 | Compaction | Marketplace `guards/compaction` (`compaction-guard`); native `ctx.compaction` service is mounted separately | Guard: no; service: yes | [compaction](subsystems/compaction.md) |
 | Output truncation | Marketplace `guards/truncation` (`truncation-guard`) | No | [shell and subprocess](subsystems/shell-and-subprocess.md) |
-| Goal mutation | Native `goals` service + `tool-goal` row (`magitech_harness.goal.tools:apply`) | Yes | [tool catalog](tool-catalog.md) |
-| Todo list | Native `tool-todo` row (`magitech_harness.tools.todo:apply`) | Yes | [tool catalog](tool-catalog.md) |
-| Job control | Native `tool-jobs` row (`magitech_harness.tools.jobs:apply`) | Yes | [tool catalog](tool-catalog.md) |
+| Goal mutation | Native `goals` service + `tool-goal` row (`magimoire.goal.tools:apply`) | Yes | [tool catalog](tool-catalog.md) |
+| Todo list | Native `tool-todo` row (`magimoire.tools.todo:apply`) | Yes | [tool catalog](tool-catalog.md) |
+| Job control | Native `tool-jobs` row (`magimoire.tools.jobs:apply`) | Yes | [tool catalog](tool-catalog.md) |
 
 The `mth-components` catalog also lists `approval-guard`, `repeat-tool-reminder`,
 and `timeout-policy`. Those are non-canonical duplicates of the native rows
@@ -169,7 +169,7 @@ and unresolvable dependencies raise at boot.
 | Gate or annotate a tool call | a `tools/*` waterfall listener (guard) |
 | Add a durable fact about a turn | a session event type with an owner |
 | Change derived history | a surface op on a surface event type |
-| Add a base-bundle capability | a tool row in `src/magitech_harness/` mounted by `base.yaml` |
+| Add a base-bundle capability | a tool row in `src/magimoire/` mounted by `base.yaml` |
 | Add an optional/third-party capability | an `mth-components` tool component |
 | Introduce a config knob | the owning service, with a shipped default in the config catalog |
 

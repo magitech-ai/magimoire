@@ -1,26 +1,26 @@
 # Tool catalog
 
 Exhaustive reference for the tools that can be registered on `ctx.tools`.
-Source of truth: registration sites in `src/magitech_harness/` and
+Source of truth: registration sites in `src/magimoire/` and
 `mth-components/src/mth_components/`, plus the canonical `define_tool` contract
-in `src/magitech_harness/tools/schema.py`. This page is maintained by hand from
+in `src/magimoire/tools/schema.py`. This page is maintained by hand from
 source; the docs review checks it against the registration calls.
 
 Ownership follows the dsh base-bundle rule (ADR 0022): every tool in the
 reference's `packages/bundle/base/cordis.patch.yml` ships in this repository and
-is mounted by [`profiles/base.yaml`](../src/magitech_harness/profiles/base.yaml);
+is mounted by [`profiles/base.yaml`](../src/magimoire/profiles/base.yaml);
 optional, on-demand, and third-party tools live in `mth-components`. The
 per-row evidence map is [PARITY.md](../PARITY.md).
 
 All shipped tools are registered with `define_tool` from
-`magitech_harness.tools.schema`. Tools that need approval or a deadline declare
+`magimoire.tools.schema`. Tools that need approval or a deadline declare
 `requiresApproval` or `timeoutMs` in their spec; `run_code` is a reserved name
 and cannot be registered.
 
 ## Filesystem and shell
 
 Mounted by `tool-fs`, `tool-fs-search`, and `tool-bash` in
-[`profiles/base.yaml`](../src/magitech_harness/profiles/base.yaml).
+[`profiles/base.yaml`](../src/magimoire/profiles/base.yaml).
 
 | Tool | Arguments | Behavior |
 |---|---|---|

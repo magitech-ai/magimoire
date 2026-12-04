@@ -15,29 +15,29 @@ from typing import Any, cast
 import pytest
 from animas import EventMode
 
-from magitech_harness import check_bundle_entries, create_harness
-from magitech_harness.agent.cancellation import AbortController, AbortSignal
-from magitech_harness.fs.types import FsError
-from magitech_harness.jobs.types import JobOutputSource, JobOutputSourceRead
-from magitech_harness.llm.adapter_failure import LlmError
-from magitech_harness.llm.listing_cache import ModelListingCache
-from magitech_harness.llm.listing_config import ListingSettings
-from magitech_harness.llm.message import create_user_message
-from magitech_harness.llm.retry import apply as apply_llm_retry
-from magitech_harness.llm.service import LlmAdapter
-from magitech_harness.llm.types import (
+from magimoire import check_bundle_entries, create_harness
+from magimoire.agent.cancellation import AbortController, AbortSignal
+from magimoire.fs.types import FsError
+from magimoire.jobs.types import JobOutputSource, JobOutputSourceRead
+from magimoire.llm.adapter_failure import LlmError
+from magimoire.llm.listing_cache import ModelListingCache
+from magimoire.llm.listing_config import ListingSettings
+from magimoire.llm.message import create_user_message
+from magimoire.llm.retry import apply as apply_llm_retry
+from magimoire.llm.service import LlmAdapter
+from magimoire.llm.types import (
     GenerateOptions,
     LlmModelInfo,
     StreamChunk,
 )
-from magitech_harness.llm.values import is_frozen
-from magitech_harness.session.events import EventType
-from magitech_harness.session.repair import (
+from magimoire.llm.values import is_frozen
+from magimoire.session.events import EventType
+from magimoire.session.repair import (
     TOOL_NOT_STARTED,
     TOOL_OUTCOME_UNKNOWN,
 )
-from magitech_harness.tools import define_tool
-from magitech_harness.tools.contracts import (
+from magimoire.tools import define_tool
+from magimoire.tools.contracts import (
     ToolBatchInput,
     ToolBatchResult,
     ToolExecutor,
@@ -1221,15 +1221,15 @@ async def test_phase3_crash_recovery_def04_and_per_step_tool_recovery(
 def test_phase3_headless_cli_subprocess_exit_codes_and_title_drain(
     tmp_path: Path,
 ) -> None:
-    """Drives real `mth` CLI subprocess for exit-code mapping, --json error, and K5 drain."""
+    """Drives real `magi` CLI subprocess for exit-code mapping, --json error, and K5 drain."""
     plugin_mod = tmp_path / "cli_accept_plugins.py"
     plugin_mod.write_text(
         """
 from __future__ import annotations
 import asyncio
 from typing import Any, ClassVar
-from magitech_harness.llm.service import LlmAdapter
-from magitech_harness.llm.types import ModelResponse
+from magimoire.llm.service import LlmAdapter
+from magimoire.llm.types import ModelResponse
 
 class _AcceptOkAdapter(LlmAdapter):
     async def list_models(self, provider: str) -> list[dict[str, Any]]:
@@ -1290,7 +1290,7 @@ class ErrPlugin:
         [
             sys.executable,
             "-m",
-            "magitech_harness.cli",
+            "magimoire.cli",
             "--storage",
             str(storage),
             "--profile",
@@ -1337,7 +1337,7 @@ class ErrPlugin:
         [
             sys.executable,
             "-m",
-            "magitech_harness.cli",
+            "magimoire.cli",
             "--storage",
             str(storage),
             "--profile",

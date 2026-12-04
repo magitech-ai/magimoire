@@ -8,9 +8,9 @@ from dataclasses import dataclass
 from typing import Any, ClassVar
 
 from bench._timing import Timing, from_samples
-from magitech_harness import check_bundle_entries, create_harness
-from magitech_harness.llm.message import create_user_message
-from magitech_harness.llm.service import MockLlmAdapter, MockLLMProvider
+from magimoire import check_bundle_entries, create_harness
+from magimoire.llm.message import create_user_message
+from magimoire.llm.service import MockLlmAdapter, MockLLMProvider
 
 
 class _MockProviderComponent:

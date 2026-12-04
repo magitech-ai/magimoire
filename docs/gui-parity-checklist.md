@@ -2,7 +2,7 @@
 
 Purpose: drive the GUI parity increments with a user-choice signal, not just a
 verdict column. For each capability, Malcom and Fatima record **which system
-they reached for first** when doing real work: `mth` (the Magimoire Web/Desktop
+they reached for first** when doing real work: `magi` (the Magimoire Web/Desktop
 host) or `dsh` (the pinned DeepSeek Harness Web build). A blank cell means the
 question has not been answered yet; it is never filled in by an agent.
 
@@ -12,7 +12,7 @@ are unchanged; `Magimoire` is the product name only.
 
 ## Increment 1 — shell crosswalk (driven by this checklist)
 
-| # | Capability | dsh surface | mth surface | Verdict | Evidence | Malcom — which system did you reach for? (mth/dsh) | Fatima — which system did you reach for? (mth/dsh) |
+| # | Capability | dsh surface | magi surface | Verdict | Evidence | Malcom — which system did you reach for? (mth/dsh) | Fatima — which system did you reach for? (mth/dsh) |
 |---|---|---|---|---|---|---|---|
 | 1 | Sidebar navigation, Chat/Trajectory tabs, theme, session-panel toggles | `ui-sidebar`, `ui-conversation` | `nicegui_ai/mth/app.py`, `session_drawer.py` | DONE | `nicegui-ai/tests/test_mth_shell_parity.py`; counterfactually verified |  |  |
 | 2 | General/Model/Preset settings and shortcuts; extra dsh pages (shell, agent loop, subagent, web search, session log) | `ui-settings-*` | `magitech_ui/settings_modal.py`, `shortcuts_modal.py` | PARTIAL | `PARITY.md` row 163 crosswalk |  |  |
@@ -30,6 +30,6 @@ owned by a separate change.
 
 ## Blank template — copy for the next increment
 
-| # | Capability | dsh surface | mth surface | Verdict | Evidence | Malcom — which system did you reach for? (mth/dsh) | Fatima — which system did you reach for? (mth/dsh) |
+| # | Capability | dsh surface | magi surface | Verdict | Evidence | Malcom — which system did you reach for? (mth/dsh) | Fatima — which system did you reach for? (mth/dsh) |
 |---|---|---|---|---|---|---|---|
 |  |  |  |  |  |  |  |  |

@@ -6,8 +6,8 @@ from typing import Any, ClassVar
 import pytest
 from animas import Context
 
-from magitech_harness import MockLLMProvider, create_harness
-from magitech_harness.session.store import Session
+from magimoire import MockLLMProvider, create_harness
+from magimoire.session.store import Session
 
 
 def _user(ctx: Any, session: Session, text: str) -> None:

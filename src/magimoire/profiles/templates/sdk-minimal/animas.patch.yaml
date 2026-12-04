@@ -1,0 +1,227 @@
+# Standalone minimal SDK tree: this row list is complete on its own and does
+# not layer over the shipped base bundle.
+- id: __standalone__
+  name: magimoire.profiles.launcher:standalone_marker
+  config: {}
+- id: commands
+  name: magimoire.commands.service:CommandsService
+  config: {}
+- id: feedback
+  name: magimoire.feedback.service:apply
+  config: {}
+- id: agent-instructions
+  name: magimoire.agent_instructions.service:apply
+  config:
+    maxBytes: 65536
+- id: system-prompt
+  name: magimoire.system_prompt.service:SystemPromptService
+  config: {}
+- id: mcp-client
+  name: magimoire.mcp.client:apply
+  config: {}
+- id: tools
+  name: magimoire.tools.service:ToolService
+  config: {}
+- id: tool-executor-native
+  name: magimoire.tools.native_executor:apply
+  config: {}
+- id: llm
+  name: magimoire.llm.service:LLMService
+  config: {}
+- id: fs
+  name: magimoire.fs.local:LocalFileSystem
+  config: {}
+- id: fs-observation-policy
+  name: magimoire.fs.observation_policy:apply
+  config: {}
+- id: subprocess
+  name: magimoire.subprocess.local:LocalSubprocessRuntime
+  config: {}
+- id: shell-env
+  name: magimoire.shell_env.service:ShellEnvRegistry
+  config: {}
+- id: context
+  name: magimoire.context.service:ContextService
+  config: {}
+- id: compaction
+  name: magimoire.compaction.service:CompactionService
+  config: {}
+- id: image-offload
+  name: magimoire.compaction.image_offload:apply
+  config: {}
+- id: tool-result-pruner
+  name: magimoire.compaction.pruner:apply
+  config:
+    thresholdChars: 8192
+    headChars: 4096
+    tailChars: 1024
+- id: sandbox
+  name: magimoire.sandbox.service:apply
+  config: {}
+- id: sandbox-policy
+  name: magimoire.sandbox.policy:SandboxPolicyService
+  config:
+    mode: ${MAGITECH_PERMISSION_MODE:workspace-write}
+- id: bash-sandbox
+  name: magimoire.shell.bash_sandbox:SandboxBashExecutor
+  disabled_on: [win32]
+  config:
+    timeoutMs: 60000
+- id: pwsh-local
+  name: magimoire.shell.pwsh_local:LocalPwshExecutor
+  enabled_on: [win32]
+  config: {}
+- id: tool-bash
+  name: magimoire.tools.bash_tool:apply
+  disabled_on: [win32]
+  config: {}
+- id: tool-pwsh
+  name: magimoire.tools.pwsh_tool:apply
+  config: {}
+- id: tool-fs
+  name: magimoire.tools.fs:apply
+  config:
+    apply_patch: false
+- id: tool-fs-search
+  name: magimoire.tools.fs_search:apply
+  config: {}
+- id: jobs
+  name: magimoire.jobs.local:LocalJobRegistry
+  config: {}
+- id: working-directory
+  name: magimoire.session.working_directory:WorkingDirectoryService
+  config: {}
+- id: approval
+  name: magimoire.approval.service:ApprovalService
+  config:
+    policy: ask
+- id: approval-guard
+  name: magimoire.approval.guard:apply
+  config: {}
+- id: permission
+  name: magimoire.permission.service:PermissionPresetService
+  # The harness has no confining pwsh executor yet (Windows ACL backend gap,
+  # PARITY row 44), so the preset bundle cannot compose on win32.
+  disabled_on: [win32]
+  config:
+    presets:
+      read-only:
+        sandbox: read-only
+        approval: ask
+      workspace-write:
+        sandbox: workspace-write
+        approval: ask
+      danger-full-access:
+        sandbox: danger-full-access
+        approval: never
+- id: layers
+  name: magimoire.components.layers:LayerResolutionService
+  config: {}
+- id: components
+  name: magimoire.components.service:ComponentService
+  config: {}
+- id: session-projections
+  # The sessions row declares this slot as a required injection, so
+  # the row order carries no load semantics here; this listing order
+  # is retained as-is.
+  name: magimoire.session.projection_registry:SessionProjectionRegistry
+  config: {}
+- id: sessions
+  name: magimoire.session.service:SessionService
+  config:
+    base_storage_dir: ${MAGITECH_SESSIONS_DIR}
+- id: session-persistence-jsonl
+  name: magimoire.session.persistence_jsonl:JsonlSessionPersistenceService
+  config:
+    root: ${MAGITECH_SESSIONS_DIR}
+    live_batch_delay: 0.2
+- id: projection-title
+  name: magimoire.session.projections:apply_title_projection
+  config: {}
+- id: projection-title-input
+  name: magimoire.session.projections:apply_title_input_projection
+  config: {}
+- id: projection-session-stats
+  name: magimoire.session.projections:apply_session_stats_projection
+  config: {}
+- id: projection-turn-outline
+  name: magimoire.session.projections:apply_turn_outline_projection
+  config: {}
+- id: projection-working-directory
+  name: magimoire.session.projections:apply_working_directory_projection
+  config: {}
+- id: session-title
+  name: magimoire.session.title:SessionTitleService
+  config:
+    fallback_max_words: 5
+    fallback_max_bytes: 40
+    max_title_bytes: 80
+- id: session-title-first-prompt
+  name: magimoire.session.title_first_prompt:apply
+  config:
+    target_words: 5
+    target_cjk_characters: 10
+    max_input_bytes: 4096
+    max_output_tokens: 4096
+    timeout_ms: 60000
+- id: session-checkpoint-policy
+  name: magimoire.session.checkpoint_policy:apply
+  config: {}
+- id: session-projection-cache
+  name: magimoire.session.projection_cache:SessionProjectionCacheService
+  config:
+    root: ${MAGITECH_SESSIONS_DIR}
+    write_every_events: 200
+    write_interval_ms: 5000
+- id: llm-retry
+  name: magimoire.llm.retry:apply
+  config: {}
+- id: token-meter
+  name: magimoire.llm.token_meter:TokenMeter
+  config: {}
+- id: agent
+  name: magimoire.agent.registry:AgentRegistry
+  config: {}
+- id: agent-default-model
+  name: magimoire.agent.default_model:AgentDefaultModel
+  config:
+    provider: kilo
+    model: kilo-auto/free
+- id: user-questions
+  name: magimoire.context.user_questions:UserQuestionService
+  config: {}
+- id: tool-ask-user
+  name: magimoire.context.user_questions:apply
+  config: {}
+- id: attachments
+  name: magimoire.attachments.service:apply
+  config: {}
+- id: goal-round-driver
+  name: magimoire.goal.round_driver:GoalRoundDriver
+  config: {}
+- id: agent-loop
+  name: magimoire.agent.agent_loop:AgentLoop
+  config:
+    agents: []
+- id: repeat-tool-reminder-guard
+  name: magimoire.tools.repeat_guard:apply
+  config:
+    thresholds: [3, 5, 8]
+- id: timeout-policy-guard
+  name: magimoire.tools.timeout_guard:apply
+  config: {}
+- id: tool-todo
+  name: magimoire.tools.todo:apply
+  config:
+    allow_parallel_in_progress: true
+- id: tool-jobs
+  name: magimoire.tools.jobs:apply
+  config: {}
+- id: tool-goal
+  name: magimoire.goal.tools:apply
+  config:
+    blocked_after_consecutive_rounds: 3
+- id: sdk-jsonrpc-server
+  name: magimoire.sdk.server:apply
+  config:
+    maxTokensAsSuccess: false

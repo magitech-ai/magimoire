@@ -1,0 +1,7 @@
+[project]
+name = "mth-profile-web"
+version = "0.1.0"
+dependencies = []
+
+[tool.magi.profile]
+bundles = []

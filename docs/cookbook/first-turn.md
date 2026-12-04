@@ -11,8 +11,8 @@
    another session store:
 
    ```python
-   from magitech_harness import create_harness
-   from magitech_harness.llm.message import create_user_message
+   from magimoire import create_harness
+   from magimoire.llm.message import create_user_message
 
    ctx = create_harness(storage_dir=".sessions")
    await ctx.flush()
@@ -42,15 +42,15 @@
 4. Alternatively, use the CLI for an offline smoke test with the mock provider:
 
    ```sh
-   uv run mth --storage .sessions headless "What is the capital of France?"
+   uv run magi --storage .sessions headless "What is the capital of France?"
    ```
 
 ## Verify
 
 `agent.session.events` contains a `turn/start`, a `user/message`, an
-`assistant/message`, and a `turn/end`, and `mth session list` shows the session
+`assistant/message`, and a `turn/end`, and `magi session list` shows the session
 id.
 
 **Warning:** always pass an explicit `storage_dir` (or `--storage`) for a new
 run. Without it the harness uses a memory-only session store and nothing is
-persisted for `mth session` to inspect.
+persisted for `magi session` to inspect.

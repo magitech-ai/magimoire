@@ -1,7 +1,0 @@
-[project]
-name = "mth-profile-base"
-version = "0.1.0"
-dependencies = []
-
-[tool.mth.profile]
-bundles = []

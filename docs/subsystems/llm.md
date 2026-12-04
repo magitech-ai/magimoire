@@ -1,7 +1,7 @@
 # LLM
 
 **Source:** `llm/service.py`, `llm/retry.py`, `llm/retry_policy.py`,
-`llm/listing_config.py`, `llm/pi_ai/config.py`, `llm/token_meter.py`.
+`llm/listing_config.py`, `llm/conduit/config.py`, `llm/token_meter.py`.
 
 `ctx.llm` owns provider registration, model routing, streaming, retry, and token
 metering. The harness ships the Tier 1 provider substrate; concrete providers

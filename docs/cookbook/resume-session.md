@@ -10,14 +10,14 @@
 1. List sessions to find the id:
 
    ```sh
-   uv run mth --storage .sessions session list
+   uv run magi --storage .sessions session list
    ```
 
 2. Boot a harness against the same store and resume the session:
 
    ```python
-   from magitech_harness import create_harness
-   from magitech_harness.llm.message import create_user_message
+   from magimoire import create_harness
+   from magimoire.llm.message import create_user_message
 
    ctx = create_harness(storage_dir=".sessions")
    await ctx.flush()
@@ -40,7 +40,7 @@
 4. Or resume from the CLI:
 
    ```sh
-   uv run mth --storage .sessions headless "And what is its population?" \
+   uv run magi --storage .sessions headless "And what is its population?" \
      --session-id session-id-from-list
    ```
 

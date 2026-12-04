@@ -6,7 +6,7 @@ import asyncio
 import sys
 from typing import Any
 
-from magitech_harness.sdk.protocol import JsonRpcLineTransport
+from magimoire.sdk.protocol import JsonRpcLineTransport
 
 
 class _Writer:

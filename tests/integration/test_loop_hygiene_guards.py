@@ -14,10 +14,10 @@ from typing import Any
 
 import pytest
 
-from magitech_harness import create_harness
-from magitech_harness.agent.cancellation import AbortController
-from magitech_harness.session.events import EventType
-from magitech_harness.tools.repeat_guard import RepeatChain
+from magimoire import create_harness
+from magimoire.agent.cancellation import AbortController
+from magimoire.session.events import EventType
+from magimoire.tools.repeat_guard import RepeatChain
 
 
 def _agent(session: Any) -> Any:
@@ -144,7 +144,7 @@ async def test_timeout_guard_passes_fast_tool_unchanged(tmp_path: Any) -> None:
 
 
 def test_repeat_chain_validation_and_preview() -> None:
-    from magitech_harness.tools.repeat_guard import RepeatChain
+    from magimoire.tools.repeat_guard import RepeatChain
 
     with pytest.raises(ValueError, match="must not be empty"):
         RepeatChain([], 500)

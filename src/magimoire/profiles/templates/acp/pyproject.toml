@@ -1,0 +1,7 @@
+[project]
+name = "mth-profile-acp"
+version = "0.1.0"
+dependencies = []
+
+[tool.magi.profile]
+bundles = []

@@ -7,8 +7,8 @@ from pathlib import Path
 
 from bench._synthetic import write_session
 from bench._timing import Timing, measure
-from magitech_harness.session.store import Session
-from magitech_harness.session.surface import fold_surface
+from magimoire.session.store import Session
+from magimoire.session.surface import fold_surface
 
 _TURNS = 120  # ~245 events folded per iteration
 
