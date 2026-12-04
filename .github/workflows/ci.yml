@@ -23,3 +23,8 @@ jobs:
       working-directory: "magitech-harness"
       pre-commands: |
         git clone --depth 1 https://github.com/magitech-ai/animas.git animas
+      lint-commands: |
+        uv run python scripts/check_parity_ledger.py
+        uv run ruff check src tests scripts
+        uv run ruff format --check src tests scripts
+        uv run mypy src scripts
