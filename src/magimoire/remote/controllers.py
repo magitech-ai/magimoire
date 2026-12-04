@@ -8,6 +8,7 @@ here. The method map is the assembly point that Web, Desktop and SDK hosts use.
 from __future__ import annotations
 
 import asyncio
+import base64
 import inspect
 import os
 import uuid
@@ -29,6 +30,20 @@ from magimoire.profiles.launcher import upsert_profile_row
 from magimoire.session.events import EventType
 
 DEFAULT_WORKSPACE_MAX_BYTES = 1_048_576
+
+# Suffixes the Web/Desktop inspector can classify for a bounded binary preview.
+BINARY_PREVIEW_MIME_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".svg": "image/svg+xml",
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+}
 
 # The outcomes a UI principal may settle an approval with. "unavailable" is a
 # system verdict produced when no answerer is live, never a user decision.
@@ -219,6 +234,7 @@ class RemoteControllers:
             "session/history": self.session_history,
             "workspace/stat": self.workspace_stat,
             "workspace/read": self.workspace_read,
+            "workspace/readBinary": self.workspace_read_binary,
             "workspace/list": self.workspace_list,
             "workspace/changes": self.workspace_changes,
             "workspace/changes/close": self.workspace_changes_close,
@@ -824,6 +840,28 @@ class RemoteControllers:
             if event.seq >= since and event.type == EventType.WORKSPACE_CHANGES
         ]
         return {"sessionId": session_id, "changes": changes}
+
+    async def workspace_read_binary(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Read a bounded raw workspace file for an image/PDF/Office preview."""
+        path = _require_string(params, "path")
+        max_bytes = params.get("maxBytes", DEFAULT_WORKSPACE_MAX_BYTES)
+        if (
+            isinstance(max_bytes, bool)
+            or not isinstance(max_bytes, int)
+            or not 1 <= max_bytes <= DEFAULT_WORKSPACE_MAX_BYTES
+        ):
+            raise ValueError("maxBytes must be a positive bounded integer")
+        target = await self.ctx.fs.resolve(path)
+        raw = await self.ctx.fs.read_bytes(target, None, max_bytes)
+        suffix = os.path.splitext(path)[1].lower()
+        return {
+            "path": path,
+            "mimeType": BINARY_PREVIEW_MIME_TYPES.get(
+                suffix, "application/octet-stream"
+            ),
+            "base64": base64.b64encode(raw).decode("ascii"),
+            "bytes": len(raw),
+        }
 
     async def workspace_list(self, params: dict[str, Any]) -> dict[str, Any]:
         path = params.get("path", ".")

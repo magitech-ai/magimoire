@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from pathlib import Path
 from typing import Any
 
@@ -115,6 +116,23 @@ async def test_workspace_methods(ctx: Any, tmp_path: Path) -> None:
     assert any(entry["name"] == "sample.txt" for entry in listed["entries"])
     with pytest.raises(ValueError, match="path"):
         await controllers.call("workspace/list", {"path": ""})
+
+    image = tmp_path / "shot.png"
+    image.write_bytes(b"\x89PNG\r\n\x1a\n")
+    binary = await controllers.call("workspace/readBinary", {"path": str(image)})
+    assert binary["mimeType"] == "image/png"
+    assert binary["bytes"] == 8
+    assert binary["base64"].startswith("iVBOR")
+    unknown = await controllers.call(
+        "workspace/readBinary", {"path": str(sample), "maxBytes": 32}
+    )
+    assert unknown["mimeType"] == "application/octet-stream"
+    assert base64.b64decode(unknown["base64"]) == b"hello"
+    for bad in (True, 0, 1_048_577):
+        with pytest.raises(ValueError, match="maxBytes"):
+            await controllers.call(
+                "workspace/readBinary", {"path": str(image), "maxBytes": bad}
+            )
 
 
 @pytest.mark.asyncio
