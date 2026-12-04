@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from magitech_harness import create_harness
+from magimoire import create_harness
 
 _CHILD = Path(__file__).with_name("_projcache_crash_child.py")
 

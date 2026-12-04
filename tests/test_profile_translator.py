@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from magitech_harness.profiles.translate import (
+from magimoire.profiles.translate import (
     main,
     translate_expression,
     translate_file,
@@ -360,12 +360,12 @@ def test_translate_row_scalar_gate_result() -> None:
 
 
 def test_module_cli_via_subprocess() -> None:
-    """`python -m magitech_harness.profiles.translate` exits 2 with no args."""
+    """`python -m magimoire.profiles.translate` exits 2 with no args."""
     import subprocess
     import sys
 
     proc = subprocess.run(
-        [sys.executable, "-m", "magitech_harness.profiles.translate"],
+        [sys.executable, "-m", "magimoire.profiles.translate"],
         capture_output=True,
         text=True,
         check=False,

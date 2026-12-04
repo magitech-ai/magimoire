@@ -13,11 +13,11 @@ from pathlib import Path
 
 from animas.profile_yaml import load_yaml
 
-import magitech_harness
+import magimoire
 
 
 def _base_rows() -> list[dict[str, object]]:
-    path = Path(magitech_harness.__file__).resolve().parent / "profiles" / "base.yaml"
+    path = Path(magimoire.__file__).resolve().parent / "profiles" / "base.yaml"
     with open(path, encoding="utf-8") as stream:
         rows = load_yaml(stream)
     assert isinstance(rows, list)
@@ -31,19 +31,19 @@ def test_single_agent_driver_row_and_no_legacy_module() -> None:
     assert loop_rows == [
         {
             "id": "agent-loop",
-            "name": "magitech_harness.agent.agent_loop:AgentLoop",
+            "name": "magimoire.agent.agent_loop:AgentLoop",
             "config": {"agents": []},
         }
     ]
-    legacy = Path(magitech_harness.__file__).resolve().parent / "agent" / "loop.py"
+    legacy = Path(magimoire.__file__).resolve().parent / "agent" / "loop.py"
     assert not legacy.exists(), "legacy agent driver reintroduced"
 
-    package = Path(magitech_harness.__file__).resolve().parent
+    package = Path(magimoire.__file__).resolve().parent
     assert not (package / "agent" / "loop.py").exists()
     # The unified driver is importable and is the only AgentLoop surface.
-    from magitech_harness.agent.agent_loop import AgentLoop
+    from magimoire.agent.agent_loop import AgentLoop
 
-    assert AgentLoop.__module__ == "magitech_harness.agent.agent_loop"
+    assert AgentLoop.__module__ == "magimoire.agent.agent_loop"
 
 
 def test_single_tool_surface_and_one_executor() -> None:
@@ -51,9 +51,9 @@ def test_single_tool_surface_and_one_executor() -> None:
     rows = _base_rows()
     tools_rows = [r for r in rows if r.get("id") == "tools"]
     assert len(tools_rows) == 1
-    assert tools_rows[0]["name"] == "magitech_harness.tools.service:ToolService"
+    assert tools_rows[0]["name"] == "magimoire.tools.service:ToolService"
 
     executor_rows = [r for r in rows if "executor" in str(r.get("id", ""))]
     assert [r.get("name") for r in executor_rows] == [
-        "magitech_harness.tools.native_executor:apply"
+        "magimoire.tools.native_executor:apply"
     ]

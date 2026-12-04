@@ -11,7 +11,7 @@
    waterfall is where a host renders the question and returns a decision:
 
    ```python
-   from magitech_harness import create_harness
+   from magimoire import create_harness
 
    ctx = create_harness(storage_dir=".sessions")
    await ctx.flush()

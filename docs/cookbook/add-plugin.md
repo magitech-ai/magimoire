@@ -35,7 +35,7 @@
    the base rows):
 
    ```sh
-   uv run mth --storage .sessions --profile my-profile.yaml repl
+   uv run magi --storage .sessions --profile my-profile.yaml repl
    ```
 
 4. If the component declares `apply.inject = ["tools"]`, place its row after the
@@ -43,7 +43,7 @@
 
 ## Verify
 
-`mth component list` shows `my-component`, and the listener fires on a tool call
+`magi component list` shows `my-component`, and the listener fires on a tool call
 during a turn. A registration that fails to resolve its injection fails at boot
 rather than at runtime.
 

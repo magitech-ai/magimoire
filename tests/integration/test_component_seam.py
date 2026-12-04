@@ -1,4 +1,4 @@
-"""Integration test for portable component seam in Magitech Harness."""
+"""Integration test for portable component seam in Magimoire."""
 
 from __future__ import annotations
 
@@ -9,9 +9,9 @@ from typing import ClassVar
 import pytest
 from animas import Context, FiberState
 
-from magitech_harness import create_harness
-from magitech_harness.llm.service import MockLLMProvider
-from magitech_harness.session.events import ToolCallData
+from magimoire import create_harness
+from magimoire.llm.service import MockLLMProvider
+from magimoire.session.events import ToolCallData
 
 
 class _MockProviderComponent:
@@ -40,7 +40,7 @@ async def test_component_seam_full_lifecycle(tmp_path: Path) -> None:
     tool_component_dir.mkdir()
 
     tool_code = (
-        "from magitech_harness.tools.schema import define_tool\n"
+        "from magimoire.tools.schema import define_tool\n"
         "def apply(ctx):\n"
         "    tool = define_tool(\n"
         "        name='add',\n"

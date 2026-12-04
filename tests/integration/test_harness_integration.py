@@ -4,13 +4,13 @@ from typing import ClassVar
 import pytest
 from animas import Context, EventMode
 
-from magitech_harness import (
+from magimoire import (
     EventType,
     MockLLMProvider,
     create_harness,
 )
-from magitech_harness.llm.service import MockLlmAdapter
-from magitech_harness.llm.types import ModelChunk
+from magimoire.llm.service import MockLlmAdapter
+from magimoire.llm.types import ModelChunk
 from tests.agent_turn_helper import run_agent_turn
 
 

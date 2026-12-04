@@ -12,9 +12,9 @@ from typing import Any
 
 import pytest
 
-from magitech_harness import create_harness, define_tool
-from magitech_harness.agent.cancellation import AbortController
-from magitech_harness.session.events import EventType
+from magimoire import create_harness, define_tool
+from magimoire.agent.cancellation import AbortController
+from magimoire.session.events import EventType
 
 
 def _tool(name: str = "sensitive_op", *, requires_approval: bool = True) -> Any:

@@ -3,7 +3,7 @@
 ## Prerequisites
 
 - Familiarity with the base rows in
-  [`profiles/base.yaml`](../../src/magitech_harness/profiles/base.yaml).
+  [`profiles/base.yaml`](../../src/magimoire/profiles/base.yaml).
 
 ## Steps
 
@@ -13,7 +13,7 @@
    ```yaml
    # my-profile.yaml
    - id: approval
-     name: magitech_harness.approval.service:ApprovalService
+     name: magimoire.approval.service:ApprovalService
      config:
        policy: never
    ```
@@ -23,7 +23,7 @@
    service:
 
    ```python
-   from magitech_harness import create_harness
+   from magimoire import create_harness
 
    ctx = create_harness(storage_dir=".sessions", profile="my-profile.yaml")
    await ctx.flush()
@@ -32,7 +32,7 @@
 3. From the CLI, pass the same file:
 
    ```sh
-   uv run mth --storage .sessions --profile my-profile.yaml repl
+   uv run magi --storage .sessions --profile my-profile.yaml repl
    ```
 
 4. A profile can also be supplied in code as a list of row dicts, which is useful
@@ -44,7 +44,7 @@
 
 ## Verify
 
-`ctx.approval.policy` reflects the overridden value, and `mth component list`
+`ctx.approval.policy` reflects the overridden value, and `magi component list`
 shows the effective rows.
 
 **Warning:** duplicate ids, non-string ids, and rows without a resolvable `name`
@@ -54,4 +54,4 @@ service. See [configuration](../subsystems/configuration.md).
 **[Python]** The composition overlay chain is shipped bundle → `--profile` →
 each `--patch` in argv order; see [configuration](../subsystems/configuration.md#bundle-and-profile-composition-overlay-chain).
 `--patch` is repeatable and applied after the profile; overlay flags precede the
-subcommand (for example `mth --patch p.yaml headless "task"`).
+subcommand (for example `magi --patch p.yaml headless "task"`).

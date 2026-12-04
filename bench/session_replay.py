@@ -11,7 +11,7 @@ from pathlib import Path
 
 from bench._synthetic import write_session
 from bench._timing import Timing, measure
-from magitech_harness.session.store import Session
+from magimoire.session.store import Session
 
 _TURNS = 120  # -> ~245 events, ~243 derived messages
 

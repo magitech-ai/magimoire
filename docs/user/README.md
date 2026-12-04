@@ -1,6 +1,6 @@
 # User guides
 
-Product-facing guides for running the `mth` harness.
+Product-facing guides for running the `magi` harness.
 
 - [Quickstart](quickstart.md) — install, configure a provider, run a turn.
 - [Providers](providers.md) — register providers, route by model slug, supply credentials.

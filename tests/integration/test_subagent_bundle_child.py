@@ -14,11 +14,11 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from animas import Context
 
-from magitech_harness import check_bundle_entries, create_harness
-from magitech_harness.llm.service import MockLlmAdapter, MockLLMProvider
-from magitech_harness.subagent.manager import SubagentManager
-from magitech_harness.subagent.types import SubagentSpec, SubagentState
-from magitech_harness.tools.schema import define_tool
+from magimoire import check_bundle_entries, create_harness
+from magimoire.llm.service import MockLlmAdapter, MockLLMProvider
+from magimoire.subagent.manager import SubagentManager
+from magimoire.subagent.types import SubagentSpec, SubagentState
+from magimoire.tools.schema import define_tool
 
 
 @pytest.mark.asyncio
@@ -69,7 +69,7 @@ async def test_subagent_turn_on_bundle_child_persists(tmp_path: Path) -> None:
         return ctx
 
     with patch(
-        "magitech_harness.subagent.manager.create_harness",
+        "magimoire.subagent.manager.create_harness",
         side_effect=_recording_create_harness,
     ):
         recs = await manager.invoke(

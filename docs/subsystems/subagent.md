@@ -1,6 +1,6 @@
 # Subagent
 
-**Source:** `src/magitech_harness/subagent/`, mounted by the base bundle rows
+**Source:** `src/magimoire/subagent/`, mounted by the base bundle rows
 `subagent`, `subagent-spawn-in-process`, `subagent-fork-in-process`,
 `tool-subagent`, `tool-subagent-fork` and `tool-subagent-control`.
 

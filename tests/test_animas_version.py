@@ -1,4 +1,4 @@
-"""The mth stack must resolve the latest animas minor (2.1+) from its floor."""
+"""The magi stack must resolve the latest animas minor (2.1+) from its floor."""
 
 from __future__ import annotations
 

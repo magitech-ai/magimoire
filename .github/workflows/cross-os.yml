@@ -18,8 +18,8 @@ jobs:
     uses: magitech-ai/.github/.github/workflows/python-ci.yml@main
     with:
       python-version: "3.12"
-      checkout-path: "magitech-harness"
-      working-directory: "magitech-harness"
+      checkout-path: "magimoire"
+      working-directory: "magimoire"
       pre-commands: |
         git clone --depth 1 https://github.com/magitech-ai/animas.git animas
       lint-commands: |

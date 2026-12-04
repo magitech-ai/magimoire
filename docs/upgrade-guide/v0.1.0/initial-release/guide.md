@@ -3,7 +3,7 @@ kind: upgrade-guide
 description: The initial 0.1.0 harness baseline.
 ---
 
-# Magitech Harness 0.1.0
+# Magimoire 0.1.0
 
 ## Change
 

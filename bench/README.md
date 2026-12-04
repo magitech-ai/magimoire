@@ -16,7 +16,7 @@ uv run -m bench --repeat 15 --warmup 3
 ```
 
 The package lives outside `src/`, so it is not in the wheel and is exempt from
-the `--cov=magitech_harness --cov-fail-under=100` gate. It never asserts timing
+the `--cov=magimoire --cov-fail-under=100` gate. It never asserts timing
 thresholds: performance is not a CI gate here. Numbers are a local reference
 point and a regression-detection aid, not a pass/fail contract.
 

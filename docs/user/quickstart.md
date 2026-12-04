@@ -15,7 +15,7 @@ model slug with `--model`:
 
 ```sh
 export OPENROUTER_API_KEY=...
-uv run mth --storage .sessions --model "openrouter/anthropic/claude-3.5-sonnet" repl
+uv run magi --storage .sessions --model "openrouter/anthropic/claude-3.5-sonnet" repl
 ```
 
 Without a configured provider the runtime has no model to call; the CLI wires a
@@ -24,9 +24,9 @@ Without a configured provider the runtime has no model to call; the CLI wires a
 ## Run and inspect
 
 ```sh
-uv run mth --storage .sessions headless "Hello"
-uv run mth --storage .sessions session list
-uv run mth --storage .sessions session show <id>
+uv run magi --storage .sessions headless "Hello"
+uv run magi --storage .sessions session list
+uv run magi --storage .sessions session show <id>
 ```
 
 ## Next

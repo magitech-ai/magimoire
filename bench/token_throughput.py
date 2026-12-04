@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from bench._timing import Timing, measure
-from magitech_harness.llm.token_meter import estimate_content, estimate_message
+from magimoire.llm.token_meter import estimate_content, estimate_message
 
 _ITERATIONS = 20_000
 _CONTENT = [

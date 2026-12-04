@@ -1,0 +1,7 @@
+[project]
+name = "mth-profile-sdk-minimal"
+version = "0.1.0"
+dependencies = []
+
+[tool.magi.profile]
+bundles = []

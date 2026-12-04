@@ -15,8 +15,8 @@ import signal
 import sys
 from pathlib import Path
 
-from magitech_harness import create_harness
-from magitech_harness.session.service import SessionService
+from magimoire import create_harness
+from magimoire.session.service import SessionService
 
 
 def _kill_self() -> None:

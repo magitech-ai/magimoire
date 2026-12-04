@@ -64,9 +64,9 @@ storage directory is unset, sessions are memory-only for that run.
 ## Example
 
 ```python
-from magitech_harness import create_harness
-from magitech_harness.llm.message import create_user_message
-from magitech_harness.session.events import EventType
+from magimoire import create_harness
+from magimoire.llm.message import create_user_message
+from magimoire.session.events import EventType
 
 ctx = create_harness(storage_dir=".sessions")
 session = ctx.sessions.create("demo")

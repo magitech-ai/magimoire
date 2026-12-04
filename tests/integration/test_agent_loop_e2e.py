@@ -9,13 +9,13 @@ from typing import Any
 
 import pytest
 
-from magitech_harness import create_harness
-from magitech_harness.agent.agent_loop import AgentLoop
-from magitech_harness.agent.registry import AgentRegistry
-from magitech_harness.llm.message import create_user_message
-from magitech_harness.llm.service import LlmAdapter
-from magitech_harness.llm.types import GenerateOptions, LlmModelInfo, StreamChunk
-from magitech_harness.tools import define_tool
+from magimoire import create_harness
+from magimoire.agent.agent_loop import AgentLoop
+from magimoire.agent.registry import AgentRegistry
+from magimoire.llm.message import create_user_message
+from magimoire.llm.service import LlmAdapter
+from magimoire.llm.types import GenerateOptions, LlmModelInfo, StreamChunk
+from magimoire.tools import define_tool
 
 
 class _ScriptedE2EAdapter(LlmAdapter):

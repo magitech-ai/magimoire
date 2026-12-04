@@ -2,7 +2,7 @@
 
 Exhaustive reference for configuration keys, their shipped defaults, and where
 each is set. Source of truth: the mounted rows in
-[`profiles/base.yaml`](../src/magitech_harness/profiles/base.yaml) and each
+[`profiles/base.yaml`](../src/magimoire/profiles/base.yaml) and each
 service's config reader. This page is maintained by hand from source; the docs
 review checks it against the code. For the resolution mechanisms, see
 [configuration](subsystems/configuration.md). Guard rows are native unless

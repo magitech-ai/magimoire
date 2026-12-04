@@ -6,18 +6,18 @@ import json
 from pathlib import Path
 from typing import Any
 
-from magitech_harness.llm.message import (
+from magimoire.llm.message import (
     create_assistant_message,
     create_system_message,
     create_user_message,
 )
-from magitech_harness.session.events import KNOWN_SESSION_EVENT_TYPES
-from magitech_harness.session.format import (
+from magimoire.session.events import KNOWN_SESSION_EVENT_TYPES
+from magimoire.session.format import (
     SessionFormatArtifact,
     assert_released_v4_relationships,
     restore_released_v4_artifact,
 )
-from magitech_harness.session.persistence_jsonl import session_dir
+from magimoire.session.persistence_jsonl import session_dir
 
 
 def _row(t: str, seq: int, data: dict[str, Any], **extra: Any) -> dict[str, Any]:

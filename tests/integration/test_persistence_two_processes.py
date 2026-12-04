@@ -15,8 +15,8 @@ from typing import Any
 
 import pytest
 
-from magitech_harness.session.events import SessionEvent
-from magitech_harness.session.persistence_jsonl import (
+from magimoire.session.events import SessionEvent
+from magimoire.session.persistence_jsonl import (
     JsonlSessionPersistence,
     SessionAlreadyOwnedError,
 )

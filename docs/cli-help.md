@@ -1,7 +1,7 @@
 # CLI help
 
-Source of truth: `build_parser()` in `src/magitech_harness/cli.py`. The launcher
-is invoked as `mth` (also available as `magitech` and `magitech-harness` via the package entry points). This
+Source of truth: `build_parser()` in `src/magimoire/cli.py`. The launcher
+is invoked as `magi` (the only CLI entry point; no aliases). This
 page is maintained by hand from the parser; the docs review checks it against
 `build_parser()`.
 
@@ -9,7 +9,7 @@ page is maintained by hand from the parser; the docs review checks it against
 
 | Option | Meaning |
 |---|---|
-| `--version` | Print `mth <version>` and exit |
+| `--version` | Print `magi <version>` and exit |
 | `--storage DIR` | Directory for JSONL session logs (default `.sessions`) |
 | `--profile NAME\|PATH` | Named profile under `$MTH_HOME/profiles` or a YAML overlay path |
 | `--patch PATH` | Extra patch-list overlay applied after the profile (repeatable) |
@@ -24,7 +24,7 @@ then each `--patch` in argv order. A later overlay overrides an earlier row with
 the same id; a missing or malformed overlay file fails at boot. A bare profile
 name resolves to `$MTH_HOME/profiles/<name>/profile.yaml`, initialized from the
 shipped `base` or `headless` template on first use. The overlay flags precede
-the subcommand (for example `mth --patch p.yaml headless "task"`). See
+the subcommand (for example `magi --patch p.yaml headless "task"`). See
 [configuration](subsystems/configuration.md#bundle-and-profile-composition-overlay-chain)
 for the owned description; this is not the four-tier `ctx.layers` resolution.
 
@@ -35,13 +35,13 @@ row list; no components mount and no row orchestration runs.
 When no subcommand is given, the launcher starts the interactive REPL. With a
 subcommand, it runs that command and exits.
 
-## `mth repl`
+## `magi repl`
 
 Starts the interactive REPL shell. Each input line becomes a user turn; the loop
 streams assistant output and tool cards to the terminal. `SIGINT` cancels the
 current turn.
 
-## `mth headless [TASK]`
+## `magi headless [TASK]`
 
 Runs one task through the parity agent loop for non-interactive use. An omitted
 task or a lone `-` reads the prompt from stdin; a blank prompt fails before a
@@ -56,38 +56,38 @@ turn starts.
 `text`, `tool_call`, and `tool_result` events as the turn commits, and a final
 `final` event carrying the lossless answer and durable turn reason. Strings and
 keys are byte-bounded; the final answer is not truncated. Provider reasoning
-also goes to stderr under an `mth: reasoning:` heading in both output modes.
+also goes to stderr under an `magi: reasoning:` heading in both output modes.
 
-**[Python]** The brand prefix in diagnostics is `mth:` rather than `dsh:`, and
+**[Python]** The brand prefix in diagnostics is `magi:` rather than `dsh:`, and
 the working directory in the opening `session` event comes from the Python
 process cwd. The event vocabulary, field names, and bounds follow the pinned
 reference; see [PARITY.md](../../PARITY.md) row 103.
 
-## `mth session`
+## `magi session`
 
 Inspects and manages stored sessions.
 
-- `mth session list` — list all sessions.
-- `mth session show SESSION_ID` — show a session's events.
+- `magi session list` — list all sessions.
+- `magi session show SESSION_ID` — show a session's events.
 
-## `mth plugin --profile NAME ACTION [COMPONENT]`
+## `magi plugin --profile NAME ACTION [COMPONENT]`
 
 Edits the named profile's marketplace component list at
 `$MTH_HOME/profiles/<name>/components.yaml`. Actions are `list`, `add`, `remove`,
 and `show`.
 
 **[Python]** dsh forwards `plugin` to pnpm inside the profile directory;
-mth edits an explicit component-name list for the official `mth-components`
+magi edits an explicit component-name list for the official `mth-components`
 marketplace. This is a stack substitution: there is no pnpm profile dependency
 tree in a Python wheel. See [PARITY.md](../../PARITY.md) row 102.
 
-## `mth component`
+## `magi component`
 
 Inspects components.
 
-- `mth component list` — list installed/loaded components.
-- `mth component discover` — list components from installed packages.
-- `mth component install NAME` — print the profile row for a component.
+- `magi component list` — list installed/loaded components.
+- `magi component discover` — list components from installed packages.
+- `magi component install NAME` — print the profile row for a component.
 
 **[Python]** `dsh acp`, `dsh sdk`, `dsh sdk-minimal`, and `dsh web` are named
 profiles in the reference, not launcher subcommands. Their Python surfaces are
