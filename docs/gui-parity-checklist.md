@@ -16,9 +16,9 @@ The reach-for columns are human input. The Verdict column is evidence-backed by
 |---|---|---|---|---|---|---|---|
 | 1 | Sidebar navigation, Chat/Trajectory tabs, theme, session-panel toggles | `ui-sidebar`, `ui-conversation` | `nicegui_ai/mth/app.py`, `session_drawer.py` | DONE | `nicegui-ai/tests/test_mth_shell_parity.py`; counterfactually verified |  |  |
 | 2 | General/Model/Preset settings and shortcuts; extra dsh pages (shell, agent loop, subagent, web search, session log) | `ui-settings-*` | `magiplace/settings_modal.py`, `magiplace/shortcuts_modal.py` | DONE | `magiplace/tests/test_settings_shortcuts_host.py`; counterfactually verified |  |  |
-| 3 | Workspace files, directory picking, rich PDF/Office/image previews | `ui` file/document-preview panels | `nicegui_ai/mth/inspector_drawer.py`, `magitech_ui/shell_controller.py` | PARTIAL | `PARITY.md` row 163 crosswalk |  |  |
-| 4 | Jobs, subagents and agent-team controls | `ui-jobs`, `ui-subagent`, `ui-agent-team` | `magitech_ui/shell_controller.py`, `nicegui_ai/mth/composer.py` | PARTIAL | `PARITY.md` row 163 crosswalk |  |  |
-| 5 | Deliverables, feedback, workflow lifecycle, recommendations, session export | `ui-deliverables`, feedback, export | `magitech_ui/{shell_controller,inline_views}.py` | PARTIAL | `PARITY.md` row 163 crosswalk |  |  |
+| 3 | Workspace files, directory picking, rich PDF/Office/image previews | `ui` file/document-preview panels | `nicegui_ai/mth/inspector_drawer.py`, `magiplace/shell_controller.py` | DONE | `magiplace/tests/test_workspace_preview_host.py`, `nicegui-ai/tests/test_mth_binary_preview.py`; counterfactually verified |  |  |
+| 4 | Jobs, subagents and agent-team controls | `ui-jobs`, `ui-subagent`, `ui-agent-team` | `magiplace/shell_controller.py`, `nicegui_ai/mth/composer.py` | PARTIAL | `PARITY.md` row 163 crosswalk |  |  |
+| 5 | Deliverables, feedback, workflow lifecycle, recommendations, session export | `ui-deliverables`, feedback, export | `magiplace/{shell_controller,inline_views}.py` | PARTIAL | `PARITY.md` row 163 crosswalk |  |  |
 
 ### Ratified divergence (not a gap)
 
