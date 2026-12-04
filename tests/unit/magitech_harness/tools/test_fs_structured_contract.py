@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from animas import Context
+from animas import Context, EventMode
 
 from magitech_harness.agent.cancellation import AbortSignal
 from magitech_harness.fs import observation_policy
@@ -382,6 +382,7 @@ async def test_apply_patch_cancellation_and_unknown_outcomes(
     assert "re-read the affected files before retrying" in str(
         unknown["operations"][0]["message"]
     )
+    assert unknown["cancelled"] is True
     assert pres.patch_presentation_meta(unknown)["stopped"] is True
     monkeypatch.setattr(Path, "write_text", original)
 
@@ -457,3 +458,150 @@ async def test_patch_unexpected_errors_and_escalation_fields(
     patch_module.register_apply_patch(confined, tmp_path, controller)
     assert "sandbox_permissions" in registered[0]["parameters"]["properties"]
     assert "justification" in registered[0]["parameters"]["properties"]
+
+
+@pytest.mark.asyncio
+async def test_patch_dispatches_observation_intents(tmp_path: Path) -> None:
+    """An unread patch target is refused before any write; a prior read admits it."""
+    ctx = await _mounted(tmp_path, policy=True, patch=True)
+    tool = ctx.tools.get("apply_patch")
+    assert tool is not None
+    target = tmp_path / "unread.txt"
+    target.write_text("old\n", encoding="utf-8")
+    patch = _patch(
+        "*** Update File: unread.txt",
+        "@@",
+        "-old",
+        "+new",
+    )
+
+    with pytest.raises(Exception) as refused:
+        await tool["execute"]({"input": patch}, _exec({}, session=_Session()))
+    assert refused.value.code == "FS_NOT_OBSERVED"  # type: ignore[attr-defined]
+    assert target.read_text(encoding="utf-8") == "old\n"
+
+    session = _Session()
+    read = ctx.tools.get("read_file")
+    assert read is not None
+    await read["execute"]({"path": str(target)}, _exec({}, session=session))
+    value = await tool["execute"]({"input": patch}, _exec({}, session=session))
+    assert value["operations"][0]["status"] == "completed"
+    assert target.read_text(encoding="utf-8") == "new\n"
+
+
+@pytest.mark.asyncio
+async def test_patch_commit_hunk_line_is_pinned(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """A commit-phase hunk failure keeps its hunkLine in the canonical operation."""
+    ctx = await _mounted(tmp_path, patch=True)
+    tool = ctx.tools.get("apply_patch")
+    assert tool is not None
+    target = tmp_path / "racy.txt"
+    target.write_text("old\n", encoding="utf-8")
+    original = patch_module.apply_hunks
+    calls = 0
+
+    def shifting(before: str, hunks: Any) -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            return {
+                "ok": False,
+                "failure": {
+                    "hunkLineNumber": 7,
+                    "stage": "oldLines",
+                    "searchStart": 0,
+                    "pattern": ["old"],
+                },
+            }
+        return original(before, hunks)
+
+    monkeypatch.setattr(patch_module, "apply_hunks", shifting)
+    value = await tool["execute"](
+        {
+            "input": _patch(
+                "*** Add File: first.txt",
+                "+ok",
+                "*** Update File: racy.txt",
+                "@@",
+                "-old",
+                "+new",
+            )
+        },
+        _exec({}),
+    )
+    assert [item["status"] for item in value["operations"]] == [
+        "completed",
+        "failed",
+    ]
+    assert value["operations"][1]["hunkLine"] == 7
+    assert "hunk no longer matches" in value["operations"][1]["message"]
+
+
+@pytest.mark.asyncio
+async def test_patch_intent_guards_cover_create_and_stale(tmp_path: Path) -> None:
+    """Write and edit intents refuse an existing target and a stale version."""
+    ctx = await _mounted(tmp_path, patch=True)
+    tool = ctx.tools.get("apply_patch")
+    assert tool is not None
+    existing = tmp_path / "existing.txt"
+    existing.write_text("a\n", encoding="utf-8")
+
+    async def create_only(_target: Any, _actor: Any, _next_fn: Any) -> dict[str, str]:
+        return {"kind": "createIfAbsent"}
+
+    ctx.on("fs/write-intent", create_only, mode=EventMode.WATERFALL)
+    with pytest.raises(Exception) as refused:
+        await tool["execute"](
+            {"input": _patch("*** Add File: existing.txt", "+x")}, _exec({})
+        )
+    assert refused.value.code == "FS_NOT_OBSERVED"  # type: ignore[attr-defined]
+    assert existing.read_text(encoding="utf-8") == "a\n"
+
+    other = await _mounted(tmp_path, patch=True)
+    other_tool = other.tools.get("apply_patch")
+    assert other_tool is not None
+    target = tmp_path / "stale.txt"
+    target.write_text("old\n", encoding="utf-8")
+
+    async def stale(_target: Any, _actor: Any, _next_fn: Any) -> dict[str, str]:
+        return {"version": "not-the-current-version"}
+
+    other.on("fs/edit-intent", stale, mode=EventMode.WATERFALL)
+    with pytest.raises(Exception) as stale_refusal:
+        await other_tool["execute"](
+            {"input": _patch("*** Update File: stale.txt", "@@", "-old", "+new")},
+            _exec({}),
+        )
+    assert stale_refusal.value.code == "FS_STALE_VERSION"  # type: ignore[attr-defined]
+    assert target.read_text(encoding="utf-8") == "old\n"
+
+
+@pytest.mark.asyncio
+async def test_patch_reused_destination_skips_intent(tmp_path: Path) -> None:
+    """A destination written earlier in the same patch inherits its touched state."""
+    ctx = await _mounted(tmp_path, patch=True)
+    tool = ctx.tools.get("apply_patch")
+    assert tool is not None
+    (tmp_path / "src.txt").write_text("x\n", encoding="utf-8")
+    value = await tool["execute"](
+        {
+            "input": _patch(
+                "*** Add File: dest.txt",
+                "+first",
+                "*** Update File: src.txt",
+                "*** Move to: dest.txt",
+                "@@",
+                "-x",
+                "+y",
+            )
+        },
+        _exec({}),
+    )
+    assert [item["status"] for item in value["operations"]] == [
+        "completed",
+        "completed",
+    ]
+    assert (tmp_path / "dest.txt").read_text(encoding="utf-8") == "y\n"
+    assert not (tmp_path / "src.txt").exists()

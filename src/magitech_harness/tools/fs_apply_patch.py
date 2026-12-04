@@ -24,6 +24,7 @@ from magitech_harness.fs.patch import (
     apply_hunks,
     parse_patch,
 )
+from magitech_harness.fs.types import FsError
 from magitech_harness.tools import fs_observations as observations
 from magitech_harness.tools import fs_presentation as presentation
 from magitech_harness.tools.fs import _tool_path_denied
@@ -138,6 +139,42 @@ def _publish(state: _State, content: str | None) -> None:
     state["exists"] = content is not None
     state["is_file"] = content is not None
     state["content"] = content
+    state["touched"] = True
+
+
+async def _guard_intent(
+    ctx: Context | None,
+    exec_view: Any,
+    display_path: str,
+    event: str,
+    exists: bool,
+) -> None:
+    """Dispatch one mutation intent; an unread or stale target refuses the patch.
+
+    Mirrors dsh's ``sourceIntent`` / ``destinationIntent``: the waterfall may
+    reject with ``FS_NOT_OBSERVED``/``FS_NOT_FOUND``, and its version basis is
+    checked against the present target before any write.
+    """
+    try:
+        intent = await observations.resolve_intent(ctx, event, display_path, exec_view)
+    except FsError as error:
+        raise _PatchFailure(error.message, error.code) from error
+    if not isinstance(intent, Mapping):
+        return
+    if event == "fs/write-intent" and intent.get("kind") == "createIfAbsent" and exists:
+        raise _PatchFailure(
+            f'cannot overwrite existing "{display_path}" without reading it first',
+            "FS_NOT_OBSERVED",
+        )
+    if (
+        "version" in intent
+        and exists
+        and observations.file_version(display_path) != intent.get("version")
+    ):
+        raise _PatchFailure(
+            f'cannot modify "{display_path}": file changed since it was read',
+            "FS_STALE_VERSION",
+        )
 
 
 def _preview(pattern: str) -> str:
@@ -298,6 +335,24 @@ async def build_patch_report(
                     "PATCH_SYMLINK_SOURCE",
                 )
             source_state = _state_of(states, source)
+            source_display = observations.canonical_path(str(source), workspace_root)
+            source_touched = source_state.get("touched", False)
+            destination_display = source_display
+            destination_touched = False
+            if not source_touched:
+                if kind == "add":
+                    await _guard_intent(
+                        ctx,
+                        exec_view,
+                        source_display,
+                        "fs/write-intent",
+                        source_state["exists"],
+                    )
+                else:
+                    event = "fs/delete-intent" if kind == "delete" else "fs/edit-intent"
+                    await _guard_intent(
+                        ctx, exec_view, source_display, event, source_state["exists"]
+                    )
             if kind == "add":
                 if source_state["exists"] and not source_state["is_file"]:
                     raise _PatchFailure(
@@ -351,6 +406,18 @@ async def build_patch_report(
                     target = source
                 else:
                     destination_state = _state_of(states, destination)
+                    destination_display = observations.canonical_path(
+                        str(destination), workspace_root
+                    )
+                    destination_touched = destination_state.get("touched", False)
+                    if not destination_touched:
+                        await _guard_intent(
+                            ctx,
+                            exec_view,
+                            destination_display,
+                            "fs/write-intent",
+                            destination_state["exists"],
+                        )
                     if destination_state["exists"] and not destination_state["is_file"]:
                         raise _PatchFailure(
                             f'cannot move "{move_to}": not a regular file',
@@ -370,6 +437,11 @@ async def build_patch_report(
                     "canonical_path": observations.canonical_path(
                         str(target), workspace_root
                     ),
+                    "destination_path": destination,
+                    "source_display": source_display,
+                    "source_touched": source_touched,
+                    "destination_display": destination_display,
+                    "destination_touched": destination_touched,
                 }
             )
         except _PatchFailure as error:
@@ -392,6 +464,37 @@ async def build_patch_report(
 
     async def commit(plan: _Plan) -> None:
         target = plan["target"]
+        # Re-resolve intents at commit: a read between preflight and commit can
+        # only make a guarded mutation safer, while a concurrent write can make
+        # it stale. Touched targets inherit the plan's in-patch effect.
+        if not plan["source_touched"]:
+            if plan["kind"] == "add":
+                await _guard_intent(
+                    ctx,
+                    exec_view,
+                    plan["source_display"],
+                    "fs/write-intent",
+                    target.exists(),
+                )
+            else:
+                event = (
+                    "fs/delete-intent" if plan["kind"] == "delete" else "fs/edit-intent"
+                )
+                await _guard_intent(
+                    ctx,
+                    exec_view,
+                    plan["source_display"],
+                    event,
+                    plan["source"].exists(),
+                )
+        if plan["kind"] == "move" and not plan["destination_touched"]:
+            await _guard_intent(
+                ctx,
+                exec_view,
+                plan["destination_display"],
+                "fs/write-intent",
+                plan["destination_path"].exists(),
+            )
         if plan["kind"] == "delete":
             await asyncio.to_thread(target.unlink)
             observed.append(
@@ -447,6 +550,12 @@ async def build_patch_report(
                 raise _PartialMove(str(error)) from error
 
     cancelled = False
+
+    def mark_cancelled() -> None:
+        nonlocal cancelled
+        if signal is not None and signal.is_aborted:
+            cancelled = True
+
     for index, plan in enumerate(plans):
         if signal is not None and signal.is_aborted:
             cancelled = True
@@ -461,6 +570,7 @@ async def build_patch_report(
                 "code": "FS_IO_ERROR",
                 "message": f'cannot {plan["kind"]} "{plan["path"]}": {error}',
             }
+            mark_cancelled()
             break
         except _PatchFailure as error:
             uncertain = error.code == "FS_ABORTED" or (
@@ -479,6 +589,7 @@ async def build_patch_report(
             }
             if error.hunk_line is not None:
                 outcomes[index]["hunkLine"] = error.hunk_line
+            mark_cancelled()
             break
         except _PartialMove as error:
             outcomes[index] = {
@@ -495,6 +606,7 @@ async def build_patch_report(
                     }
                 ],
             }
+            mark_cancelled()
             break
         after_text = await asyncio.to_thread(_existing_snapshot, plan["target"])
         outcomes[index] = {
