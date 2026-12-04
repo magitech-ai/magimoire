@@ -27,6 +27,7 @@ from magimoire.llm.conduit.config import resolve_profiles
 from magimoire.llm.message import create_user_message
 from magimoire.profiles.launcher import upsert_profile_row
 from magimoire.session.events import EventType
+from magimoire.subagent.service import ROOT_AGENT_NAME
 
 DEFAULT_WORKSPACE_MAX_BYTES = 1_048_576
 
@@ -227,6 +228,9 @@ class RemoteControllers:
             "job/get": self.job_get,
             "job/read": self.job_read,
             "job/kill": self.job_kill,
+            "subagent/list": self.subagent_list,
+            "team/task/list": self.team_task_list,
+            "team/setEnabled": self.team_set_enabled,
             "settings/get": self.settings_get,
             "settings/set": self.settings_set,
             "terminal/open": self.terminal_open,
@@ -854,6 +858,50 @@ class RemoteControllers:
         job_id = _require_string(params, "jobId")
         self._jobs().kill(job_id)
         return {"jobId": job_id, "killed": True}
+
+    async def subagent_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Expose the live subagent tree to the UI's subagent panel."""
+        self._require_owner(params)
+        service = self.ctx.get("subagents", None, strict=False)
+        if service is None:
+            return {"subagents": [], "available": False}
+        rows = await service.list_descendants(ROOT_AGENT_NAME)
+        return {"subagents": rows, "available": True}
+
+    async def team_task_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        """List the shared task board for one live session agent."""
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        team = self.ctx.get("agentTeams", None, strict=False)
+        handle = self._agents.get(session_id)
+        if team is None or handle is None:
+            return {"sessionId": session_id, "tasks": [], "available": False}
+        return {
+            "sessionId": session_id,
+            "tasks": team.list_tasks(handle["agent"]),
+            "available": True,
+        }
+
+    async def team_set_enabled(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Toggle the composer's Agent Teamwork switch through the host."""
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        enabled = params.get("enabled")
+        if not isinstance(enabled, bool):
+            raise TypeError("enabled must be a boolean")
+        team = self.ctx.get("agentTeams", None, strict=False)
+        handle = self._agents.get(session_id)
+        if team is None or handle is None:
+            return {
+                "sessionId": session_id,
+                "enabled": False,
+                "available": False,
+            }
+        if enabled:
+            team.enable(handle["agent"])
+        else:
+            team.disable(handle["agent"])
+        return {"sessionId": session_id, "enabled": enabled, "available": True}
 
     # llm model-catalog seam
     def _llm_service(self) -> Any:
