@@ -87,7 +87,7 @@ class ProviderProfile(BaseModel):
         return data
 
 
-class PiAiConfig(BaseModel):
+class ConduitConfig(BaseModel):
     """Top-level pi-ai provider component configuration."""
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
@@ -171,14 +171,14 @@ class ResolvedProfile:
         return assert_usable_api_key(raw, "pi-ai", env_name)
 
 
-def parse_config(config: Any) -> PiAiConfig:
-    """Parse component configuration into a PiAiConfig."""
+def parse_config(config: Any) -> ConduitConfig:
+    """Parse component configuration into a ConduitConfig."""
     if config is None:
-        return PiAiConfig()
-    if isinstance(config, PiAiConfig):
+        return ConduitConfig()
+    if isinstance(config, ConduitConfig):
         return config
     if isinstance(config, Mapping):
-        return PiAiConfig.model_validate(dict(config))
+        return ConduitConfig.model_validate(dict(config))
     raise TypeError("pi-ai provider configuration must be a mapping")
 
 

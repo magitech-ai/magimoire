@@ -1,7 +1,7 @@
 # CLI help
 
 Source of truth: `build_parser()` in `src/magimoire/cli.py`. The launcher
-is invoked as `magi` (also available as `magitech` and `magimoire` via the package entry points). This
+is invoked as `magi` (the only CLI entry point; no aliases). This
 page is maintained by hand from the parser; the docs review checks it against
 `build_parser()`.
 

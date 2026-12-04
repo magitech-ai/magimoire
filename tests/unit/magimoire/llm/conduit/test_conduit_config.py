@@ -10,7 +10,7 @@ from magimoire.llm.conduit.config import (
     DEFAULT_MAX_REQUEST_IMAGE_BYTES,
     DEFAULT_MAX_REQUEST_IMAGES,
     DEFAULT_STREAM_IDLE_TIMEOUT_MS,
-    PiAiConfig,
+    ConduitConfig,
     ProviderProfile,
     ResolvedProfile,
     parse_config,
@@ -62,7 +62,7 @@ def test_parse_config_accepts_the_supported_shapes() -> None:
     """Verifies component configuration parses from every accepted shape."""
     assert parse_config(None).providers == {}
     assert parse_config({"providers": {}}).providers == {}
-    parsed = PiAiConfig()
+    parsed = ConduitConfig()
     assert parse_config(parsed) is parsed
     with pytest.raises(TypeError):
         parse_config(["providers"])
