@@ -280,6 +280,11 @@ class RemoteControllers:
             "agentPreset/catalog": self.agent_preset_catalog,
             "agentPreset/select": self.agent_preset_select,
             "agentPreset/current": self.agent_preset_current,
+            "account/status": self.account_status,
+            "account/authorizeUrl": self.account_authorize_url,
+            "account/complete": self.account_complete,
+            "account/refresh": self.account_refresh,
+            "account/signOut": self.account_sign_out,
         }
 
     @staticmethod
@@ -1007,6 +1012,7 @@ class RemoteControllers:
             "jobs": self.ctx.get("jobs", None, strict=False) is not None,
             "terminal": self.ctx.get("terminal", None, strict=False) is not None,
             "mcpAccounts": self.ctx.get("mcpManager", None, strict=False) is not None,
+            "account": self.ctx.get("oidcAccount", None, strict=False) is not None,
             "pluginManager": self.ctx.get("pluginManager", None, strict=False)
             is not None,
             "modelsConfigured": models_configured,
@@ -1494,6 +1500,57 @@ class RemoteControllers:
         )
         payload = result.to_dict()
         return dict(payload) if isinstance(payload, dict) else {"recorded": False}
+
+    def _oidc_account(self) -> Any:
+        """Return the opt-in identity provider or fail closed when unmounted."""
+        service = self.ctx.get("oidcAccount", None, strict=False)
+        if service is None:
+            raise RuntimeError("identity provider is not configured")
+        return service
+
+    async def account_status(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Describe the mounted provider and the redacted account projection."""
+        self._require_owner(params)
+        service = self.ctx.get("oidcAccount", None, strict=False)
+        view = service.view() if service is not None else None
+        return {
+            "configured": service is not None,
+            "signedIn": isinstance(view, dict),
+            "account": dict(view) if isinstance(view, dict) else None,
+        }
+
+    async def account_authorize_url(self, params: dict[str, Any]) -> dict[str, str]:
+        """Begin a PKCE sign-in by returning the issuer's authorize URL."""
+        self._require_owner(params)
+        state = params.get("state")
+        if not isinstance(state, str) or not state:
+            raise ValueError("state must be a string")
+        url = self._oidc_account().authorization_url(state)
+        return {"url": str(url)}
+
+    async def account_complete(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Finish a sign-in with the one-time code bound to ``state``."""
+        self._require_owner(params)
+        state = params.get("state")
+        if not isinstance(state, str) or not state:
+            raise ValueError("state must be a string")
+        code = params.get("code")
+        if not isinstance(code, str) or not code:
+            raise ValueError("code must be a string")
+        view = self._oidc_account().complete(state, code)
+        return {"account": dict(view) if isinstance(view, dict) else {}}
+
+    async def account_refresh(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Refresh the durable account credential in place."""
+        self._require_owner(params)
+        view = self._oidc_account().refresh()
+        return {"account": dict(view) if isinstance(view, dict) else {}}
+
+    async def account_sign_out(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Drop the durable account record without leaking its contents."""
+        self._require_owner(params)
+        self._oidc_account().sign_out()
+        return {"signedIn": False}
 
     # native file actions (dsh present.open / present.host parity)
     async def present_host(self, params: dict[str, Any]) -> dict[str, Any]:
