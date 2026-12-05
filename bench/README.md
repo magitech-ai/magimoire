@@ -57,16 +57,16 @@ a new `--json` run against these within the same environment.
 
 | workload | median | unit | ~rate |
 |---|---|---|---|
-| `turn-latency/one-turn` | 3.145 | ms/turn | ~318 turns/s |
-| `token-throughput/estimate-message` | 33.234 | ms / 20k estimates | ~602k estimates/s |
-| `session-replay/cold-load` | 10.838 | ms/session (~245 events) | ~92 sessions/s |
-| `projection-fold/surface` | 0.442 | ms/fold (~245 events) | ~2,261 folds/s |
+| `turn-latency/one-turn` | 16.257 | ms/turn | ~61.5 turns/s |
+| `token-throughput/estimate-message` | 52.018 | ms / 20k estimates | ~384k estimates/s |
+| `session-replay/cold-load` | 17.902 | ms/session (~245 events) | ~55.9 sessions/s |
+| `projection-fold/surface` | 0.541 | ms/fold (~245 events) | ~1,849 folds/s |
 
 ### Environment
 
-- Command: `uv run -m bench` (repeat=7, warmup=2)
-- Python 3.14.9, Linux (x86_64, 8 logical CPUs), uv-managed virtualenv
-- Commit: the C5 benchmark-suite merge on `main`
+- Command: `uv run -m bench --json` (repeat=7, warmup=2); raw samples in [`docs/conformance/bench-2026-12-05.json`](../docs/conformance/bench-2026-12-05.json)
+- Python 3.12.15, Linux x86_64 (`Linux-7.2.15-4-omarchy-x86_64-with-glibc2.44`), uv-managed virtualenv
+- Commit: `2d50b43` on `main` (post-D-044 renamed stack)
 
 The baseline was captured on the machine above. Because the suite applies no
 machine-profile scaling, record a fresh baseline when moving to different
