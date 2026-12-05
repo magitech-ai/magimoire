@@ -275,7 +275,7 @@ until it has a Python implementation and a behavioral-equivalence probe.
 | 160 | PTC workflow background and caps | `packages/workflow/tool-workflow/src/`, `workflow-ptc/src/` | magimoire | `src/magimoire/ptc/workflow.py`, `runtime.py` | DONE | `run_in_background` registers an owned job with holder hooks, a distinct runId and cancellation that settles the job; `maxItemsPerCall` and `syncTimeoutMs` are configurable and forwarded to the worker. Probe: `tests/unit/magimoire/ptc/test_workflow.py` |
 | 161 | PTC `run_code` executor | `packages/core/tool-executor-ptc/src/` | magimoire | `src/magimoire/ptc/run_code.py` | DONE | Row 96 is mounted as an opt-in tool row; the generated TS SDK, nested-call cap and dispatch-event pairing are ported. Probe: `tests/unit/magimoire/ptc/test_run_code.py` |
 | 162 | Remote filesystem-observation change feed | `packages/api/workspace-files/src/changes.ts` | magimoire | `src/magimoire/remote/controllers.py` | DONE | Path-keyed `ctx.fs.watch` observation confined to the session workspace, with sequenced present(version)/absent frames, locked get-or-create, post-close append guard and teardown on session close. Probes: real-watcher and fake-watcher cases in `test_advanced_controllers.py` |
-| 163 | Web/Desktop GUI interaction parity | `packages/bundle/web-app/cordis.patch.yml`; `packages/client/ui-*/src/client/` | nicegui-ai, magiplace | `nicegui-ai/src/nicegui_ai/mth/`; `magiplace/src/magiplace/` | PARTIAL | Interaction crosswalk below. Row 121 remains DONE for the frontend entry/page tree. Every former MISSING sub-row is now host-backed (approvals/questions, plan review, file upload, plugin management, automations, goal routing). The shell navigation/theme/session-panel, settings/shortcuts, workspace files/previews and jobs/subagents/agent-team sub-rows are DONE with executable probes; one sub-row remains PARTIAL: deliverables/feedback/workflow/recommendations/export. |
+| 163 | Web/Desktop GUI interaction parity | `packages/bundle/web-app/cordis.patch.yml`; `packages/client/ui-*/src/client/` | nicegui-ai, magiplace | `nicegui-ai/src/nicegui_ai/mth/`; `magiplace/src/magiplace/` | DONE | Interaction crosswalk below. Row 121 remains DONE for the frontend entry/page tree. All crosswalk sub-rows are DONE with executable probes: shell navigation/theme/session-panel, settings/shortcuts, workspace files/previews, jobs/subagents/agent-team, and deliverables/feedback/workflow/recommendations/export. Recommendations are host-derived from live capability flags and rendered in the Session Panel. |
 
 ### GUI interaction crosswalk (DSH pin `4b399c39a6d1479cd84ca591b4d7c88e24d38a96`)
 
@@ -301,7 +301,7 @@ browser, and document-preview panels. Status is behavioral, not visual:
 | Workspace files, file actions, document preview, and directory picking | DONE | The Inspector file tree lists through `workspace.list`, opens through `workspace.read`, and native open is host-backed via `present/open` (durable deliverable coordinates `sessionId` + `seq` + `index`, symlink and workspace-confinement checks); `present/host` reports host availability. Markdown and bounded Source previews work. A bounded `workspace/readBinary` host method returns base64 + classified MIME (1 MiB cap); `MthDiffPreview` renders images and PDFs and shows an honest unsupported-format card for Office documents rather than inventing a renderer. The header directory picker verifies the chosen path with `workspace.stat` and persists it through `settings.set("ui.workspaceRoot")`. Probes: `tests/unit/magimoire/remote/test_controllers.py::test_workspace_methods`, `magiplace/tests/test_workspace_preview_host.py`, `nicegui-ai/tests/test_mth_binary_preview.py`; counterfactually verified by disabling binary dispatch and the directory-type guard. Desktop reveal stays a host action through `present/open`; no local filesystem is read by the UI. |
 | Terminal and browser panels | DONE | The terminal polls the host `terminal.read` once per second for incremental screen output with a reconnect fallback. The Browser panel follows dsh's pinned `ui-sidebar-browser` design: it is a **client-side** tab (dsh registers no browser remote/RPC method), gated by the host capability flag consumed from `host.capabilities` (Desktop carrier or a mounted browser service; Web defaults off). The URL guard mirrors `parseBrowserAddress` (16 KiB cap, HTTPS for bare hosts, HTTP(S) only, no credentials, app origin blocked), history is bounded at 100 with revision-tagged loads and back/forward/reload, and the iframe renders an HTML-escaped src with a fixed sandbox (`allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox`, no top-navigation/downloads/modals) plus `no-referrer`. `appOrigin` is published by `host/capabilities` from `MTH_WEB_URL`. Probes: nicegui-ai `tests/test_browser_{url,navigation,panel}.py`, magiplace `tests/test_browser_capability.py`, harness `test_controllers.py` (appOrigin). Counterfactually verified by mutating the app-origin guard, the tab capability gate, and the host flag. |
 | Jobs, subagents, and agent-team controls | DONE | Job list/kill are host-backed with manual refresh. Owner-gated host methods `subagent/list`, `team/task/list` and `team/setEnabled` expose the mounted `SubagentService` and `TeamService` to the UI; startup and refreshes hydrate the Session Panel from those snapshots, and the composer's Agent Teamwork switch settles through the host and reverts on failure or unavailability. Probes: `tests/unit/magimoire/remote/test_team_subagent_controllers.py`, `magiplace/tests/test_team_controls_host.py`, `nicegui-ai/tests/test_mth_team_controls.py`; counterfactually verified by breaking the teamwork wire method and the subagent snapshot application. |
-| Deliverables, feedback, workflow lifecycle, recommendations, and session export | PARTIAL | Durable `deliverables/presented` events fold into timeline cards with host coordinates; `feedback/record` routes UI ratings through `ctx.sessionFeedback` into durable `feedback/record` events; workflow runs are host-listed and cancellable; `/export` downloads bounded NDJSON. Recommendations have no host flow. Probes: `test_deliverables_workflow_export.py`, `test_feedback_controller.py`, `test_native_file_actions_and_feedback.py`, `test_export_command.py`; counterfactually verified for the owner guard, deliverables trigger, `/export` handler and feedback route. |
+| Deliverables, feedback, workflow lifecycle, recommendations, and session export | DONE | Durable `deliverables/presented` events fold into timeline cards with host coordinates; `feedback/record` routes UI ratings through `ctx.sessionFeedback` into durable `feedback/record` events; workflow runs are host-listed and cancellable; `/export` downloads bounded NDJSON. Recommendations are derived by the owner-gated `recommendations/list` host method from live capability flags, hydrated by the host contract and rendered in the Session Panel. Probes: `test_deliverables_workflow_export.py`, `test_feedback_controller.py`, `test_native_file_actions_and_feedback.py`, `test_export_command.py`, `tests/unit/magimoire/remote/test_recommendations.py`, `magiplace/tests/test_recommendations_host.py`, `nicegui-ai/tests/test_mth_recommendations.py`; counterfactually verified for owner guard, capabilities, contract mapping, rendering and `/export` handler. |
 | MCP account actions and Liveshare | DONE | The connected account and Liveshare flows use their mounted services and existing lifecycle probes; they are not the source of the GUI parity verdict. |
 
 The main evidence is `magiplace/src/magiplace/shell_controller.py`,
@@ -341,10 +341,12 @@ Rows 52 and 26 have been re-probed against pinned fixtures and their listed gaps
 marketplace phase with behavioral-equivalence probes against the pinned web provider and generator
 fixtures (request bodies, headers, response projections, credential ordering, diagnostics, index
 validation and CLI behavior). Rows 9–12 are DONE as capability equivalents under ADR 0027. The GUI
-crosswalk at row 163 records in-scope interaction gaps; row 163 is PARTIAL (its former
-MISSING sub-rows are closed and host-backed; three crosswalk sub-rows remain PARTIAL after the
-shell navigation/theme/session-panel sub-row closed with counterfactually verified probes in
-`nicegui-ai/tests/test_mth_shell_parity.py`), and row 124 is DONE. The Liveshare bundle and protocol (rows 128–129) are DONE: the relay, owner and viewer surfaces landed in
+crosswalk at row 163 is DONE: all former MISSING sub-rows are closed and host-backed with
+counterfactually verified probes in `nicegui-ai/tests/test_mth_shell_parity.py`,
+`magiplace/tests/test_settings_shortcuts_host.py`, `magiplace/tests/test_workspace_preview_host.py`,
+`nicegui-ai/tests/test_mth_binary_preview.py`, `magiplace/tests/test_team_controls_host.py`,
+`tests/unit/magimoire/remote/test_team_subagent_controllers.py`, and the recommendations probes
+listed in the crosswalk; row 124 is DONE. The Liveshare bundle and protocol (rows 128–129) are DONE: the relay, owner and viewer surfaces landed in
 the post-parity marketplace phase with behavioral-equivalence probes and a browser-driven live-turn
 smoke test. Deferred rows are PARTIAL with a named acceptor and phase in the table below.
 
@@ -407,19 +409,16 @@ registrations remain.
 - Phase 0 covers the 101 base-bundle rows; Phase 1 adds application and non-base rows. The tool
   inventory records model-facing names and the GUI crosswalk records interaction sub-rows separately.
   Recounted 2026-12-04 from the `Verdict` column (the prior 185 DONE / 4 PARTIAL tally was stale):
-  196 DONE, 8 PARTIAL, 0 MISSING, 0 DIVERGED, 2 OUT OF SCOPE across all 206 ledger rows. The 8
-  PARTIAL rows are 5 Phase 0 DeepSeek-coupled rows (6, 8, 17, 40, 101), 2 Phase 1 rows (130 Notion
-  connector, 163 Web/Desktop GUI interaction parity), and 1 GUI crosswalk sub-row nested under 163
-  (shell navigation/theme/session-panel, settings/shortcuts, workspace files/previews and
-  jobs/subagents/agent-team controls are closed;
-  deliverables/feedback/workflow/recommendations/export remains). Row 26 and row 52 keep the notes
+  198 DONE, 6 PARTIAL, 0 MISSING, 0 DIVERGED, 2 OUT OF SCOPE across all 206 ledger rows. The 6
+  PARTIAL rows are 5 Phase 0 DeepSeek-coupled rows (6, 8, 17, 40, 101) and 1 Phase 1 row (130 Notion
+  connector). All GUI crosswalk sub-rows under 163 are closed. Row 26 and row 52 keep the notes
   reconciled in #166; neither row was touched in this increment.
 - Phase 0: rows 9–12 are capability-equivalent DONE under ADR 0027; rows 76–78, 89, 90 and 96 are DONE with probes; the remaining marketplace-phase DeepSeek rows are PARTIAL with a named acceptor.
 - Phase 1: rows 102–123, 125–127 and the host-backed crosswalk sub-rows are DONE with executable probes
   (launcher, headless, SDK wire/server/client/bundles/runtime, controllers, ACP, PTC/workflow,
   Web/Desktop, SDK/remote/ACP/PTC fidelity, browser, pin/rename/archive, file browsing, native
   file actions, feedback, agent presets); row 124 is DONE (host-backed plugin page) and row 163 is
-  PARTIAL with the recorded crosswalk gaps (no MISSING rows remain); rows 128–129 and row 131 are
+  DONE with all crosswalk sub-rows closed (no MISSING rows remain); rows 128–129 and row 131 are
   DONE in the marketplace phase, row 130 (Notion connector) is PARTIAL with a named acceptor, and
   rows 132–133 are explicit exclusions.
 - Tier 1 model-facing tools: every in-scope name is DONE with a probe, including `run_code` (row 161).
