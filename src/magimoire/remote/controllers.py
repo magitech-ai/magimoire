@@ -247,6 +247,7 @@ class RemoteControllers:
             "subagent/list": self.subagent_list,
             "team/task/list": self.team_task_list,
             "team/setEnabled": self.team_set_enabled,
+            "recommendations/list": self.recommendations_list,
             "settings/get": self.settings_get,
             "settings/set": self.settings_set,
             "terminal/open": self.terminal_open,
@@ -940,6 +941,40 @@ class RemoteControllers:
         else:
             team.disable(handle["agent"])
         return {"sessionId": session_id, "enabled": enabled, "available": True}
+
+    async def recommendations_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Derive UI recommendations from live capability flags, never from guesses."""
+        self._require_owner(params)
+        capabilities = await self.host_capabilities({})
+        items: list[dict[str, str]] = []
+        if not capabilities.get("modelsConfigured"):
+            items.append(
+                {
+                    "id": "configure-model",
+                    "title": "Configure a model provider",
+                    "reason": "No model route is available yet.",
+                    "action": "settings",
+                }
+            )
+        if capabilities.get("pluginManager"):
+            items.append(
+                {
+                    "id": "add-plugin",
+                    "title": "Add a plugin",
+                    "reason": "The plugin manager is mounted.",
+                    "action": "plugins",
+                }
+            )
+        if capabilities.get("automations"):
+            items.append(
+                {
+                    "id": "create-automation",
+                    "title": "Create an automation task",
+                    "reason": "The schedule service is mounted.",
+                    "action": "automations",
+                }
+            )
+        return {"recommendations": items}
 
     # llm model-catalog seam
     def _llm_service(self) -> Any:
