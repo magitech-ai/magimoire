@@ -1646,7 +1646,10 @@ class RemoteControllers:
         state = params.get("state")
         if not isinstance(state, str) or not state:
             raise ValueError("state must be a string")
-        url = self._oidc_account().authorization_url(state)
+        remember = params.get("remember", True)
+        if not isinstance(remember, bool):
+            raise TypeError("remember must be a bool")
+        url = self._oidc_account().authorization_url(state, remember)
         return {"url": str(url)}
 
     async def account_complete(self, params: dict[str, Any]) -> dict[str, Any]:
