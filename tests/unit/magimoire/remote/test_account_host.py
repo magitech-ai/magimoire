@@ -24,8 +24,8 @@ class _Account:
         self.calls.append(("view", None))
         return dict(self.view_result) if self.view_result is not None else None
 
-    def authorization_url(self, state: str) -> str:
-        self.calls.append(("authorization_url", state))
+    def authorization_url(self, state: str, remember: bool = True) -> str:
+        self.calls.append(("authorization_url", (state, remember)))
         return f"https://issuer.example/authorize?state={state}"
 
     def complete(self, state: str, code: str) -> dict[str, Any]:
@@ -81,7 +81,9 @@ async def test_status_without_provider_fails_closed(ctx: Any) -> None:
 async def test_authorize_complete_refresh_and_sign_out(ctx: Any) -> None:
     account = _Account()
     controllers = await _controllers(ctx, account)
-    url = await controllers.call("account/authorizeUrl", {**OWNER, "state": "s1"})
+    url = await controllers.call(
+        "account/authorizeUrl", {**OWNER, "state": "s1", "remember": False}
+    )
     assert url == {"url": "https://issuer.example/authorize?state=s1"}
     assert await controllers.call(
         "account/complete", {**OWNER, "state": "s1", "code": "c1"}
@@ -133,3 +135,15 @@ async def test_capability_flag_tracks_mounted_provider(ctx: Any) -> None:
     assert (await controllers.call("host/capabilities", OWNER))["account"] is False
     controllers = await _controllers(ctx, _Account())
     assert (await controllers.call("host/capabilities", OWNER))["account"] is True
+
+
+@pytest.mark.asyncio
+async def test_authorize_url_defaults_to_remember_and_validates(ctx: Any) -> None:
+    account = _Account()
+    controllers = await _controllers(ctx, account)
+    await controllers.call("account/authorizeUrl", {**OWNER, "state": "s2"})
+    assert ("authorization_url", ("s2", True)) in account.calls
+    with pytest.raises(TypeError, match="remember must be a bool"):
+        await controllers.call(
+            "account/authorizeUrl", {**OWNER, "state": "s3", "remember": "yes"}
+        )
