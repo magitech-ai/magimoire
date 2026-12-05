@@ -23,9 +23,10 @@ against pinned reference fixtures. Divergence starts only when that gate passes.
   an agent speaking for Malcom. A deferred row stays on the map and counts against full parity until closed.
 - **DIVERGED** — a ratified decision is not met; DIVERGED in-scope fails the gate until fixed or accepted.
 - **MISSING** — in-scope capability absent. Fails the gate until implemented and probed.
-- **OUT OF SCOPE** — reserved for explicit user exclusions under ADR 0025: the five non-Notion
-  connectors, the Windows ACL backend, Electron-specific packaging, the desktop release publisher,
-  and unselected experimental bundles. Each names its acceptor. Nothing is silently dropped.
+- **OUT OF SCOPE** — reserved for explicit user exclusions under ADR 0025 and D-046: all dsh
+  connectors (Composio is the connector strategy), the Windows ACL backend, Electron-specific
+  packaging, the desktop release publisher, and unselected experimental bundles. Each names its
+  acceptor. Nothing is silently dropped.
 
 ## Repository ownership rule (mechanical)
 
@@ -242,7 +243,7 @@ until it has a Python implementation and a behavioral-equivalence probe.
 | 127 | Desktop authentication | `packages/host/authentication-desktop/src/` | magiplace | `src/magiplace/auth.py` | DONE | In-memory startup credential, constant-time verification, duplicate/malformed cookie rejection and a renderer-safe redacted view. Probe: pinned `desktop_auth.json` equivalence test plus `test_desktop_host_auth.py` |
 | 128 | Liveshare bundle | `packages/experimental/liveshare/` | magirunes | `src/magirunes/liveshare/{fork_policy,fork_registry,relay_authority,relay_fetch,viewer_read,viewer_capabilities,viewer_read_model,shared_tools,wire_json,share_types}.py`, `src/magirunes/liveshare_relay/{app,auth,storage,types,service}.py`, `src/magirunes/liveshare_owner/{persistence,operations,relay_client}.py`; `magimoire/src/magimoire/remote/controllers.py`; `magiplace/src/magiplace/{liveshare,liveshare_viewer,pages}.py` | DONE | Full stack landed and probed end-to-end, including a browser-driven live-turn smoke test: owned relay service (pluggable auth, atomic JSON storage, share CRUD, viewer admission, viewer-channel ingress, admission-checked viewer-context, payload-ignorant forwarding), durable owner persistence and share operations, owner-only `liveshare/shares/*` Remote methods, and a `/share/{id}` viewer page that opens the source-session event stream and renders each projected live turn. Probes: `magirunes/tests/unit/magirunes/{liveshare,liveshare_relay,liveshare_owner,liveshare_protocol}/`, `magimoire/tests/unit/magimoire/remote/test_liveshare_controllers.py`, `magiplace/tests/test_liveshare_viewer.py`. Accepted by Malcom 2026-11-28 (ADR 0025); landed 2026-12-01 |
 | 129 | Liveshare protocol | `packages/experimental/liveshare-protocol/src/` | magirunes | `src/magirunes/liveshare_protocol/{identity,viewer_states,share_access,viewer_channel,read_budgets}.py` | DONE | Protocol primitives landed and probed: provider-neutral identity keys and tenant normalization, viewer-state reach vocabulary, committed share-access-state frame parser, viewer read-channel request vocabulary/parser, the read-budget ordering (owner-hold < relay < page), and the fail-closed stream-value projector consumed by the live viewer turn feed. Probes: `magirunes/tests/unit/magirunes/liveshare_protocol/` (test_identity, test_share_access, test_viewer_channel, test_read_budgets). Accepted by Malcom 2026-11-28 (ADR 0025); landed 2026-11-30/2026-12-01 |
-| 130 | Notion connector | `packages/connector/notion/src/` | magirunes | NONE | PARTIAL | The only connector ported; deferred to the marketplace phase, after the harness reaches parity. Accepted by Malcom 2026-11-28 (ADR 0025) |
+| 130 | Notion connector | `packages/connector/notion/src/` | magirunes | NONE | OUT OF SCOPE | No dsh connector component was ever ported. Composio is the connector strategy (D-046); the Magiplace Notion placeholders were removed as dead code. Accepted by Malcom 2026-12-05 (D-046), superseding ADR 0025 decision 6 |
 | 131 | Plugin-market generator | `apps/plugin-market-generator/` | magirunes | `src/magirunes/plugin_market_generator/{cli,component,generate,market_index,sources,files,packages,metadata,metrics}.py` | DONE | Faithful Python port with injected npm/Git transports and a validated format-1 index. Source parsing, bundle discovery, DSH range conjunction, display metadata, icons, metrics, caching, incremental generation and CLI all probed against pinned reference fixtures. Probes: `magirunes/tests/unit/magirunes/plugin_market_generator/` (test_sources, test_packages, test_metadata, test_generate, test_coverage*). |
 | 132 | Desktop publisher | `apps/desktop-publisher/` | magiplace | NONE | OUT OF SCOPE | Release tooling, not a runtime surface. Accepted by Malcom 2026-11-28 (ADR 0025) |
 | 133 | Unselected experimental bundles | `packages/experimental/` (58 package dirs) | — | NONE | OUT OF SCOPE | See the explicit-exclusion table below; liveshare is tracked at rows 128–129. Accepted by Malcom 2026-11-28 (ADR 0025) |
@@ -379,14 +380,14 @@ registrations remain.
 | Rows | Phase | Scope | Accepted by |
 |---|---|---|---|
 | 6, 8, 17, 40, 101 | marketplace phase | DeepSeek service-coupled extensions and connectors; rows 89 and 90 closed with pinned web-provider probes; the base bundle stays provider-neutral | Malcom 2026-11-28 |
-| 130 | marketplace phase | Notion, the only connector ported; the other five are explicit exclusions | Malcom 2026-11-28 |
 | agent-preset registry (`packages/preset/agent-preset*`) | next parity phase — **landed 2026-12-03** | Per-session preset registry with component re-composition. Ratified by Malcom in-session 2026-12-03 after the Jev `defer-row` scope decision (D-033); implemented in `magimoire` with no animas changes. | Malcom 2026-12-03 |
 
 ## OUT OF SCOPE (explicit exclusions, with acceptor)
 
 | Exclusion | Reason | Accepted by |
 |---|---|---|
-| Linear, Feishu, DingTalk, WeCom, Tencent Meeting connectors | Only Notion is ported; the other five are dropped by user decision | Malcom 2026-11-28 |
+| Linear, Feishu, DingTalk, WeCom, Tencent Meeting connectors | All dsh connectors are dropped by user decision; Composio is the connector strategy (D-046) | Malcom 2026-11-28 |
+| Notion connector (row 130) | No dsh connector component was ported; Composio replaces the connector category (D-046) | Malcom 2026-12-05 |
 | Windows ACL sandbox backend (`dsh-sandbox-windows-acl`) | Platform gap; Linux bwrap confinement is the gate (rows 41–44) | Malcom 2026-11-28 |
 | Electron-specific packaging (`file://` dist, `app.asar` carrier) | NiceGUI replaces Electron; browser and desktop are both Python hosts | Malcom 2026-11-28 |
 | Desktop release publisher (row 132) | Release tooling, not a runtime surface | Malcom 2026-11-28 |
@@ -409,9 +410,9 @@ registrations remain.
 - Phase 0 covers the 101 base-bundle rows; Phase 1 adds application and non-base rows. The tool
   inventory records model-facing names and the GUI crosswalk records interaction sub-rows separately.
   Recounted 2026-12-04 from the `Verdict` column (the prior 185 DONE / 4 PARTIAL tally was stale):
-  198 DONE, 6 PARTIAL, 0 MISSING, 0 DIVERGED, 2 OUT OF SCOPE across all 206 ledger rows. The 6
-  PARTIAL rows are 5 Phase 0 DeepSeek-coupled rows (6, 8, 17, 40, 101) and 1 Phase 1 row (130 Notion
-  connector). All GUI crosswalk sub-rows under 163 are closed. Row 26 and row 52 keep the notes
+  198 DONE, 5 PARTIAL, 0 MISSING, 0 DIVERGED, 3 OUT OF SCOPE across all 206 ledger rows. The 5
+  PARTIAL rows are the Phase 0 DeepSeek-coupled rows (6, 8, 17, 40, 101); row 130 (Notion connector)
+  moved to OUT OF SCOPE under D-046. All GUI crosswalk sub-rows under 163 are closed. Row 26 and row 52 keep the notes
   reconciled in #166; neither row was touched in this increment.
 - Phase 0: rows 9–12 are capability-equivalent DONE under ADR 0027; rows 76–78, 89, 90 and 96 are DONE with probes; the remaining marketplace-phase DeepSeek rows are PARTIAL with a named acceptor.
 - Phase 1: rows 102–123, 125–127 and the host-backed crosswalk sub-rows are DONE with executable probes
@@ -419,7 +420,7 @@ registrations remain.
   Web/Desktop, SDK/remote/ACP/PTC fidelity, browser, pin/rename/archive, file browsing, native
   file actions, feedback, agent presets); row 124 is DONE (host-backed plugin page) and row 163 is
   DONE with all crosswalk sub-rows closed (no MISSING rows remain); rows 128–129 and row 131 are
-  DONE in the marketplace phase, row 130 (Notion connector) is PARTIAL with a named acceptor, and
+  DONE in the marketplace phase, row 130 (Notion connector) is OUT OF SCOPE under D-046, and
   rows 132–133 are explicit exclusions.
 - Tier 1 model-facing tools: every in-scope name is DONE with a probe, including `run_code` (row 161).
 - The gate (ADR 0025): DONE requires an executable probe and, for rows added under that ADR,
