@@ -16,7 +16,23 @@ The literal built-install run was never automated in CI.
 Per the Phase 8 plan, C4 re-runs the gate against recorded fixtures as oracles
 and records the result rather than leaving it implicit.
 
-## Live evidence (run 2026-11-18)
+## Live evidence refresh (2026-12-05)
+
+| Check | Command / method | Result |
+|---|---|---|
+| Harness v4 wire round-trip + recorded fixtures | `uv run pytest tests/integration/test_cross_tooling_roundtrip.py tests/integration/test_c4_fixture_replay.py -q --no-cov` | **6 passed** |
+| Pinned reference fixture corpus | `uv run python scripts/check_acc06_fixtures.py` — hydrates replay tokens, injects dense `seq`, then `restore_released_v4_artifact` + `assert_released_v4_relationships` | **311 of 319 accepted, 8 refused** — 6 carry newer upstream event type `workspace-root/change`, 2 carry `action-cards/decision`; both are outside the released v4 vocabulary |
+
+The pin is still `4b399c39` (frozen historical baseline). The 8 refused fixtures
+are recorded rather than silently dropped: they carry upstream event types newer
+than (or absent from) the released v4 vocabulary, and admission of unknown event
+types is intentionally fail-closed. `workspace-root/change` is newly added at the
+pinned reference, not a retired event. A live `harness → reference runtime → harness` run against a built
+install of the reference remains unreproducible in this environment (no matching
+pnpm/corepack); the wire-format and recorded-fixture evidence above is what is
+runnable and green.
+
+## Historical live evidence (run 2026-11-18)
 
 Environment: harness at `main` after C0–C3; reference pinned at
 `fcc0ad462172522aaf5c93a7b2e01f6b9f0b0159`; Python 3.12 / uv; pnpm 12.21.0 and

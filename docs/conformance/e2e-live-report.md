@@ -1,8 +1,28 @@
-# End-to-end live test report — installed wheel (2026-11-18)
-> **Status:** point-in-time record of the 2026-11-18 run against 0.2.0 wheels;
-> current shipped versions are 0.3.0 with `animas>=0.3,<0.4`. The two FAILs
-> below were fixed and re-verified (see the follow-up section and
-> [`release-notes/v0.3.0.md`](../release-notes/v0.3.0.md)).
+# End-to-end live test report — installed wheels
+
+## Refresh — 2026-12-05 (published artifacts)
+
+Re-run from PyPI artifacts in a clean Python 3.14.9 venv: `magimoire==0.3.0`,
+`magirunes==0.3.0`, `magiplace==0.1.1`, `nicegui-ai==0.3.0`, `animas==2.1.0`.
+The proving script is [`scripts/check_installed_wheels.py`](../../scripts/check_installed_wheels.py):
+
+```sh
+python scripts/check_installed_wheels.py --bin-dir /path/to/venv/bin
+# SUMMARY: 14 PASS, 0 FAIL across 14 checks
+```
+
+Checks: version/help; scripted offline headless text turn; headless JSON final
+frame with `sessionId`/reason/text; session list/show; resume with `--session-id`;
+component discover/list; blank task and blank session-id error framing;
+`magi-web --help`; `magi-desktop --help`; and installed-package provenance
+(`magimoire.__file__` under `site-packages`, not editable source).
+
+This refresh supersedes the older point-in-time record below. The two FAILs in
+that record were version-pin and packaging defects, both fixed; the clean-install
+proof also caught a later defect where PyPI's `nicegui-ai==0.2.0` lacked the `mth`
+module, fixed by publishing `nicegui-ai==0.3.0` and requiring it in `magiplace==0.1.1`.
+
+## Historical record — 2026-11-18 (0.2.0 wheels)
 
 Validation of the **installed wheels**, driven as an end-user would — CLI
 subprocesses and the installed Python API, with no sibling source checkout on
