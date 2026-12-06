@@ -168,7 +168,7 @@ def _golden_events() -> list[SessionEvent]:
             8,
             2100,
         ),
-        _event("working-directory/change", {"cwd": "/tmp/proj"}, 9, 2200),
+        _event("workspace-root/change", {"cwd": "/tmp/proj"}, 9, 2200),
     ]
 
 
@@ -1372,13 +1372,20 @@ def test_working_directory_init_and_fold() -> None:
     )
     assert (
         WORKING_DIRECTORY_PROJECTION.apply(
-            state, _event("working-directory/change", {"cwd": "/tmp/proj"}, 0, 1000)
+            state,
+            _event("working-directory/change", {"cwd": "/tmp/legacy-ignored"}, 0, 1000),
+        )
+        is state
+    )
+    assert (
+        WORKING_DIRECTORY_PROJECTION.apply(
+            state, _event("workspace-root/change", {"cwd": "/tmp/proj"}, 0, 1000)
         )
         == "/tmp/proj"
     )
     assert (
         WORKING_DIRECTORY_PROJECTION.apply(
-            state, _event("working-directory/change", {}, 0, 1000)
+            state, _event("workspace-root/change", {}, 0, 1000)
         )
         is state
     )
@@ -1422,7 +1429,7 @@ def test_init_returns_fresh_objects() -> None:
     assert TITLE_PROJECTION.state_version == 1
     assert SESSION_STATS_PROJECTION.state_version == 1
     assert TURN_OUTLINE_PROJECTION.state_version == 2
-    assert WORKING_DIRECTORY_PROJECTION.state_version == 1
+    assert WORKING_DIRECTORY_PROJECTION.state_version == 2
 
 
 # ---------------------------------------------------------------------------

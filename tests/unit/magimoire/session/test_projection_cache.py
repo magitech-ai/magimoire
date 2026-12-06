@@ -196,7 +196,7 @@ def _golden_events() -> list[SessionEvent]:
             8,
             2100,
         ),
-        _event("working-directory/change", {"cwd": "/tmp/proj"}, 9, 2200),
+        _event("workspace-root/change", {"cwd": "/tmp/proj"}, 9, 2200),
     ]
 
 
@@ -1303,7 +1303,7 @@ def test_turn_end_point_and_dirty_tail(tmp_path: Path) -> None:
         {"title": "Hello world", "messageSeqs": [1], "source": {"kind": "fallback"}},
     )
     ctx.emit("session/event", session, title_event)
-    cwd_event = session.append("working-directory/change", {"cwd": "/tmp/proj"})
+    cwd_event = session.append("workspace-root/change", {"cwd": "/tmp/proj"})
     ctx.emit("session/event", session, cwd_event)
     assert _row_seqs(tmp_path)["title"] == 7
     ctx.emit("session/disposed", session)
@@ -1423,7 +1423,7 @@ def test_flush_soft_contains_write_failures(
         {"title": "Hello world", "messageSeqs": [1], "source": {"kind": "fallback"}},
     )
     ctx.emit("session/event", session, title_event)
-    cwd_event = session.append("working-directory/change", {"cwd": "/tmp/proj"})
+    cwd_event = session.append("workspace-root/change", {"cwd": "/tmp/proj"})
     ctx.emit("session/event", session, cwd_event)
     tail_end = session.append("turn/end", {"turn": 1, "reason": {"kind": "completed"}})
     with caplog.at_level(logging.WARNING, logger="harness.session"):
@@ -1765,7 +1765,7 @@ def _append_golden_live(service: SessionService, session: Session) -> None:
         "session/title",
         {"title": "Hello world", "messageSeqs": [1], "source": {"kind": "fallback"}},
     )
-    service.log_event(session, "working-directory/change", {"cwd": "/tmp/proj"})
+    service.log_event(session, "workspace-root/change", {"cwd": "/tmp/proj"})
 
 
 def _assert_live_golden(snapshot: dict[str, Any]) -> None:

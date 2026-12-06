@@ -702,7 +702,9 @@ def _init_working_directory(
 
 
 def _apply_working_directory(state: str | None, event: SessionEvent) -> str | None:
-    if event.type != "working-directory/change":
+    # workspace-root/change is the canonical event; working-directory/change is
+    # retained in KNOWN_SESSION_EVENT_TYPES for old logs but ignored in the fold.
+    if event.type != "workspace-root/change":
         return state
     cwd = event.payload.get("cwd")
     return cwd if isinstance(cwd, str) else state
@@ -721,7 +723,7 @@ WORKING_DIRECTORY_PROJECTION: ProjectionDefinition[str | None] = ProjectionDefin
         view_schema=validate_working_directory_value,
         view=_working_directory_view,
     ),
-    state_version=1,
+    state_version=2,
 )
 
 

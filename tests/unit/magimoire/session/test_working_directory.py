@@ -92,7 +92,7 @@ async def test_working_directory_get_ensure_set_and_recovery(tmp_path: Path) -> 
     assert changed == str(sub_dir.resolve())
     assert wd.get(agent.session) == changed
     assert any(
-        ev.type == "working-directory/change" and ev.payload["cwd"] == changed
+        ev.type == "workspace-root/change" and ev.payload["cwd"] == changed
         for ev in agent.session.events
     )
     assert any(
@@ -153,7 +153,7 @@ async def test_working_directory_initial_unset_header_records_default(
     assert ctx.workingDirectory.get(agent.session) == str(default_dir)
     assert await ctx.workingDirectory.ensure(agent) == str(default_dir)
     assert any(
-        ev.type == "working-directory/change" and ev.payload["cwd"] == str(default_dir)
+        ev.type == "workspace-root/change" and ev.payload["cwd"] == str(default_dir)
         for ev in agent.session.events
     )
     # Prompt without agent returns empty context block
@@ -256,3 +256,51 @@ async def test_working_directory_requires_dependencies() -> None:
     await ctx_no_prompt.flush()
     with pytest.raises(RuntimeError, match="requires systemPrompt"):
         WorkingDirectoryService(ctx_no_prompt)
+
+
+@pytest.mark.asyncio
+async def test_legacy_working_directory_change_ignored_by_working_dir_and_sandbox(
+    tmp_path: Path,
+) -> None:
+    """Legacy working-directory/change events never move cwd or sandbox workspaceRoot."""
+    from magimoire.sandbox.policy import SandboxPolicyService
+
+    project_dir = tmp_path / "project"
+    legacy_dir = tmp_path / "legacy-model-choice"
+    host_dir = tmp_path / "host-worktree"
+    project_dir.mkdir()
+    legacy_dir.mkdir()
+    host_dir.mkdir()
+
+    ctx = Context()
+    ctx.use(SessionProjectionRegistry)
+    ctx.use(SessionService)
+    ctx.use(LLMService)
+    ctx.use(ToolService)
+    ctx.use(apply_native_executor)
+    ctx.use(SystemPromptService)
+    ctx.use(LocalFileSystem)
+    ctx.use(AgentRegistry)
+    ctx.use(AgentLoop, {"agents": []})
+    ctx.use(WorkingDirectoryService, {"default_directory": str(project_dir)})
+    ctx.use(
+        SandboxPolicyService,
+        {"mode": "workspace-write", "workspaceRoot": str(project_dir)},
+    )
+    await ctx.flush()
+
+    handle = await ctx.agents.create(
+        {"sessionId": "wd-legacy-guard", "meta": {"cwd": str(project_dir)}}
+    )
+    session = handle["agent"].session
+    session.append("working-directory/change", {"cwd": str(legacy_dir)})
+
+    assert ctx.workingDirectory.get(session) == str(project_dir)
+    assert ctx.sandboxPolicy.resolve(session)["workspaceRoot"] == str(project_dir)
+
+    session.append("workspace-root/change", {"cwd": str(host_dir)})
+    assert ctx.workingDirectory.get(session) == str(host_dir)
+    assert ctx.sandboxPolicy.resolve(session)["workspaceRoot"] == str(host_dir)
+
+    await handle["dispose"]()
+    await ctx.fiber.dispose()

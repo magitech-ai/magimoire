@@ -93,16 +93,16 @@ OWNER_EVENT_TYPES: dict[str, tuple[str, ...]] = {
     ),
     "core/tool-executor-ptc": ("tool/ptc-dispatch", "tool/ptc-dispatch-start"),
     "web/web-search": ("web/deepseek-search-llm-request",),
-    "session/working-directory": ("working-directory/change",),
+    "session/working-directory": ("working-directory/change", "workspace-root/change"),
     "deliverables/workspace-changes": ("workspace/changes",),
 }
-"""Owner package -> the event types it merges into the vocabulary (49)."""
+"""Owner package -> the event types it merges into the vocabulary (52)."""
 
 KNOWN_SESSION_EVENT_TYPES: frozenset[str] = frozenset(
     set(CORE_EVENT_TYPES)
     | {event_type for types in OWNER_EVENT_TYPES.values() for event_type in types}
 )
-"""Every event type this build understands at format v4 (63)."""
+"""Every event type this build understands at format v4 (66)."""
 
 SURFACE_EVENT_TYPES: frozenset[str] = frozenset(
     [
@@ -134,7 +134,7 @@ def is_plugin_record_type(value: str) -> bool:
 
 
 class EventType(str, Enum):
-    """Every known event type the store can carry (63)."""
+    """Every known event type the store can carry (66)."""
 
     TURN_START = "turn/start"
     TURN_END = "turn/end"
@@ -200,6 +200,7 @@ class EventType(str, Enum):
     TOOL_PTC_DISPATCH_START = "tool/ptc-dispatch-start"
     WEB_SEARCH_LLM_REQUEST = "web/deepseek-search-llm-request"
     WORKING_DIRECTORY_CHANGE = "working-directory/change"
+    WORKSPACE_ROOT_CHANGE = "workspace-root/change"
     WORKSPACE_CHANGES = "workspace/changes"
 
 

@@ -156,7 +156,7 @@ def _golden_events() -> list[SessionEvent]:
             8,
             2100,
         ),
-        _event("working-directory/change", {"cwd": "/tmp/proj"}, 9, 2200),
+        _event("workspace-root/change", {"cwd": "/tmp/proj"}, 9, 2200),
     ]
 
 
@@ -465,6 +465,7 @@ def test_restore_floor_one_below_lowest_usable() -> None:
     }
     rows["titleInput"] = CheckpointRow(ver=3, seq=9, val=None)
     rows["turnOutline"] = CheckpointRow(ver=2, seq=9, val=None)
+    rows["workingDirectory"] = CheckpointRow(ver=2, seq=9, val=None)
     assert registry.restore_floor(rows) == 9
     rows["title"] = CheckpointRow(ver=99, seq=9, val=None)
     assert registry.restore_floor(rows) == 0
@@ -614,7 +615,7 @@ def test_view_checkpoint_skips_bad_rows() -> None:
         "title": CheckpointRow(ver=1, seq=8, val="Hello world"),
         "sessionStats": CheckpointRow(ver=99, seq=9, val={}),
         "turnOutline": CheckpointRow(ver=2, seq=9, val={"turns": [], "draft": ""}),
-        "workingDirectory": CheckpointRow(ver=1, seq=9, val="relative"),
+        "workingDirectory": CheckpointRow(ver=2, seq=9, val="relative"),
     }
     assert registry.view_checkpoint(rows) == {
         "title": "Hello world",

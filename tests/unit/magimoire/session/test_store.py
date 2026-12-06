@@ -1379,7 +1379,7 @@ async def test_session_appends_all_64_types_and_replays_in_order(
     service.store.register_message_projection(_ImageOffloadProjection())  # type: ignore[arg-type]
     session = service.create("all64")
     types = sorted(KNOWN_SESSION_EVENT_TYPES)
-    assert len(types) == 65
+    assert len(types) == 66
     for seq, type in enumerate(types):
         event = service.log_event(
             session,
@@ -1390,7 +1390,7 @@ async def test_session_appends_all_64_types_and_replays_in_order(
         assert event.seq == seq
         assert event.type == type
     assert [event.type for event in session.events] == types
-    assert [event.seq for event in session.events] == list(range(65))
+    assert [event.seq for event in session.events] == list(range(66))
     await service.flush(session)
     # The canonical user/message is title-eligible, so the title service
     # commits a deterministic fallback title for it; drain the deferred
@@ -1405,8 +1405,8 @@ async def test_session_appends_all_64_types_and_replays_in_order(
     reloaded = service2.load("all64")
     assert reloaded is not None
     assert [event.type for event in reloaded.events] == [*types, "session/title"]
-    assert [event.seq for event in reloaded.events] == list(range(66))
-    fallback = reloaded.events[65]
+    assert [event.seq for event in reloaded.events] == list(range(67))
+    fallback = reloaded.events[66]
     assert fallback.payload["title"] == "x"
     assert fallback.payload["source"] == {"kind": "fallback"}
 

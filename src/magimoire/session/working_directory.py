@@ -145,7 +145,7 @@ class WorkingDirectoryService(Service):
             agent.ctx.fiber.assertActive()
             if info is not None and info["type"] == "directory":
                 if self._projection_handle.state_of(agent.session) is None:
-                    agent.session.append("working-directory/change", {"cwd": current})
+                    agent.session.append("workspace-root/change", {"cwd": current})
                 return current
             original = agent.session.header.get("cwd") or self.default_directory
             restored = await self._resolve_directory(original, original, control)
@@ -203,7 +203,7 @@ class WorkingDirectoryService(Service):
         previous = self.get(agent.session)
         if previous == directory:
             return
-        agent.session.append("working-directory/change", {"cwd": directory})
+        agent.session.append("workspace-root/change", {"cwd": directory})
         text = (
             f"The working directory {json.dumps(previous)} is unavailable. "
             f"The working directory is now {json.dumps(directory)}."
