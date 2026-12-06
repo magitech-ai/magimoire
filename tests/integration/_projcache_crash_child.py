@@ -94,7 +94,7 @@ def _append_golden_live(service: SessionService, session) -> None:
         "session/title",
         {"title": "Hello world", "messageSeqs": [1], "source": {"kind": "fallback"}},
     )
-    service.log_event(session, "working-directory/change", {"cwd": "/tmp/proj"})
+    service.log_event(session, "workspace-root/change", {"cwd": "/tmp/proj"})
 
 
 def _kill_at_put(service: SessionService) -> None:

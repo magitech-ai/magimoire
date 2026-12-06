@@ -613,9 +613,10 @@ KNOWN_SESSION_EVENT_TYPES: frozenset[str] = frozenset(
         "team/mode",
         "user/question",
         "working-directory/change",
+        "workspace-root/change",
     }
 )
-"""Every event type this build understands at format v4 (63)."""
+"""Every event type this build understands at format v4 (66)."""
 
 # ---------------------------------------------------------------------------
 # Artifacts, runs, envelopes

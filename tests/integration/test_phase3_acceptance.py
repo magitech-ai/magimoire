@@ -1396,9 +1396,7 @@ async def test_phase3_infra_services_e2e_through_create_harness(
     await ctx.workingDirectory.set(agent, str(subdir))
     assert ctx.workingDirectory.get(agent.session) == str(subdir.resolve())
     wd_events = [
-        ev
-        for ev in agent.session.events
-        if ev.type == EventType.WORKING_DIRECTORY_CHANGE
+        ev for ev in agent.session.events if ev.type == EventType.WORKSPACE_ROOT_CHANGE
     ]
     assert wd_events and wd_events[-1].payload["cwd"] == str(subdir.resolve())
     await ctx.workingDirectory.set(agent, str(tmp_path))
