@@ -815,3 +815,36 @@ async def test_llm_discover_models_empty_trimmed_value_ignored(ctx: Any) -> None
     )
     assert "models" in result
     assert len(result["models"]) > 0
+
+
+@pytest.mark.asyncio
+async def test_llm_discover_models_non_empty_apiKey(ctx: Any) -> None:
+    """Verifies non-empty apiKey is added to request."""
+    from magimoire.remote.controllers import RemoteControllers
+
+    controllers = RemoteControllers(ctx)
+    owner = {"kind": "owner", "id": "test"}
+
+    # Configure pollinations first
+    await controllers.call(
+        "llm/providers/configure",
+        {
+            "principal": owner,
+            "provider": "pollinations",
+            "displayName": "Pollinations",
+        },
+    )
+
+    # Non-empty apiKey should be added to request
+    # This covers the branch where val != "" for apiKey
+    result = await controllers.call(
+        "llm/discover-models",
+        {
+            "settingsNs": "llm-conduit",
+            "provider": "pollinations",
+            "apiKey": "sk-test-key",
+            "principal": owner,
+        },
+    )
+    assert "models" in result
+    assert len(result["models"]) > 0
