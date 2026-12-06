@@ -1039,3 +1039,154 @@ async def test_credentials_discovery_and_revision_fence(
         {"principal": owner, "refs": ["BAD_CUSTOM_API_KEY"]},
     )
     assert orphan_desc["credentials"]["BAD_CUSTOM_API_KEY"]["configured"] is False
+
+
+@pytest.mark.asyncio
+async def test_deliver_text_reselects_model_dispatches_slash_and_plan_rpcs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Turn 2+ updates model/effort, '/' dispatches registered commands, and plan RPCs work."""
+    from magimoire.llm.service import LlmAdapter
+    from magimoire.session.events import EventType
+
+    ctx = create_harness(storage_dir=tmp_path)
+    await ctx.flush()
+
+    class _MultiAdapter(LlmAdapter):
+        def provider_info(self, provider: str) -> dict[str, str]:
+            return {"id": provider, "name": provider}
+
+        async def list_models(self, provider: str) -> list[dict[str, str]]:
+            return [
+                {"provider": provider, "id": "m1", "name": "M1"},
+                {"provider": provider, "id": "m2", "name": "M2"},
+            ]
+
+        async def stream(self, *_a: Any, **_k: Any) -> Any:
+            yield {"type": "text-delta", "index": 0, "text": "ok"}
+            yield {"type": "finish", "reason": {"kind": "stop"}}
+
+    ctx.llm.register_adapter(["openrouter"], _MultiAdapter())
+    controllers = RemoteControllers(ctx)
+    owner = {"kind": "owner", "id": "web"}
+
+    await controllers.call(
+        "session/prompt",
+        {
+            "principal": owner,
+            "sessionId": "s-turn2",
+            "text": "hello",
+            "provider": "openrouter",
+            "model": "m1",
+        },
+    )
+    agent = controllers._agents["s-turn2"]["agent"]
+    await agent.when_idle()
+
+    # Turn 2 changes model + effort on existing handle
+    await controllers.call(
+        "session/prompt",
+        {
+            "principal": owner,
+            "sessionId": "s-turn2",
+            "text": "second turn",
+            "provider": "openrouter",
+            "model": "m2",
+            "reasoningEffort": "high",
+        },
+    )
+    await agent.when_idle()
+    model_events = [
+        e for e in agent.session.events if e.type == EventType.MODEL_SELECTION
+    ]
+    assert model_events[-1].payload["model"] == "m2"
+    assert model_events[-1].payload["reasoningEffort"] == "high"
+
+    # Registered slash command is intercepted before LLM
+    from magimoire.commands.types import CommandDefinition, CommandResult
+
+    ctx.commands.register(
+        CommandDefinition(
+            name="ping",
+            description="Ping",
+            handler=lambda _inv: CommandResult.success("pong!"),
+        )
+    )
+    cmd_res = await controllers.call(
+        "session/prompt",
+        {"principal": owner, "sessionId": "s-turn2", "text": "/ping"},
+    )
+    assert cmd_res["commandResult"] == "pong!"
+
+    # Plan RPCs
+    status0 = await controllers.call(
+        "plan/status", {"principal": owner, "sessionId": "s-turn2"}
+    )
+    assert status0["active"] is False
+    toggled = await controllers.call(
+        "plan/set", {"principal": owner, "sessionId": "s-turn2", "active": True}
+    )
+    assert toggled["active"] is True
+    assert (
+        await controllers.call(
+            "plan/status", {"principal": owner, "sessionId": "s-turn2"}
+        )
+    )["active"] is True
+
+    # Unknown '/' text passes to LLM rather than slash interception; empty options keep current model
+    passthrough = await controllers.call(
+        "session/prompt",
+        {"principal": owner, "sessionId": "s-turn2", "text": "/etc/hosts"},
+    )
+    assert "commandResult" not in passthrough
+    assert await controllers._deliver_text(
+        "s-turn2", [{"type": "text", "text": "plain"}], {}
+    )
+    await agent.when_idle()
+
+    # Persisted session without live agent can still report plan/status
+    controllers._agents.pop("s-turn2")
+    persisted_status = await controllers.call(
+        "plan/status", {"principal": owner, "sessionId": "s-turn2"}
+    )
+    assert persisted_status["sessionId"] == "s-turn2"
+
+    # MAGI_WEB_URL sets appOrigin in host/capabilities
+    monkeypatch.setenv("MAGI_WEB_URL", "https://app.magi.example")
+    caps = await controllers.call("host/capabilities", {})
+    assert caps["appOrigin"] == "https://app.magi.example"
+
+    # Plan RPC error branches and desktop file manager names
+    with pytest.raises(TypeError, match="active"):
+        await controllers.call(
+            "plan/set", {"principal": owner, "sessionId": "s-turn2", "active": "yes"}
+        )
+    with pytest.raises(TypeError, match="narrate"):
+        await controllers.call(
+            "plan/set",
+            {
+                "principal": owner,
+                "sessionId": "s-turn2",
+                "active": False,
+                "narrate": "no",
+            },
+        )
+    with pytest.raises(ValueError, match="no live agent"):
+        await controllers.call(
+            "plan/set", {"principal": owner, "sessionId": "missing-s", "active": True}
+        )
+    orig_get = ctx.get
+    monkeypatch.setattr(
+        ctx,
+        "get",
+        lambda k, *a, **kw: None if k == "planMode" else orig_get(k, *a, **kw),
+    )
+    with pytest.raises(RuntimeError, match="plan mode service"):
+        await controllers.call(
+            "plan/status", {"principal": owner, "sessionId": "s-turn2"}
+        )
+    monkeypatch.undo()
+    monkeypatch.setattr("magimoire.remote.controllers.sys.platform", "darwin")
+    assert controllers._desktop_file_manager() == "Finder"
+    monkeypatch.setattr("magimoire.remote.controllers.sys.platform", "win32")
+    assert controllers._desktop_file_manager() == "Explorer"

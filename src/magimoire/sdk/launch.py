@@ -46,11 +46,16 @@ def resolve_launch(config: LaunchConfig | None = None) -> LaunchPlan:
     config = config or LaunchConfig()
     if not config.profile or not config.profile.strip():
         raise ValueError("profile must not be blank")
-    configured = config.dsh_home or os.environ.get("MTH_HOME")
+    configured = (
+        config.dsh_home
+        or os.environ.get("MAGIMOIRE_HOME")
+        or os.environ.get("MTH_HOME")
+    )
     if not configured:
         raise ValueError("an explicit harness home or MTH_HOME is required")
     root = Path(configured)
     env = dict(os.environ if config.env is None else config.env)
+    env["MAGIMOIRE_HOME"] = str(root)
     env["MTH_HOME"] = str(root)
     cwd = config.process_cwd or str(Path.cwd())
     if config.command is not None:

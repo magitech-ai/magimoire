@@ -54,6 +54,8 @@ class AcpServer:
         self._models: dict[str, str] = {}
         self._mcp: dict[str, list[dict[str, Any]]] = {}
         self._efforts: dict[str, str] = {}
+        self._available_models: dict[str, list[dict[str, Any]]] = {}
+        self._available_efforts: dict[str, list[dict[str, Any]]] = {}
         self._event_stop: Any = None
         transport.on_request(self.dispatch)
         self._event_stop = ctx.on("session/event", self._on_session_event)
@@ -74,6 +76,7 @@ class AcpServer:
             "toolName": payload.get("toolName", ""),
             "options": [
                 {"kind": "allow_once", "name": "Allow once"},
+                {"kind": "allow_always", "name": "Allow for session"},
                 {"kind": "reject_once", "name": "Reject once"},
             ],
         }
@@ -88,6 +91,8 @@ class AcpServer:
         )
         if kind == "allow_once":
             return "allowed-once"
+        if kind == "allow_always":
+            return "allowed-session"
         if kind == "reject_once":
             return "rejected"
         if kind == "cancelled":
@@ -170,25 +175,56 @@ class AcpServer:
                 "name": "Model",
                 "type": "select",
                 "currentValue": self._models.get(session_id, ""),
-                "options": [],
+                "options": list(self._available_models.get(session_id, ())),
             },
             {
                 "id": "reasoning_effort",
                 "name": "Reasoning effort",
                 "type": "select",
                 "currentValue": self._efforts.get(session_id, ""),
-                "options": [],
+                "options": list(self._available_efforts.get(session_id, ())),
             },
         ]
+
+    async def _refresh_config_options(
+        self, session_id: str, provider: str | None
+    ) -> None:
+        llm = self.ctx.get("llm", None, strict=False)
+        if llm is None or not provider:
+            return
+        try:
+            models = await llm.list_models(provider)
+        except Exception:  # noqa: BLE001 - provider may omit listing
+            models = []
+        self._available_models[session_id] = [
+            {"value": str(m["id"]), "name": str(m.get("name") or m["id"])}
+            for m in models
+            if isinstance(m, dict) and m.get("id")
+        ]
+        model_id = self._models.get(session_id)
+        if not model_id and self._available_models[session_id]:
+            model_id = self._available_models[session_id][0]["value"]
+            self._models[session_id] = model_id
+        if model_id:
+            try:
+                info = await llm.resolve_model_info(provider, model_id)
+            except Exception:  # noqa: BLE001 - fallback when info unavailable
+                return
+            efforts = info.get("reasoning", {}).get("efforts", [])
+            self._available_efforts[session_id] = [
+                {"value": str(item["id"]), "name": str(item.get("name") or item["id"])}
+                for item in efforts
+                if isinstance(item, dict) and item.get("id")
+            ]
 
     def _agent_options(self, session_id: str) -> dict[str, Any]:
         options: dict[str, Any] = {}
         provider = self.config.get("provider")
         if isinstance(provider, str) and provider:
             options["provider"] = provider
-        if session_id in self._models:
+        if self._models.get(session_id):
             options["model"] = self._models[session_id]
-        if session_id in self._efforts:
+        if self._efforts.get(session_id):
             options["reasoningEffort"] = self._efforts[session_id]
         return options
 
@@ -225,7 +261,21 @@ class AcpServer:
         canonical = await self.ctx.fs.resolve(cwd)
         path = self.ctx.fs.process_path(canonical)
         session_id = f"acp-{uuid.uuid4().hex}"
-        self._models[session_id] = str(self.config.get("model", ""))
+        default_svc = self.ctx.get("agentDefaultModel", None, strict=False)
+        default_sel = (
+            default_svc.get() if default_svc and hasattr(default_svc, "get") else None
+        )
+        configured_model = self.config.get("model")
+        if isinstance(configured_model, str) and configured_model:
+            self._models[session_id] = configured_model
+        elif default_sel and default_sel.get("model"):
+            self._models[session_id] = str(default_sel["model"])
+        else:
+            self._models[session_id] = ""
+        provider = self.config.get("provider") or (
+            default_sel.get("provider") if default_sel else None
+        )
+        await self._refresh_config_options(session_id, provider)
         self._mcp[session_id] = await mount_servers(
             self.ctx, params.get("mcpServers"), path, session_id=session_id
         )

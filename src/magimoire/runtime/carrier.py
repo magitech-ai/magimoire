@@ -219,7 +219,10 @@ def resolve_launch_args(
 
 def main() -> None:
     """Launch the runtime with an explicit harness home."""
-    if not os.environ.get("MTH_HOME", "").strip():
+    if not (
+        os.environ.get("MAGIMOIRE_HOME", "").strip()
+        or os.environ.get("MTH_HOME", "").strip()
+    ):
         print(
             "magi: the runtime command requires an explicit MTH_HOME", file=sys.stderr
         )

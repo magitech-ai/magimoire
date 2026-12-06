@@ -1751,3 +1751,179 @@ async def test_cli_named_profile_boot_initializes_template(
     assert code == 0
     assert "NAMED" in capsys.readouterr().out
     assert (root / "profiles" / "headless" / PROFILE_FILE).exists()
+
+
+@pytest.mark.asyncio
+async def test_cli_sdk_acp_profiles_wait_without_entering_repl(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--profile sdk and acp block on transport close and never invoke run_repl."""
+    from magimoire.cli import _wait_stdio_server
+
+    repl_calls: list[bool] = []
+
+    async def _no_repl(*_a: Any, **_k: Any) -> None:
+        repl_calls.append(True)
+
+    monkeypatch.setattr("magimoire.cli.run_repl", _no_repl)
+    real_create = create_harness
+    waited: list[str] = []
+
+    def _create_sdk(*args: Any, **kwargs: Any) -> Context:
+        ctx = real_create(*args, **kwargs)
+        done = asyncio.Event()
+        done.set()
+
+        class _Transport:
+            async def wait_closed(self) -> None:
+                waited.append("sdk")
+                await done.wait()
+
+        ctx.provide(
+            "sdkServer", SimpleNamespace(transport=_Transport(), _exit_task=None)
+        )
+        return ctx
+
+    monkeypatch.setattr("magimoire.cli.create_harness", _create_sdk)
+    assert await main_async(["--storage", str(tmp_path)]) == 0
+    assert repl_calls == []
+    assert waited == ["sdk"]
+
+    done_task = asyncio.create_task(asyncio.sleep(0))
+    await _wait_stdio_server(SimpleNamespace(transport=None, _eof_task=done_task))
+
+
+@pytest.mark.asyncio
+async def test_cli_real_provider_resolution_auto_lanes_and_repl_fixes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Real providers resolve catalog models; REPL /model, /session new, and TOOL_RESULT work live."""
+    from magimoire.cli import (
+        _auto_mount_configured_lanes,
+        _resolve_cli_route,
+        _resolve_headless_route,
+    )
+    from magimoire.llm.service import LlmAdapter
+
+    ctx = create_harness(storage_dir=tmp_path)
+    await ctx.flush()
+
+    class _RealAdapter(LlmAdapter):
+        def provider_info(self, provider: str) -> dict[str, str]:
+            return {"id": provider, "name": provider}
+
+        async def list_models(self, provider: str) -> list[dict[str, str]]:
+            return [{"provider": provider, "id": "real-m1", "name": "Real M1"}]
+
+    ctx.llm.register_adapter(["openai"], _RealAdapter())
+    assert _resolve_headless_route(ctx, None) == ("openai", "mock")
+    assert await _resolve_cli_route(ctx, None) == ("openai", "real-m1")
+    assert await _resolve_cli_route(ctx, "real-m1") == ("openai", "real-m1")
+    assert await _resolve_cli_route(ctx, "openai/other") == ("openai", "other")
+    assert await _resolve_cli_route(ctx, "unknown-bare") == ("openai", "unknown-bare")
+
+    ctx.agentDefaultModel.set("openai", "default-m")
+    assert _resolve_headless_route(ctx, None) == ("openai", "default-m")
+
+    # Auto-mount configured lane when credential exists in env
+    ctx_env = create_harness(storage_dir=tmp_path / "env")
+    await ctx_env.flush()
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-env-lane")
+    await _auto_mount_configured_lanes(ctx_env)
+    assert any(p["id"] == "openai" for p in ctx_env.llm.list_providers())
+
+    # REPL honors passed session, /model mutates agent.model.select, /session new switches agent, TOOL_RESULT formats message
+    ctx_repl = create_harness(storage_dir=tmp_path / "repl")
+    await ctx_repl.flush()
+    ctx_repl.llm.register_adapter(["openai"], _RealAdapter())
+    seed_session = ctx_repl.sessions.create("resume-repl")
+    seen_selections: list[Any] = []
+    prompted_sessions: list[str] = []
+
+    async def _fake_create(options: Any) -> Any:
+        sid = str(options.get("sessionId"))
+        sess = ctx_repl.sessions.get(sid) or ctx_repl.sessions.create(sid)
+        state = {"cur": {"provider": "openai", "model": "real-m1"}}
+
+        class _Model:
+            def current(self) -> Any:
+                return dict(state["cur"])
+
+            def select(self, sel: Any) -> None:
+                state["cur"] = dict(sel)
+                seen_selections.append(dict(sel))
+
+        class _Agent:
+            def __init__(self) -> None:
+                self.session = sess
+                self.model = _Model()
+
+            def followup(self, _msg: Any) -> None:
+                prompted_sessions.append(sess.id)
+                ctx_repl.emit(
+                    "session/event",
+                    sess,
+                    SessionEvent(
+                        id="tr-err",
+                        session_id=sess.id,
+                        type=EventType.TOOL_RESULT,
+                        surface_op="append",
+                        payload={
+                            "message": {
+                                "role": "toolResult",
+                                "toolName": "bash",
+                                "isError": True,
+                                "content": [],
+                            }
+                        },
+                    ),
+                )
+
+            async def when_idle(self) -> None:
+                return None
+
+            def cancel(self, _cause: Any = None) -> None:
+                return None
+
+        return {"agent": _Agent(), "dispose": lambda: None}
+
+    ctx_repl.agents.create = _fake_create  # type: ignore[method-assign]
+    turns = iter(
+        ["/model openai/real-m1", "/model real-m2", "/session new", "run tool", "/exit"]
+    )
+    lines: list[str] = []
+    await run_repl(
+        ctx_repl,
+        session=seed_session,
+        input_fn=lambda: next(turns),
+        out_fn=lambda *a, **_k: lines.append(" ".join(str(x) for x in a)),
+    )
+    assert seen_selections == [
+        {"provider": "openai", "model": "real-m1"},
+        {"provider": "openai", "model": "real-m2"},
+    ]
+    assert len(prompted_sessions) == 1 and prompted_sessions[0] != "resume-repl"
+    assert any("[ERROR] bash" in line for line in lines)
+
+    # _auto_mount_configured_lanes skips without loader and preserves existing provider config
+    await _auto_mount_configured_lanes(Context())
+    await _auto_mount_configured_lanes(ctx_env)
+
+    # Resuming an existing persisted session through run_repl closes active handle cleanly
+    from magimoire.cli import _create_cli_agent
+
+    ctx_resume = create_harness(storage_dir=tmp_path / "resume_store")
+    await ctx_resume.flush()
+    persisted = ctx_resume.sessions.create("s-persisted")
+    ctx_resume.sessions.log_event(
+        persisted,
+        EventType.USER_MESSAGE,
+        {"role": "user", "content": [{"type": "text", "text": "hi"}]},
+    )
+    await ctx_resume.sessions.flush()
+    ctx_resume.sessions.close("s-persisted")
+    resumed_agent, resumed_sess = await _create_cli_agent(
+        ctx_resume, session_id="s-persisted"
+    )
+    assert resumed_sess.session_id == "s-persisted"
+    assert resumed_agent.model is not None

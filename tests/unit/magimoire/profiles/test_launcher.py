@@ -24,7 +24,16 @@ def test_profiles_root_and_profile_dir_validation(
     assert launcher.profiles_root() == home
     assert launcher.profile_dir("work") == home / "work"
     monkeypatch.delenv(launcher.HOME_ENV)
-    assert launcher.profiles_root() == Path.home() / ".magi" / launcher.PROFILE_DIR
+    monkeypatch.delenv(launcher.LEGACY_HOME_ENV, raising=False)
+    assert launcher.profiles_root() == Path.home() / ".magimoire" / launcher.PROFILE_DIR
+    legacy_root = tmp_path / "legacy"
+    monkeypatch.setenv(launcher.LEGACY_HOME_ENV, str(legacy_root))
+    assert launcher.profiles_root() == legacy_root / launcher.PROFILE_DIR
+    monkeypatch.delenv(launcher.LEGACY_HOME_ENV)
+    monkeypatch.delenv("MAGITECH_SESSIONS_DIR", raising=False)
+    assert launcher.default_sessions_dir() == Path.home() / ".magimoire" / "sessions"
+    monkeypatch.setenv("MAGITECH_SESSIONS_DIR", str(tmp_path / "sess"))
+    assert launcher.default_sessions_dir() == tmp_path / "sess"
     with pytest.raises(ValueError, match="must not be blank"):
         launcher.profile_dir("   ")
     with pytest.raises(ValueError, match="reserved"):

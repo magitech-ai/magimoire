@@ -153,6 +153,17 @@ async def test_permission_bridge(tmp_path: Path) -> None:
     assert requests[0]["method"] == "session/request_permission"
     assert requests[0]["options"][0]["kind"] == "allow_once"
 
+    async def _allow_always(_method: str, _params: Any, *_args: Any) -> Any:
+        return {"outcome": {"kind": "allow_always"}}
+
+    transport.request = _allow_always  # type: ignore[assignment]
+    assert (
+        await server._on_approval_request(
+            {"agent": agent, "toolName": "bash", "callId": "c-always"}
+        )
+        == "allowed-session"
+    )
+
     called: list[str] = []
 
     async def _next(_payload: Any) -> str:

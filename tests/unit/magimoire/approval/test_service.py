@@ -39,7 +39,7 @@ def test_calculate_argument_digest_canonical_json() -> None:
 
 def test_vocabulary_is_closed() -> None:
     assert ALL_OUTCOMES == frozenset(
-        {"allowed-once", "rejected", "cancelled", "unavailable"}
+        {"allowed-once", "allowed-session", "rejected", "cancelled", "unavailable"}
     )
     assert ALL_POLICIES == frozenset({"ask", "never"})
 
@@ -370,3 +370,49 @@ async def test_double_abort_is_idempotent() -> None:
     signal.abort("first")
     signal.abort("second")  # second abort sees cancelled already done
     assert await task == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_allowed_session_grants_without_reprompting() -> None:
+    """allowed-session auto-approves subsequent asks for the same tool in that session only."""
+    ctx = Context()
+    SessionProjectionRegistry(ctx)
+    service = ApprovalService(ctx)
+    s1 = _session_with_turn("sess-grant-1")
+    s2 = _session_with_turn("sess-grant-2")
+    prompts: list[str] = []
+
+    async def _handler(req: dict[str, object]) -> str:
+        name = str(req.get("toolName") or "")
+        prompts.append(name)
+        return "allowed-session" if name == "bash" else "allowed-once"
+
+    service.set_handler(_handler)  # type: ignore[arg-type]
+
+    assert (
+        await service.request({"agent": _agent(s1), "toolName": "bash"})
+        == "allowed-session"
+    )
+    assert (
+        await service.request({"agent": _agent(s1), "toolName": "bash"})
+        == "allowed-session"
+    )
+    assert prompts == ["bash"]  # second bash in s1 did not re-prompt
+
+    # Different tool or different session still prompts
+    assert (
+        await service.request({"agent": _agent(s1), "toolName": "edit"})
+        == "allowed-once"
+    )
+    assert (
+        await service.request({"agent": _agent(s2), "toolName": "bash"})
+        == "allowed-session"
+    )
+    assert prompts == ["bash", "edit", "bash"]
+
+    service.clear_session_grants(s1)
+    assert (
+        await service.request({"agent": _agent(s1), "toolName": "bash"})
+        == "allowed-session"
+    )
+    assert prompts == ["bash", "edit", "bash", "bash"]

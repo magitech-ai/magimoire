@@ -34,5 +34,6 @@ class ComponentManifest(BaseModel):
     hooks: list[str] = Field(default_factory=list)
     requires_services: list[str] = Field(default_factory=list)
     recommended_components: list[str] = Field(default_factory=list)
+    stability: str | None = None
     enabled: bool = True
     path: Path | None = None

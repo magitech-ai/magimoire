@@ -12,6 +12,7 @@ import base64
 import inspect
 import os
 import re
+import sys
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, cast
@@ -73,7 +74,9 @@ BINARY_PREVIEW_MIME_TYPES = {
 
 # The outcomes a UI principal may settle an approval with. "unavailable" is a
 # system verdict produced when no answerer is live, never a user decision.
-USER_APPROVAL_OUTCOMES = frozenset({"allowed-once", "rejected", "cancelled"})
+USER_APPROVAL_OUTCOMES = frozenset(
+    {"allowed-once", "allowed-session", "rejected", "cancelled"}
+)
 
 
 class InteractionBridge:
@@ -313,6 +316,8 @@ class RemoteControllers:
             "schedule/create": self.schedule_create,
             "schedule/edit": self.schedule_edit,
             "schedule/run": self.schedule_run,
+            "plan/status": self.plan_status,
+            "plan/set": self.plan_set,
             "goal/apply": self.goal_apply,
             "goal/get": self.goal_get,
             "permission/catalog": self.permission_catalog,
@@ -553,7 +558,7 @@ class RemoteControllers:
             "provider": params.get("provider", "mock"),
             "model": params.get("model", "mock"),
         }
-        effort = params.get("effort")
+        effort = params.get("effort") or params.get("reasoningEffort")
         if isinstance(effort, str) and effort:
             options["reasoningEffort"] = effort
         return options
@@ -626,6 +631,46 @@ class RemoteControllers:
                         create_options["meta"] = {"agentPreset": preset}
                     handle = await agents.create(create_options)
                 self._agents[session_id] = handle
+            elif any(
+                k in agent_options for k in ("provider", "model", "reasoningEffort")
+            ):
+                agent = handle["agent"]
+                current = dict(agent.model.current() or {})
+                selected = dict(current)
+                for key in ("provider", "model", "reasoningEffort"):
+                    if agent_options.get(key):
+                        selected[key] = agent_options[key]
+                if (
+                    "provider" in selected
+                    and "model" in selected
+                    and selected != current
+                ):
+                    agent.model.select(selected)
+
+        if (
+            len(content) == 1
+            and content[0].get("type") == "text"
+            and isinstance(content[0].get("text"), str)
+            and content[0]["text"].lstrip().startswith("/")
+        ):
+            commands = self.ctx.get("commands", None, strict=False)
+            raw_cmd = content[0]["text"].strip()
+            cmd_name = raw_cmd.split(maxsplit=1)[0].lstrip("/").lower()
+            if commands is not None and any(
+                str(desc.name).lower() == cmd_name for desc in commands.descriptors()
+            ):
+                cmd_exec = await commands.execute(handle["agent"], raw_cmd)
+                cmd_text = (
+                    str(cmd_exec.result.text)
+                    if cmd_exec is not None and getattr(cmd_exec, "result", None)
+                    else ""
+                )
+                return {
+                    "sessionId": session_id,
+                    "messageId": f"cmd-{uuid.uuid4().hex}",
+                    "commandResult": cmd_text,
+                }
+
         message = create_user_message(content=content, source={"kind": "user-rpc"})
         handle["agent"].followup(message)
         return {"sessionId": session_id, "messageId": str(message.get("id", ""))}
@@ -1290,13 +1335,16 @@ class RemoteControllers:
         )
         llm = self.ctx.get("llm", None, strict=False)
         models_configured = bool(llm.list_providers()) if llm is not None else False
-        app_origin = str(os.environ.get("MTH_WEB_URL", "") or "").strip()
+        app_origin = str(
+            os.environ.get("MAGI_WEB_URL") or os.environ.get("MTH_WEB_URL") or ""
+        ).strip()
+        is_desktop = self._is_desktop_host()
         return {
             "profile": profile_name if isinstance(profile_name, str) else None,
             "appOrigin": app_origin,
             "liveshare": self.ctx.get("liveshareOwner", None, strict=False) is not None,
             "automations": self.ctx.get("schedule", None, strict=False) is not None,
-            "browser": profile_name == "desktop"
+            "browser": is_desktop
             or self.ctx.get("browser", None, strict=False) is not None,
             "subagents": self.ctx.get("subagents", None, strict=False) is not None,
             "agentTeam": team_enabled,
@@ -1488,7 +1536,65 @@ class RemoteControllers:
         delivered = await self._deliver_text(
             session_id, [{"type": "text", "text": prompt}], {}
         )
+        self._schedule_service().record_delivery(task_id, session_id=session_id)
         return {"taskId": task_id, **delivered}
+
+    # plan mode seam
+    def _plan_service(self) -> Any:
+        service = self.ctx.get("planMode", None, strict=False)
+        if service is None:
+            raise RuntimeError("plan mode service is unavailable")
+        return service
+
+    async def plan_status(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Read current and logged plan mode status for one session."""
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        plan = self._plan_service()
+        handle = self._agents.get(session_id)
+        if handle is not None:
+            agent = handle["agent"]
+            return {
+                "sessionId": session_id,
+                "active": bool(plan.selected_active(agent)),
+                "loggedActive": bool(plan.logged_active(agent)),
+                "entered": bool(plan.entered(agent)),
+            }
+        session = self._workspace_session(session_id)
+        state = (
+            plan._handle.state_of(session)
+            if getattr(plan, "_handle", None) is not None
+            else {"active": False, "entered": False}
+        )
+        return {
+            "sessionId": session_id,
+            "active": bool(state.get("active", False)),
+            "loggedActive": bool(state.get("active", False)),
+            "entered": bool(state.get("entered", False)),
+        }
+
+    async def plan_set(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Toggle plan mode on a live session agent."""
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        active = params.get("active")
+        if not isinstance(active, bool):
+            raise TypeError("active must be a boolean")
+        narrate = params.get("narrate", True)
+        if not isinstance(narrate, bool):
+            raise TypeError("narrate must be a boolean")
+        plan = self._plan_service()
+        handle = self._agents.get(session_id)
+        if handle is None:
+            raise ValueError(f"no live agent for session: {session_id}")
+        agent = handle["agent"]
+        outcome = plan.set(agent, active, narrate=narrate)
+        return {
+            "sessionId": session_id,
+            "active": bool(plan.selected_active(agent)),
+            "loggedActive": bool(plan.logged_active(agent)),
+            "outcome": outcome,
+        }
 
     # goal seam
     def _goal_service(self) -> Any:
@@ -1848,9 +1954,32 @@ class RemoteControllers:
         return {"signedIn": False}
 
     # native file actions (dsh present.open / present.host parity)
+    def _is_desktop_host(self) -> bool:
+        profile = self._profile_context()
+        return (
+            profile.get("name") == "desktop"
+            or bool(profile.get("desktop"))
+            or self.ctx.get("desktopHost", None, strict=False) is not None
+        )
+
+    @staticmethod
+    def _desktop_file_manager() -> str:
+        if sys.platform == "darwin":
+            return "Finder"
+        if sys.platform == "win32":
+            return "Explorer"
+        return "File Manager"
+
     async def present_host(self, params: dict[str, Any]) -> dict[str, Any]:
         """Truthful host metadata for native file actions."""
         self._require_owner(params)
+        if self._is_desktop_host():
+            return {
+                "available": True,
+                "name": "magitech",
+                "fileManager": self._desktop_file_manager(),
+                "actions": ["open", "reveal"],
+            }
         return {
             "available": True,
             "name": "magitech",
@@ -1869,8 +1998,11 @@ class RemoteControllers:
         if isinstance(index, bool) or not isinstance(index, int) or index < 0:
             raise ValueError("index must be a non-negative integer")
         action = params.get("action", "open")
-        if action != "open":
+        is_desktop = self._is_desktop_host()
+        if action == "reveal" and not is_desktop:
             raise ValueError("reveal is not available in the Web host")
+        if action not in ("open", "reveal"):
+            raise ValueError(f"unsupported present action: {action}")
         session = self._workspace_session(session_id)
         event = next(
             (

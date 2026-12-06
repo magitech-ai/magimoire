@@ -153,7 +153,7 @@ class ApprovalRequestParams(TypedDict):
 
 
 class ApprovalRequestResult(TypedDict):
-    outcome: Literal["allowed-once", "rejected", "cancelled"]
+    outcome: Literal["allowed-once", "allowed-session", "rejected", "cancelled"]
 
 
 class SdkUserQuestionRequest(TypedDict):
@@ -333,6 +333,12 @@ class JsonRpcLineTransport:
                 await self._task
             self._task = None
         self._fail_pending(RuntimeError("JSON-RPC transport closed"))
+
+    async def wait_closed(self) -> None:
+        """Wait until the protocol read loop terminates."""
+        if self._task is not None:
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._task
 
     async def flush(self) -> None:
         """Order prior frames behind an empty barrier and surface write failures."""

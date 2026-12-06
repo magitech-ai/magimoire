@@ -234,3 +234,41 @@ async def test_present_open_refuses_traversal_and_unsupported_actions(
                 "action": "reveal",
             },
         )
+
+
+@pytest.mark.asyncio
+async def test_present_desktop_supports_reveal(ctx: Any, tmp_path: Path) -> None:
+    """Desktop profile advertises fileManager + open/reveal and allows reveal."""
+    controllers = RemoteControllers(ctx)
+    session = await _session(controllers, tmp_path)
+    (tmp_path / "out.md").write_text("hi", encoding="utf-8")
+    ev = session.append(
+        "deliverables/presented",
+        {"turn": 1, "callId": "c1", "files": [{"path": "out.md"}]},
+    )
+    ctx.provide("profileContext", {"name": "desktop"})
+    host = await controllers.call("present/host", OWNER)
+    assert host["fileManager"] is not None
+    assert host["actions"] == ["open", "reveal"]
+    revealed = await controllers.call(
+        "present/open",
+        {
+            **OWNER,
+            "sessionId": "s-present",
+            "seq": ev.seq,
+            "index": 0,
+            "action": "reveal",
+        },
+    )
+    assert revealed["action"] == "reveal"
+    with pytest.raises(ValueError, match="unsupported present action"):
+        await controllers.call(
+            "present/open",
+            {
+                **OWNER,
+                "sessionId": "s-present",
+                "seq": ev.seq,
+                "index": 0,
+                "action": "bogus",
+            },
+        )

@@ -9,10 +9,15 @@ Reference: ``packages/credentials/credentials``.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any, ClassVar, Literal, Protocol, Self, TypedDict, cast
 
+import yaml
 from animas import Context, Service
+
+from magimoire.profiles.launcher import default_home_dir
 
 __all__ = [
     "CredentialConfig",
@@ -114,6 +119,9 @@ class CredentialProvider(Protocol):
 class CredentialConfig(TypedDict, total=False):
     """Optional configuration for the credential service."""
 
+    store_path: str | None
+    persist: bool | None
+
 
 class CredentialService(Service):
     """Shared credential service creating and managing secret references.
@@ -139,6 +147,48 @@ class CredentialService(Service):
         self._records: dict[str, CredentialRecord] = {}  # key -> record
         self._provider: CredentialProvider | None = None
         ctx.reflect.provide("credentials", self, None)
+        self._load_local_store()
+
+    def _resolve_store_path(self) -> Path | None:
+        explicit = self.cfg.get("store_path")
+        if explicit:
+            return Path(str(explicit))
+        env_path = os.environ.get("MAGITECH_CREDENTIALS_PATH")
+        if env_path:
+            return Path(env_path)
+        if (
+            self.cfg.get("persist")
+            or os.environ.get("MAGIMOIRE_HOME")
+            or os.environ.get("MTH_HOME")
+        ):
+            return default_home_dir() / "credentials.yaml"
+        return None
+
+    def _load_local_store(self) -> None:
+        path = self._resolve_store_path()
+        if path is None or not path.is_file():
+            return
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        for k, v in (data.get("refs") or {}).items():
+            self._stored[str(k)] = str(v)
+        for k, v in (data.get("records") or {}).items():
+            self._records[str(k)] = cast(CredentialRecord, dict(v))
+
+    def _save_local_store(self) -> None:
+        if self._provider is not None:
+            return
+        path = self._resolve_store_path()
+        if path is None:
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "refs": {str(k): str(v) for k, v in self._stored.items()},
+            "records": {str(k): dict(v) for k, v in self._records.items()},
+        }
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(yaml.safe_dump(payload, sort_keys=True), encoding="utf-8")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
 
     def credential_ref(self, name: str) -> CredentialRef:
         """Create a branded CredentialRef from a POSIX shell identifier."""
@@ -211,6 +261,7 @@ class CredentialService(Service):
         if value == "":
             return
         self._stored[ref] = value
+        self._save_local_store()
         self.ctx.emit("credentials/reference-updated", ref)
 
     def unset(self, ref: CredentialRef) -> None:
@@ -220,6 +271,7 @@ class CredentialService(Service):
         """
         if ref in self._stored:  # pragma: no cover - unset absent key is no-op
             del self._stored[ref]
+            self._save_local_store()
             self.ctx.emit("credentials/reference-updated", ref)
 
     def read_record(self, key: CredentialKey) -> CredentialRecord | None:
@@ -265,11 +317,13 @@ class CredentialService(Service):
         if updated is None:
             if current is not None:
                 del self._records[key]
+                self._save_local_store()
                 self.ctx.emit("credentials/record-updated", key)
             return None
         if current == updated:  # pragma: no cover - mutation returns unchanged value
             return updated
         self._records[key] = updated
+        self._save_local_store()
         self.ctx.emit("credentials/record-updated", key)
         return updated
 
@@ -280,6 +334,7 @@ class CredentialService(Service):
         """
         if key in self._records:
             del self._records[key]
+            self._save_local_store()
             self.ctx.emit("credentials/record-updated", key)
 
     async def check(self) -> None:  # pragma: no cover - lifecycle check

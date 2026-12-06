@@ -21,7 +21,8 @@ from animas.profile_yaml import load_yaml
 
 from magimoire.profiles.merge import merge_bundle_rows, profile_rows_from_source
 
-HOME_ENV = "MTH_HOME"
+HOME_ENV = "MAGIMOIRE_HOME"
+LEGACY_HOME_ENV = "MTH_HOME"
 PROFILE_DIR = "profiles"
 PROFILE_FILE = "animas.patch.yaml"
 MANIFEST_FILE = "pyproject.toml"
@@ -31,11 +32,21 @@ SHIPPED_TEMPLATES = frozenset({"base", "headless", "sdk", "sdk-minimal", "acp", 
 RESERVED_NAMES = frozenset({"desktop"})
 
 
+def default_home_dir() -> Path:
+    """Return the Magimoire home directory, defaulting to ``~/.magimoire``."""
+    configured = os.environ.get(HOME_ENV) or os.environ.get(LEGACY_HOME_ENV)
+    return Path(configured) if configured else Path.home() / ".magimoire"
+
+
+def default_sessions_dir() -> Path:
+    """Return the session storage directory, honoring ``MAGITECH_SESSIONS_DIR``."""
+    configured = os.environ.get("MAGITECH_SESSIONS_DIR")
+    return Path(configured) if configured else default_home_dir() / "sessions"
+
+
 def profiles_root() -> Path:
-    """Return the profile root, defaulting to ``~/.mth/profiles``."""
-    configured = os.environ.get(HOME_ENV)
-    base = Path(configured) if configured else Path.home() / ".magi"
-    return base / PROFILE_DIR
+    """Return the profile root, defaulting to ``~/.magimoire/profiles``."""
+    return default_home_dir() / PROFILE_DIR
 
 
 def profile_dir(name: str) -> Path:

@@ -8,6 +8,7 @@ import argparse
 import asyncio
 import inspect
 import json
+import os
 import sys
 import uuid
 from dataclasses import dataclass
@@ -21,8 +22,12 @@ from magimoire.agent.cancellation import AbortError
 from magimoire.agent.model_selection import install_model_selection
 from magimoire.headless_json import HeadlessJsonProjection
 from magimoire.llm.message import create_user_message
-from magimoire.llm.slug import parse_model_slug
+from magimoire.llm.slug import (
+    resolve_default_route_sync,
+    resolve_route_async,
+)
 from magimoire.profiles.launcher import (
+    default_sessions_dir,
     dump_config,
     dump_config_schema,
     edit_components,
@@ -83,17 +88,26 @@ async def _create_cli_agent(
     model: str | None = None,
     session_id: str | None = None,
 ) -> tuple[Any, Session]:
-    """Create an owned agent through the unified (Phase 3) driver.
+    """Create or resume an owned agent through the unified (Phase 3) driver.
 
     All CLI paths use this helper so ``repl`` and ``headless`` share
     one driver, one event namespace, and one plugin surface.
     """
-    provider, model_name = _resolve_headless_route(ctx, model)
+    provider, model_name = await _resolve_cli_route(ctx, model)
     options: dict[str, Any] = {
         "sessionId": session_id or f"cli-{uuid.uuid4()}",
         "agentOptions": {"provider": provider, "model": model_name},
     }
-    handle = await ctx.agents.create(options)
+    if (
+        session_id is not None
+        and ctx.sessions.get(session_id) is None
+        and ctx.sessions.read(session_id) is not None
+    ):
+        handle = await ctx.agents.resume(
+            {"resumeSessionId": session_id, "agentOptions": options["agentOptions"]}
+        )
+    else:
+        handle = await ctx.agents.create(options)
     return handle["agent"], handle["agent"].session
 
 
@@ -107,13 +121,63 @@ async def _drain_and_flush(ctx: Context) -> None:
 
 def _resolve_headless_route(ctx: Context, model_arg: str | None) -> tuple[str, str]:
     """Resolve ``(provider, model)`` for headless execution."""
-    if model_arg and "/" in model_arg:
-        provider, model = parse_model_slug(model_arg)
-        return provider, model
-    registered = ctx.llm.list_providers()
-    provider = registered[0]["id"] if registered else "mock"
-    model = model_arg or "mock"
-    return provider, model
+    return resolve_default_route_sync(ctx, model_arg)
+
+
+async def _resolve_cli_route(ctx: Context, model_arg: str | None) -> tuple[str, str]:
+    """Resolve ``(provider, model)``, consulting registered adapter catalogs."""
+    return await resolve_route_async(ctx, model_arg)
+
+
+async def _auto_mount_configured_lanes(ctx: Context) -> None:
+    """Activate built-in conduit lanes when their API key env var is present."""
+    from magimoire.llm.conduit.provider_data import LANES, PROVIDER_DATA
+
+    creds = ctx.get("credentials", None, strict=False)
+    loader = ctx.get("loader", None, strict=False)
+    entry = None
+    if loader is not None and hasattr(loader, "entries"):
+        entry = next(
+            (e for e in loader.entries() if getattr(e, "id", None) == "llm-conduit"),
+            None,
+        )
+    if entry is None or getattr(entry, "fiber", None) is None:
+        return
+    providers: dict[str, Any] = dict(
+        (entry.fiber.raw_config or {}).get("providers") or {}
+    )
+    added = False
+    for lane in LANES:
+        if lane in providers:
+            continue
+        env_names = PROVIDER_DATA.get(lane, {}).get("env", [])
+        matched = next(
+            (
+                env_name
+                for env_name in env_names
+                if (creds is not None and creds.resolve(env_name) is not None)
+                or bool(os.environ.get(env_name, "").strip())
+            ),
+            None,
+        )
+        if matched is not None:
+            providers[lane] = {"apiKeyEnv": matched}
+            added = True
+    if added:
+        await entry.fiber.update(
+            {**(entry.fiber.raw_config or {}), "providers": providers}
+        )
+
+
+async def _wait_stdio_server(server: Any) -> None:
+    """Wait for an active stdio JSON-RPC server (SDK or ACP) until disconnect."""
+    transport = getattr(server, "transport", None)
+    wait_closed = getattr(transport, "wait_closed", None)
+    if callable(wait_closed):
+        await wait_closed()
+    eof_task = getattr(server, "_eof_task", None) or getattr(server, "_exit_task", None)
+    if inspect.isawaitable(eof_task):
+        await eof_task
 
 
 def _report_headless_failure(error: BaseException, *, json_mode: bool) -> int:
@@ -145,7 +209,7 @@ async def _run_headless(
                 'a task is required, for example: magi headless "run the tests"'
             )
 
-        provider_name, model_name = _resolve_headless_route(ctx, model)
+        provider_name, model_name = await _resolve_cli_route(ctx, model)
         agent_options = {"provider": provider_name, "model": model_name}
 
         def _setup(agent_ctx: Context, created_agent: Any) -> None:
@@ -304,11 +368,16 @@ class ReplDispatcher:
         session: Session,
         model: str | None = None,
         out: Any = print,
+        *,
+        on_model_change: Any = None,
+        on_session_new: Any = None,
     ) -> None:
         self.ctx = ctx
         self.session = session
         self.model = model
         self.out = out
+        self._on_model_change = on_model_change
+        self._on_session_new = on_session_new
         self._disposers: list[Any] = []
         self._install_commands()
 
@@ -350,10 +419,12 @@ class ReplDispatcher:
             ]
             return CommandResult.success("\n" + "\n".join(lines))
 
-        def model_command(invocation: Any) -> CommandResult:
+        async def model_command(invocation: Any) -> CommandResult:
             arg = invocation.raw_input.strip()
             if arg:
                 self.model = arg
+                if self._on_model_change is not None:
+                    await self._on_model_change(arg)
                 return CommandResult.success(f"Active model set to: {self.model}")
             return CommandResult.success(f"Current model: {self.model or '(default)'}")
 
@@ -361,7 +432,7 @@ class ReplDispatcher:
             self.out("\033[H\033[J", end="")
             return CommandResult.success()
 
-        def session_command(invocation: Any) -> CommandResult:
+        async def session_command(invocation: Any) -> CommandResult:
             subparts = invocation.raw_input.strip().split(maxsplit=1)
             subcmd = subparts[0] if subparts else "list"
             subarg = subparts[1] if len(subparts) > 1 else ""
@@ -371,7 +442,10 @@ class ReplDispatcher:
                     f"Sessions ({len(sessions)}): {', '.join(sessions) if sessions else 'none'}"
                 )
             if subcmd == "new":
-                self.session = self.ctx.sessions.create()
+                if self._on_session_new is not None:
+                    self.session = await self._on_session_new()
+                else:
+                    self.session = self.ctx.sessions.create()
                 return CommandResult.success(
                     f"Started new session: {self.session.session_id}"
                 )
@@ -457,8 +531,35 @@ async def run_repl(
     (``agent/assistant-stream`` and ``session/event``) so the REPL and
     ``headless`` consume the same event namespace and plugin surface.
     """
-    agent, current_session = await _create_cli_agent(ctx, model=model)
-    dispatcher = ReplDispatcher(ctx, current_session, model=model, out=out_fn)
+    agent, current_session = await _create_cli_agent(
+        ctx,
+        model=model,
+        session_id=session.session_id if session is not None else None,
+    )
+
+    async def _apply_model(slug: str) -> None:
+        provider, model_id = await _resolve_cli_route(ctx, slug)
+        if "/" not in slug:
+            current = agent.model.current() or {}
+            provider = str(current.get("provider") or provider)
+        agent.model.select({"provider": provider, "model": model_id})
+
+    async def _switch_session() -> Session:
+        nonlocal agent, current_session
+        agent, current_session = await _create_cli_agent(
+            ctx,
+            model=dispatcher.model,
+        )
+        return current_session
+
+    dispatcher = ReplDispatcher(
+        ctx,
+        current_session,
+        model=model,
+        out=out_fn,
+        on_model_change=_apply_model,
+        on_session_new=_switch_session,
+    )
 
     out_fn("✨ Magimoire (magi) Interactive REPL")
     out_fn(f"Session: {current_session.id} | Model: {dispatcher.model or '(default)'}")
@@ -488,8 +589,16 @@ async def run_repl(
             )
         elif event.type == EventType.TOOL_RESULT:
             payload = event.payload or {}
-            status = "ERROR" if payload.get("is_error") else "OK"
-            out_fn(f"\n✔️ [{status}] {payload.get('name')}")
+            raw_msg = payload.get("message")
+            msg = raw_msg if isinstance(raw_msg, dict) else {}
+            tool_name = msg.get("toolName") or payload.get("name")
+            is_error = (
+                bool(msg["isError"])
+                if "isError" in msg
+                else bool(payload.get("is_error"))
+            )
+            status = "ERROR" if is_error else "OK"
+            out_fn(f"\n✔️ [{status}] {tool_name}")
 
     stop_stream = ctx.on("agent/assistant-stream", _on_stream)
     stop_events = ctx.on("session/event", _on_session_event)
@@ -584,8 +693,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--storage",
-        default=".sessions",
-        help="Directory to persist JSONL session logs (default: .sessions)",
+        default=None,
+        help="Directory to persist JSONL session logs (default: ~/.magimoire/sessions)",
     )
     parser.add_argument(
         "--profile",
@@ -747,7 +856,11 @@ async def main_async(argv: list[str] | None = None) -> int:
         print("\n".join(components) if components else "(none)")
         return 0
 
-    storage_path = Path(args.storage) if args.storage and args.storage.strip() else None
+    storage_path = (
+        default_sessions_dir()
+        if args.storage is None
+        else (Path(args.storage) if args.storage.strip() else None)
+    )
     ctx = create_harness(
         storage_dir=storage_path,
         profile=source,
@@ -773,11 +886,18 @@ async def main_async(argv: list[str] | None = None) -> int:
         ctx.llm.register_adapter(
             [script_spec.provider], ScriptedLlmAdapter(script_spec)
         )
-    elif not ctx.llm.providers and not ctx.llm.list_providers():
-        from magimoire.llm.service import MockLlmAdapter, MockLLMProvider
+    else:
+        if not ctx.llm.list_providers():
+            await _auto_mount_configured_lanes(ctx)
+        if not ctx.llm.providers and not ctx.llm.list_providers():
+            from magimoire.llm.service import MockLlmAdapter, MockLLMProvider
 
-        ctx.llm.register_provider("mock", MockLLMProvider())
-        ctx.llm.register_adapter(["mock"], MockLlmAdapter())
+            ctx.llm.register_provider("mock", MockLLMProvider())
+            ctx.llm.register_adapter(["mock"], MockLlmAdapter())
+            print(
+                "magi: no LLM provider configured; using offline mock provider",
+                file=sys.stderr,
+            )
 
     if cmd == "headless":
         effective_model = args.model
@@ -867,6 +987,13 @@ async def main_async(argv: list[str] | None = None) -> int:
         return 0
 
     else:
+        sdk_server = ctx.get("sdkServer", None, strict=False)
+        acp_server = ctx.get("acpServer", None, strict=False)
+        if sdk_server is not None or acp_server is not None:
+            server = sdk_server if sdk_server is not None else acp_server
+            await _wait_stdio_server(server)
+            await _drain_and_flush(ctx)
+            return 0
         # Default or 'repl': run interactive REPL
         await run_repl(ctx, model=args.model)
         await _drain_and_flush(ctx)

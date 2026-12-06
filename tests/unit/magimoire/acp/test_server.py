@@ -378,3 +378,19 @@ async def test_acp_config_validation_branches(tmp_path: Path) -> None:
         )
     ctx.llm.resolve_model_info = original_resolve  # type: ignore[method-assign]
     handle["agent"].model.current = original_current  # type: ignore[method-assign]
+
+    # Populate configOptions dynamically from catalog and agentDefaultModel
+    ctx2, server2, _ = await _server(tmp_path / "opts")
+    server2.config = {"provider": "mock"}
+    await server2._refresh_config_options("s-no-prov", None)
+    ctx2.agentDefaultModel.set("", "")
+    created_def = await server2.dispatch("session/new", {"cwd": str(tmp_path / "opts")})
+    assert created_def["configOptions"][0]["currentValue"] == "mock"
+    assert created_def["configOptions"][0]["options"]
+
+    # When provider listing fails, refresh degrades gracefully with no options
+    async def _fail_list(_p: str) -> list[dict[str, Any]]:
+        raise RuntimeError("list error")
+
+    ctx2.llm.list_models = _fail_list  # type: ignore[method-assign]
+    await server2.dispatch("session/new", {"cwd": str(tmp_path / "opts")})
