@@ -2,17 +2,26 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 from animas import Context, Disposer, EventMode
 
-from magimoire.agent.cancellation import AbortSignal
 from magimoire.llm.conduit.adapter import ConduitAdapter
 from magimoire.llm.conduit.config import ResolvedProfile, resolve_profiles
+from magimoire.llm.conduit.discovery import (
+    StoredModelDiscoveryProfile,
+    discover_models,
+)
 from magimoire.llm.conduit.provider_data import LANES, PROVIDER_DATA
-from magimoire.llm.types import LlmConfigurableProvider, LlmDiscoveredModel
+from magimoire.llm.types import (
+    LlmConfigurableProvider,
+    LlmDiscoveredModel,
+    LlmModelDiscoveryRequest,
+)
 
 logger = logging.getLogger("magimoire.llm.conduit")
 
@@ -42,23 +51,27 @@ def directory_entries(
             entry["baseURLEnv"] = list(base_url_env)
         entries[provider] = entry
     for provider, profile in profiles.items():
+        static = PROVIDER_DATA.get(provider, {})
         declared_entry: LlmConfigurableProvider = {
             "provider": provider,
             "displayName": profile.display_name,
             "settingsNs": settings_ns,
             "settingsPath": ["providers", provider],
-            "declared": True,
+            "declared": provider not in LANES,
             "nativeAuth": {
                 "env": list(
-                    PROVIDER_DATA.get(provider, {}).get("env", [])
+                    static.get("env", [])
                     or ([profile.api_key_env] if profile.api_key_env else [])
                 ),
                 "oauth": False,
             },
         }
-        base_url = profile.profile.resolved_base_url()
+        base_url = profile.profile.resolved_base_url() or static.get("defaultBaseURL")
         if base_url:
             declared_entry["defaultBaseURL"] = base_url
+        base_url_env = static.get("baseURLEnv")
+        if base_url_env:
+            declared_entry["baseURLEnv"] = list(base_url_env)
         entries[provider] = declared_entry
     return list(entries.values())
 
@@ -72,6 +85,9 @@ def _directory_facts(entries: Sequence[LlmConfigurableProvider]) -> tuple[Any, .
                 entry.get("displayName"),
                 entry.get("settingsNs"),
                 tuple(entry.get("settingsPath", ())),
+                entry.get("declared"),
+                entry.get("defaultBaseURL"),
+                tuple(entry.get("nativeAuth", {}).get("env", ())),
             )
             for entry in entries
         )
@@ -84,7 +100,8 @@ def _route_facts(resolved: Mapping[str, ResolvedProfile]) -> tuple[Any, ...]:
         sorted(
             (
                 provider,
-                profile.retry_policy.get("mode") if profile.retry_policy else None,
+                profile.display_name,
+                json.dumps(profile.retry_policy, sort_keys=True),
             )
             for provider, profile in resolved.items()
         )
@@ -148,6 +165,42 @@ def apply(
     if routes:
         registration = llm.register_adapter(routes, adapter)
 
+    def _stored_profile_for(
+        provider: str | None,
+    ) -> StoredModelDiscoveryProfile | None:
+        if not provider:
+            return None
+        profile = resolved.get(provider)
+        if profile is None:
+            return None
+
+        def _lazy_key() -> str | None:
+            # Return None when missing (unlike ResolvedProfile.resolve_api_key,
+            # which raises MISSING_CREDENTIAL) so discovery can probe unauth routes.
+            env_name = profile.api_key_env
+            if not env_name:
+                return None
+            found = _resolve_credential(env_name)
+            if found is not None:
+                return found
+            env_val = os.environ.get(env_name)
+            return env_val if env_val else None
+
+        return StoredModelDiscoveryProfile(
+            headers=profile.headers or None,
+            resolve_api_key=_lazy_key,
+        )
+
+    async def _discover(
+        request: LlmModelDiscoveryRequest,
+    ) -> list[LlmDiscoveredModel]:
+        return await discover_models(
+            request,
+            stored_profile=lambda: _stored_profile_for(request.get("provider")),
+        )
+
+    discovery_disposer = llm.register_model_discovery(SETTINGS_NS, _discover)
+
     current_dir_facts = _directory_facts(directory_entries(resolved))
     # Sentinel: "no route facts established yet" so an empty config update
     # on a dormant mount is still reconciled (branch coverage).
@@ -165,61 +218,36 @@ def apply(
         new_dir_facts = _directory_facts(new_entries)
         new_routes = list(new_resolved)
         new_route_facts = _route_facts(new_resolved)
-        if new_dir_facts != current_dir_facts:
-            directory_handle.replace(new_entries)
-            current_dir_facts = new_dir_facts
-        if new_route_facts != current_route_facts:
-            if registration is None:
-                if new_routes:
-                    registration = llm.register_adapter(new_routes, adapter)
-            else:
-                registration.replace(new_routes)
-            current_route_facts = new_route_facts
+        previous_resolved = resolved
+        previous_routes = list(previous_resolved)
+        previous_registration = registration
+        previous_route_facts = current_route_facts
+        routes_committed = False
         resolved = new_resolved
-
-    # Register model discovery for the llm-conduit namespace
-    async def _conduit_model_discovery(
-        request: Any,
-        signal: AbortSignal | None = None,
-    ) -> list[LlmDiscoveredModel]:
-        """Discover models for the llm-conduit namespace."""
-        llm = ctx.get("llm", None, strict=False)
-        if llm is None:
-            return []
-
-        # Get the provider from the request (or iterate all if not specified)
-        requested_provider = (
-            request.get("provider") if isinstance(request, dict) else None
-        )
-
-        providers = llm.list_providers()
-        models: list[LlmDiscoveredModel] = []
-
-        for provider in providers:
-            provider_id = provider.get("id", "")
-            if requested_provider and provider_id != requested_provider:
-                continue
-            # Use the adapter to list models for this provider
-            try:
-                provider_models = await llm.list_models(provider_id)
-            except BaseException:
-                logger.exception("model discovery failed for provider %s", provider_id)
-                continue
-            for model in provider_models:
-                model_id = model.get("id", "")
-                if model_id:
-                    models.append(
-                        LlmDiscoveredModel(
-                            id=model_id,
-                            name=model.get("name", model_id),
-                            contextWindow=model.get("contextWindow"),
-                            maxTokens=model.get("maxTokens"),
-                            inputModalities=model.get("inputModalities", ["text"]),
-                        )
-                    )
-        return models
-
-    llm.register_model_discovery("llm-conduit", _conduit_model_discovery)
+        try:
+            if new_route_facts != current_route_facts:
+                if registration is None:
+                    if new_routes:
+                        registration = llm.register_adapter(new_routes, adapter)
+                        routes_committed = True
+                else:
+                    registration.replace(new_routes)
+                    routes_committed = True
+                current_route_facts = new_route_facts
+            if new_dir_facts != current_dir_facts:
+                directory_handle.replace(new_entries)
+                current_dir_facts = new_dir_facts
+        except Exception:
+            resolved = previous_resolved
+            if routes_committed:
+                if previous_registration is None:
+                    assert registration is not None
+                    registration()
+                    registration = None
+                else:
+                    previous_registration.replace(previous_routes)
+                current_route_facts = previous_route_facts
+            raise
 
     def on_config_update(_resolved: Any) -> None:
         """Accept this fiber's config update in place and reconcile.
@@ -246,6 +274,7 @@ def apply(
 
     def _teardown() -> None:
         config_update_listener()
+        discovery_disposer()
         if registration is not None:
             registration()
         directory_handle()

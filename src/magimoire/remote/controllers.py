@@ -11,6 +11,7 @@ import asyncio
 import base64
 import inspect
 import os
+import re
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, cast
@@ -24,7 +25,10 @@ from magimoire.feedback.types import (
 )
 from magimoire.goal.types import GoalRef
 from magimoire.headless_json import bound_json_line
+from magimoire.llm.api_key import normalize_api_key
 from magimoire.llm.conduit.config import resolve_profiles
+from magimoire.llm.conduit.provider_data import SUPPORTED_APIS
+from magimoire.llm.error import RemoteError
 from magimoire.llm.message import create_user_message
 from magimoire.llm.types import LlmModelDiscoveryRequest
 from magimoire.profiles.launcher import upsert_profile_row
@@ -32,6 +36,26 @@ from magimoire.session.events import EventType
 from magimoire.subagent.service import ROOT_AGENT_NAME
 
 DEFAULT_WORKSPACE_MAX_BYTES = 1_048_576
+_CREDENTIAL_REF_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_PRESERVED_PROFILE_FIELDS = (
+    "headers",
+    "compat",
+    "modelOverrides",
+    "defaultInput",
+    "defaultContextWindow",
+    "defaultMaxTokens",
+    "streamIdleTimeoutMs",
+    "timeoutMs",
+    "maxRequestImageBytes",
+    "maxRequestImages",
+    "imageOffloadCountQuantum",
+    "requestImagePixelBudget",
+    "requestImageMaxBytes",
+)
+_CONFLICT_MESSAGE = (
+    "Someone else changed these settings while this card was open. "
+    "Close it and reopen to edit the current values."
+)
 
 # Suffixes the Web/Desktop inspector can classify for a bounded binary preview.
 BINARY_PREVIEW_MIME_TYPES = {
@@ -219,7 +243,9 @@ class RemoteControllers:
         self.ctx = ctx
         self._agents: dict[str, Any] = {}
         self._locks: dict[str, asyncio.Lock] = {}
+        self._llm_config_lock = asyncio.Lock()
         self._change_feeds: dict[str, dict[str, Any]] = {}
+        self._llm_config_revision: int = 0
         self._bridge: InteractionBridge | None = None
         if interactions:
             self._bridge = InteractionBridge(self)
@@ -259,9 +285,12 @@ class RemoteControllers:
             "llm/providers/list": self.llm_providers_list,
             "llm/models/list": self.llm_models_list,
             "llm/configurable-providers/list": self.llm_configurable_providers_list,
-            "llm/discover-models": self.llm_discover_models,
             "llm/providers/configure": self.llm_providers_configure,
             "llm/providers/remove": self.llm_providers_remove,
+            "llm/discover-models": self.llm_discover_models,
+            "credentials/describe": self.credentials_describe,
+            "credentials/set": self.credentials_set,
+            "credentials/unset": self.credentials_unset,
             "host/capabilities": self.host_capabilities,
             "pluginInventory/list": self.plugin_inventory_list,
             "plugins/list": self.plugins_list,
@@ -1019,92 +1048,64 @@ class RemoteControllers:
                     }
         return {}
 
-    async def llm_configurable_providers_list(
-        self, _params: dict[str, Any]
-    ) -> dict[str, Any]:
-        llm = self._llm_service()
+    def _require_credentials_service(self) -> Any:
         creds = self.ctx.get("credentials", None, strict=False)
-        configured: dict[str, dict[str, Any]] = {}
-        for route, cfg in self._conduit_providers().items():
-            item = dict(cfg)
-            ref = item.get("apiKeyEnv")
-            if isinstance(ref, str) and ref and creds is not None:
-                item["credentialStatus"] = creds.describe(CredentialRef(ref))
-            configured[route] = item
-        return {
-            "providers": llm.list_configurable_providers(),
-            "configured": configured,
-        }
+        if creds is None:
+            raise RuntimeError("credentials service is unavailable")
+        return creds
 
-    async def llm_providers_configure(self, params: dict[str, Any]) -> dict[str, Any]:
+    @staticmethod
+    def _require_credential_ref(raw: Any, label: str = "ref") -> str:
+        if not isinstance(raw, str) or not _CREDENTIAL_REF_RE.fullmatch(raw):
+            raise ValueError(f"{label} must be a valid credential reference")
+        return raw
+
+    @staticmethod
+    def _normalize_api_key_or_raise(raw: str) -> str:
+        checked = normalize_api_key(raw)
+        if checked["ok"]:
+            return checked["value"]
+        msg = (
+            "API key must not be blank"
+            if checked["reason"] == "empty"
+            else "API key contains characters no HTTP header can carry"
+        )
+        raise ValueError(msg)
+
+    async def credentials_describe(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Describe one or more credential references without disclosing values."""
         self._require_owner(params)
-        provider = _require_string(params, "provider").strip()
-        profile: dict[str, Any] = {}
-        for key in (
-            "displayName",
-            "api",
-            "baseURL",
-            "models",
-            "apiKeyEnv",
-            "reasoning",
-        ):
-            value = params.get(key)
-            if value is not None and value != "":
-                profile[key] = value
-        api_key = params.get("apiKey")
-        if isinstance(api_key, str) and api_key.strip():
-            creds = self.ctx.get("credentials", None, strict=False)
-            if creds is None:
-                raise RuntimeError("credentials service is unavailable")
-            env_ref = str(
-                profile.get("apiKeyEnv")
-                or f"{provider.upper().replace('-', '_')}_API_KEY"
+        raw_refs = params.get("refs")
+        if not isinstance(raw_refs, list) or not raw_refs or len(raw_refs) > 64:
+            raise ValueError("refs must be a list of 1 to 64 credential references")
+        creds = self._require_credentials_service()
+        described = {
+            ref: creds.describe(CredentialRef(ref))
+            for ref in (
+                self._require_credential_ref(item, "refs[]") for item in raw_refs
             )
-            creds.set(CredentialRef(env_ref), api_key.strip())
-            profile["apiKeyEnv"] = env_ref
-
-        updated = self._conduit_providers()
-        updated[provider] = profile
-        resolve_profiles({"providers": updated})
-
-        loader = self._loader()
-        await loader.update("llm-conduit", {"config": {"providers": updated}})
-        await self.ctx.flush()
-        profile_file = self._profile_context().get("profileFile")
-        if profile_file:
-            upsert_profile_row(
-                str(profile_file),
-                "llm-conduit",
-                name="magimoire.llm.conduit.component:apply",
-                config={"providers": updated},
-            )
-        return {
-            "provider": provider,
-            "configured": True,
-            "providers": self._llm_service().list_providers(),
         }
+        return {"credentials": described}
 
-    async def llm_providers_remove(self, params: dict[str, Any]) -> dict[str, Any]:
+    async def credentials_set(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Store a normalized API key through the credential service."""
         self._require_owner(params)
-        provider = _require_string(params, "provider").strip()
-        updated = self._conduit_providers()
-        removed = updated.pop(provider, None) is not None
-        loader = self._loader()
-        await loader.update("llm-conduit", {"config": {"providers": updated}})
-        await self.ctx.flush()
-        profile_file = self._profile_context().get("profileFile")
-        if profile_file:
-            upsert_profile_row(
-                str(profile_file),
-                "llm-conduit",
-                name="magimoire.llm.conduit.component:apply",
-                config={"providers": updated},
-            )
-        return {
-            "provider": provider,
-            "removed": removed,
-            "providers": self._llm_service().list_providers(),
-        }
+        ref = self._require_credential_ref(params.get("ref"))
+        raw_value = params.get("value")
+        if not isinstance(raw_value, str):
+            raise TypeError("value must be a string")
+        normalized_key = self._normalize_api_key_or_raise(raw_value)
+        creds = self._require_credentials_service()
+        creds.set(CredentialRef(ref), normalized_key)
+        return {"ref": ref, "credential": creds.describe(CredentialRef(ref))}
+
+    async def credentials_unset(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Remove a stored credential reference."""
+        self._require_owner(params)
+        ref = self._require_credential_ref(params.get("ref"))
+        creds = self._require_credentials_service()
+        creds.unset(CredentialRef(ref))
+        return {"ref": ref, "credential": creds.describe(CredentialRef(ref))}
 
     async def llm_discover_models(self, params: dict[str, Any]) -> dict[str, Any]:
         """Discover candidate models for a catalog or draft provider endpoint."""
@@ -1129,6 +1130,150 @@ class RemoteControllers:
                     request[key] = trimmed  # type: ignore[literal-required]
         models = await self._llm_service().remote_discover_models(settings_ns, request)
         return {"models": models}
+
+    def _check_llm_revision(self, params: Mapping[str, Any]) -> None:
+        expected = params.get("expectedRevision")
+        if expected is None:
+            return
+        if isinstance(expected, bool) or not isinstance(expected, int):
+            raise TypeError("expectedRevision must be an integer")
+        if expected != self._llm_config_revision:
+            raise RemoteError(
+                "settings/conflict",
+                _CONFLICT_MESSAGE,
+                {
+                    "expectedRevision": expected,
+                    "actualRevision": self._llm_config_revision,
+                },
+            )
+
+    async def llm_configurable_providers_list(
+        self, _params: dict[str, Any]
+    ) -> dict[str, Any]:
+        llm = self._llm_service()
+        creds = self.ctx.get("credentials", None, strict=False)
+        configured: dict[str, dict[str, Any]] = {}
+        for route, cfg in self._conduit_providers().items():
+            item = dict(cfg)
+            ref = item.get("apiKeyEnv")
+            if isinstance(ref, str) and ref and creds is not None:
+                item["credentialStatus"] = creds.describe(CredentialRef(ref))
+            configured[route] = item
+        return {
+            "providers": llm.list_configurable_providers(),
+            "configured": configured,
+            "revision": self._llm_config_revision,
+            "protocols": sorted(SUPPORTED_APIS),
+            "writable": self.ctx.get("loader", None, strict=False) is not None,
+        }
+
+    async def llm_providers_configure(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        async with self._llm_config_lock:
+            self._check_llm_revision(params)
+            provider = _require_string(params, "provider").strip()
+            updated = self._conduit_providers()
+            if params.get("createOnly") is True and provider in updated:
+                raise RemoteError(
+                    "settings/conflict",
+                    f'provider "{provider}" already exists',
+                    {"provider": provider},
+                )
+            existing = updated.get(provider, {})
+            profile: dict[str, Any] = {
+                field: existing[field]
+                for field in _PRESERVED_PROFILE_FIELDS
+                if field in existing
+            }
+            if "reasoning" not in params and "reasoning" in existing:
+                profile["reasoning"] = existing["reasoning"]
+            for key in ("displayName", "api", "baseURL", "apiKeyEnv", "reasoning"):
+                value = params.get(key)
+                if value is not None and value != "":
+                    profile[key] = value
+            raw_models = params.get("models")
+            if isinstance(raw_models, list) and len(raw_models) > 0:
+                profile["models"] = raw_models
+            existing_policy = existing.get("retryPolicy")
+            base_policy = (
+                dict(existing_policy) if isinstance(existing_policy, Mapping) else {}
+            )
+            raw_policy = params.get("retryPolicy")
+            if isinstance(raw_policy, Mapping) and len(raw_policy) > 0:
+                base_policy.update(raw_policy)
+                profile["retryPolicy"] = base_policy
+            else:
+                siblings = {k: v for k, v in base_policy.items() if k != "mode"}
+                if siblings:
+                    profile["retryPolicy"] = {"mode": "normal", **siblings}
+            api_key = params.get("apiKey")
+            cred_write: tuple[Any, str, str] | None = None
+            if isinstance(api_key, str) and api_key.strip():
+                creds = self._require_credentials_service()
+                normalized_key = self._normalize_api_key_or_raise(api_key)
+                env_ref = str(
+                    profile.get("apiKeyEnv")
+                    or f"{provider.upper().replace('-', '_')}_API_KEY"
+                )
+                profile["apiKeyEnv"] = env_ref
+                cred_write = (creds, env_ref, normalized_key)
+
+            updated[provider] = profile
+            resolve_profiles({"providers": updated})
+
+            loader = self._loader()
+            await loader.update("llm-conduit", {"config": {"providers": updated}})
+            await self.ctx.flush()
+            if cred_write is not None:
+                cred_write[0].set(CredentialRef(cred_write[1]), cred_write[2])
+            profile_file = self._profile_context().get("profileFile")
+            if profile_file:
+                upsert_profile_row(
+                    str(profile_file),
+                    "llm-conduit",
+                    name="magimoire.llm.conduit.component:apply",
+                    config={"providers": updated},
+                )
+            self._llm_config_revision += 1
+            return {
+                "provider": provider,
+                "configured": True,
+                "revision": self._llm_config_revision,
+                "providers": self._llm_service().list_providers(),
+            }
+
+    async def llm_providers_remove(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        async with self._llm_config_lock:
+            self._check_llm_revision(params)
+            provider = _require_string(params, "provider").strip()
+            updated = self._conduit_providers()
+            removed = updated.pop(provider, None) is not None
+            if not removed:
+                return {
+                    "provider": provider,
+                    "removed": False,
+                    "revision": self._llm_config_revision,
+                    "providers": self._llm_service().list_providers(),
+                }
+            loader = self._loader()
+            await loader.update("llm-conduit", {"config": {"providers": updated}})
+            await self.ctx.flush()
+            profile_file = self._profile_context().get("profileFile")
+            if profile_file:
+                upsert_profile_row(
+                    str(profile_file),
+                    "llm-conduit",
+                    name="magimoire.llm.conduit.component:apply",
+                    config={"providers": updated},
+                )
+            self._llm_config_revision += 1
+            return {
+                "provider": provider,
+                "removed": True,
+                "revision": self._llm_config_revision,
+                "providers": self._llm_service().list_providers(),
+            }
 
     async def host_capabilities(self, _params: dict[str, Any]) -> dict[str, Any]:
         """Truthful capability flags derived from live mounted Animas services."""

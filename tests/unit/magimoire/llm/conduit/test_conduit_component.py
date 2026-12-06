@@ -318,131 +318,283 @@ async def test_conduit_resolves_credentials_from_service(
 
 @pytest.mark.asyncio
 async def test_component_registers_model_discovery() -> None:
-    """Verifies the llm-conduit namespace registers model discovery."""
+    """Verifies the llm-conduit namespace registers offline lane discovery and requires llm."""
+    from animas import Context
+
     ctx = _ctx()
-    # Use pollinations which doesn't need an API key
     apply(ctx, config={"providers": {"pollinations": {}}})
 
-    # Discover models through the registered discovery function
     discovered = await ctx.llm.discover_models(
         "llm-conduit", {"provider": "pollinations"}
     )
-
-    # Should return models from the pollinations provider
     assert isinstance(discovered, list)
     assert len(discovered) > 0
     assert any(m["id"] == "openai-fast" for m in discovered)
-    # Check model structure matches LlmDiscoveredModel
     assert "name" in discovered[0]
     assert "inputModalities" in discovered[0]
 
-
-@pytest.mark.asyncio
-async def test_component_model_discovery_returns_empty_for_unknown_provider() -> None:
-    """Model discovery returns empty list for providers without models."""
-    ctx = _ctx()
-    apply(ctx, config={"providers": {"pollinations": {}}})
-
-    discovered = await ctx.llm.discover_models("llm-conduit", {"provider": "unknown"})
-    assert discovered == []
+    bare = Context()
+    with pytest.raises(RuntimeError, match="requires the llm service"):
+        apply(bare)
 
 
 @pytest.mark.asyncio
-async def test_component_model_discovery_handles_llm_none() -> None:
-    """Model discovery gracefully returns empty when llm service is absent."""
-    # We can't easily test the inner function without the llm service,
-    # but we can verify the component requires llm service
-    from animas import Context
-
-    from magimoire.llm.conduit.component import apply
+async def test_component_lanes_display_name_rollback_and_discovery(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Configured lanes keep declared=False, propagate displayName, rollback on conflict, and wire discovery."""
+    import magimoire.llm.conduit.component as comp
+    from magimoire.credentials.engine import CredentialRef, CredentialService
+    from magimoire.llm.adapter_failure import LlmError
 
     ctx = Context()
-    with pytest.raises(RuntimeError, match="requires the llm service"):
-        apply(ctx)
+    ctx.use(LLMService)
+    ctx.use(CredentialService)
+    await ctx.flush()
 
-
-@pytest.mark.asyncio
-async def test_component_model_discovery_handles_list_models_exception(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Model discovery continues when list_models raises for a provider."""
-    ctx = _ctx()
-    apply(ctx, config={"providers": {"pollinations": {}}})
-
-    # Make list_models raise for pollinations
-    original_list_models = ctx.llm.list_models
-
-    async def failing_list_models(provider: str):
-        if provider == "pollinations":
-            raise RuntimeError("simulated failure")
-        return await original_list_models(provider)
-
-    monkeypatch.setattr(ctx.llm, "list_models", failing_list_models)
-
-    # Should not raise, just skip the failing provider
-    discovered = await ctx.llm.discover_models(
-        "llm-conduit", {"provider": "pollinations"}
-    )
-    assert discovered == []
-
-
-@pytest.mark.asyncio
-async def test_component_model_discovery_filters_empty_model_id(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Model discovery skips models with empty id."""
-    ctx = _ctx()
-    apply(ctx, config={"providers": {"pollinations": {}}})
-
-    # Mock list_models to return a model with empty id
-    original_list_models = ctx.llm.list_models
-
-    async def mock_list_models(provider: str):
-        if provider == "pollinations":
-            return [
-                {
-                    "provider": "pollinations",
-                    "id": "openai-fast",
-                    "name": "OpenAI Fast",
+    dispose = apply(
+        ctx,
+        config={
+            "providers": {
+                "groq": {"apiKeyEnv": "GROQ_API_KEY", "displayName": "Groq Custom"},
+                "azure": {
+                    "api": "openai-completions",
+                    "baseURL": "https://azure.example/openai/v1",
+                    "models": [{"id": "gpt-4o"}],
                 },
-                {"provider": "pollinations", "id": "", "name": "Empty ID Model"},
-                {"provider": "pollinations", "id": "mistral", "name": "Mistral"},
-            ]
-        return await original_list_models(provider)
-
-    monkeypatch.setattr(ctx.llm, "list_models", mock_list_models)
-
-    discovered = await ctx.llm.discover_models(
-        "llm-conduit", {"provider": "pollinations"}
+                "typesafe": {
+                    "models": [
+                        {
+                            "id": "jev-1",
+                            "api": "openai-completions",
+                            "baseURL": "https://api.typesafe.ai/v1",
+                        }
+                    ]
+                },
+            }
+        },
     )
-    # Should only have 2 models (the one with empty id is filtered out)
-    assert len(discovered) == 2
-    assert all(m["id"] for m in discovered)
-    assert {m["id"] for m in discovered} == {"openai-fast", "mistral"}
+    entries = {e["provider"]: e for e in ctx.llm.list_configurable_providers()}
+    assert entries["groq"]["declared"] is False
+    assert entries["groq"]["defaultBaseURL"] == "https://api.groq.com/openai/v1"
+    assert entries["azure"]["declared"] is True
+    assert entries["azure"]["baseURLEnv"] == [
+        "AZURE_OPENAI_BASE_URL",
+        "AZURE_OPENAI_RESOURCE_NAME",
+    ]
+    assert "defaultBaseURL" not in entries["typesafe"]
+    assert {"id": "groq", "name": "Groq Custom"} in ctx.llm.list_providers()
+
+    # displayName update propagates to llm.list_providers()
+    await ctx.fiber.update(
+        {
+            "providers": {
+                "groq": {"apiKeyEnv": "GROQ_API_KEY", "displayName": "Groq Renamed"},
+                "azure": {
+                    "api": "openai-completions",
+                    "baseURL": "https://azure.example/openai/v1",
+                    "models": [{"id": "gpt-4o"}],
+                },
+            }
+        }
+    )
+    assert {"id": "groq", "name": "Groq Renamed"} in ctx.llm.list_providers()
+
+    # Pure rename-only update with unchanged provider set also updates route facts
+    await ctx.fiber.update(
+        {
+            "providers": {
+                "groq": {"apiKeyEnv": "GROQ_API_KEY", "displayName": "Groq Third"},
+                "azure": {
+                    "api": "openai-completions",
+                    "baseURL": "https://azure.example/openai/v1",
+                    "models": [{"id": "gpt-4o"}],
+                },
+            }
+        }
+    )
+    assert {"id": "groq", "name": "Groq Third"} in ctx.llm.list_providers()
+
+    # Conflicting adapter route leaves previous registration intact and rolls back resolved
+    class _StubAdapter:
+        def provider_info(self, provider: str) -> dict[str, str]:
+            return {"id": provider, "name": provider}
+
+    ctx.llm.register_adapter(["taken"], _StubAdapter())
+    await ctx.fiber.update(
+        {
+            "providers": {
+                "groq": {"apiKeyEnv": "GROQ_API_KEY", "displayName": "Groq Renamed"},
+                "taken": {
+                    "api": "openai-completions",
+                    "baseURL": "https://taken.example/v1",
+                    "models": [{"id": "m"}],
+                },
+            }
+        }
+    )
+    assert [p["id"] for p in ctx.llm.list_providers() if p["id"] == "groq"] == ["groq"]
+    assert "taken" not in ctx.llm._adapters["groq"].adapter._profiles()
+
+    # Discovery wired under SETTINGS_NS delegates and resolves stored/env/absent credentials
+    captured_profiles: list[Any] = []
+
+    async def _fake_discover(
+        request: Any, *, stored_profile: Any = None, **_kwargs: Any
+    ) -> list[dict[str, str]]:
+        captured_profiles.append(stored_profile() if stored_profile else None)
+        return [{"id": request.get("provider") or "discovered", "name": "D"}]
+
+    monkeypatch.setattr(comp, "discover_models", _fake_discover)
+    assert await ctx.llm.discover_models("llm-conduit", {"provider": "unknown"}) == [
+        {"id": "unknown", "name": "D"}
+    ]
+    assert captured_profiles[-1] is None
+
+    assert await ctx.llm.discover_models(
+        "llm-conduit", {"baseURL": "https://draft-only.example/v1"}
+    ) == [{"id": "discovered", "name": "D"}]
+    assert captured_profiles[-1] is None
+
+    assert await ctx.llm.discover_models(
+        "llm-conduit", {"provider": "azure", "baseURL": "https://azure.example/v1"}
+    ) == [{"id": "azure", "name": "D"}]
+    assert captured_profiles[-1].resolve_api_key() is None
+
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    await ctx.llm.discover_models("llm-conduit", {"provider": "groq"})
+    assert captured_profiles[-1].resolve_api_key() is None
+
+    monkeypatch.setenv("GROQ_API_KEY", "env-key")
+    assert captured_profiles[-1].resolve_api_key() == "env-key"
+
+    ctx.credentials.set(CredentialRef("GROQ_API_KEY"), "stored-key")
+    assert captured_profiles[-1].resolve_api_key() == "stored-key"
+
+    dispose()
+    with pytest.raises(LlmError, match="no model discovery is registered"):
+        await ctx.llm.discover_models("llm-conduit", {"provider": "groq"})
 
 
 @pytest.mark.asyncio
-async def test_component_model_discovery_llm_none_branch(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Model discovery returns empty when llm service is not available."""
+async def test_component_retry_facts_and_atomic_directory_rollback() -> None:
+    """Same-mode retryPolicy edits update adapter facts; directory conflict rolls back routes."""
+    ctx_dormant = _ctx()
+    apply(ctx_dormant, config={"providers": {}})
+    ctx_dormant.llm.register_configurable_providers(
+        [
+            {
+                "provider": "taken-dir",
+                "displayName": "Taken Dir",
+                "settingsNs": "other-owner",
+                "settingsPath": ["providers", "taken-dir"],
+                "declared": True,
+                "nativeAuth": {"env": [], "oauth": False},
+            }
+        ]
+    )
+    # Dormant -> active directory conflict cleans up the newly registered adapter route
+    await ctx_dormant.fiber.update(
+        {
+            "providers": {
+                "taken-dir": {
+                    "api": "openai-completions",
+                    "baseURL": "https://taken.example/v1",
+                    "models": [{"id": "m1"}],
+                }
+            }
+        }
+    )
+    assert [p["id"] for p in ctx_dormant.llm.list_providers()] == []
+    # Subsequent valid update reconciles cleanly
+    await ctx_dormant.fiber.update(
+        {
+            "providers": {
+                "clean-dir": {
+                    "api": "openai-completions",
+                    "baseURL": "https://clean.example/v1",
+                    "models": [{"id": "m1"}],
+                }
+            }
+        }
+    )
+    assert [p["id"] for p in ctx_dormant.llm.list_providers()] == ["clean-dir"]
+
+    # Active -> active directory conflict rolls back routes, facts, and resolved profiles
     ctx = _ctx()
-    apply(ctx, config={"providers": {"pollinations": {}}})
+    apply(
+        ctx,
+        config={
+            "providers": {
+                "relay": {
+                    "api": "openai-completions",
+                    "baseURL": "https://relay.example/v1",
+                    "models": [{"id": "m1"}],
+                    "retryPolicy": {"mode": "normal", "maxRetries": 9},
+                }
+            }
+        },
+    )
+    assert ctx.llm._adapters["relay"].retry_policy["maxRetries"] == 9
 
-    # Access the registered discovery function
-    discovery = ctx.llm._discoveries.get("llm-conduit")
-    assert discovery is not None
+    # Same-mode maxRetries change updates _adapters retry_policy via _route_facts
+    await ctx.fiber.update(
+        {
+            "providers": {
+                "relay": {
+                    "api": "openai-completions",
+                    "baseURL": "https://relay.example/v1",
+                    "models": [{"id": "m1"}],
+                    "retryPolicy": {"mode": "normal", "maxRetries": 3},
+                }
+            }
+        }
+    )
+    assert ctx.llm._adapters["relay"].retry_policy["maxRetries"] == 3
 
-    # Mock ctx.get to return None for llm to test the branch
-    original_get = ctx.get
+    ctx.llm.register_configurable_providers(
+        [
+            {
+                "provider": "taken-dir",
+                "displayName": "Taken Dir",
+                "settingsNs": "other-owner",
+                "settingsPath": ["providers", "taken-dir"],
+                "declared": True,
+                "nativeAuth": {"env": [], "oauth": False},
+            }
+        ]
+    )
+    await ctx.fiber.update(
+        {
+            "providers": {
+                "relay": {
+                    "api": "openai-completions",
+                    "baseURL": "https://relay.example/v1",
+                    "models": [{"id": "m1"}],
+                    "retryPolicy": {"mode": "normal", "maxRetries": 3},
+                },
+                "taken-dir": {
+                    "api": "openai-completions",
+                    "baseURL": "https://taken.example/v1",
+                    "models": [{"id": "m2"}],
+                },
+            }
+        }
+    )
+    assert [p["id"] for p in ctx.llm.list_providers()] == ["relay"]
+    assert "taken-dir" not in ctx.llm._adapters["relay"].adapter._profiles()
 
-    def mock_get(key, default=None, strict=True):
-        if key == "llm":
-            return None
-        return original_get(key, default, strict)
-
-    monkeypatch.setattr(ctx, "get", mock_get)
-
-    # Call the discovery function - it should return empty list when llm is None
-    result = await discovery({})
-    assert result == []
+    # After rollback, a valid update on the restored route_facts heals cleanly
+    await ctx.fiber.update(
+        {
+            "providers": {
+                "relay": {
+                    "api": "openai-completions",
+                    "baseURL": "https://relay.example/v1",
+                    "models": [{"id": "m1"}],
+                    "retryPolicy": {"mode": "normal", "maxRetries": 2},
+                }
+            }
+        }
+    )
+    assert ctx.llm._adapters["relay"].retry_policy["maxRetries"] == 2

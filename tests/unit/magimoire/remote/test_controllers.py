@@ -594,7 +594,6 @@ async def test_llm_discover_models(ctx: Any) -> None:
     controllers = RemoteControllers(ctx)
     owner = {"kind": "owner", "id": "test"}
 
-    # Configure a keyless provider (pollinations) via the remote handler
     await controllers.call(
         "llm/providers/configure",
         {
@@ -604,7 +603,6 @@ async def test_llm_discover_models(ctx: Any) -> None:
         },
     )
 
-    # Now test the remote handler
     result = await controllers.call(
         "llm/discover-models",
         {"settingsNs": "llm-conduit", "provider": "pollinations", "principal": owner},
@@ -614,7 +612,6 @@ async def test_llm_discover_models(ctx: Any) -> None:
     assert isinstance(result["models"], list)
     assert len(result["models"]) > 0
     assert any(m["id"] == "openai-fast" for m in result["models"])
-    # Check model structure
     assert "name" in result["models"][0]
     assert "inputModalities" in result["models"][0]
 
@@ -626,7 +623,6 @@ async def test_llm_discover_models_requires_owner(ctx: Any) -> None:
 
     controllers = RemoteControllers(ctx)
 
-    # Without owner, should raise PermissionError
     with pytest.raises(PermissionError, match="owner"):
         await controllers.call("llm/discover-models", {"settingsNs": "llm-conduit"})
 
@@ -639,13 +635,11 @@ async def test_llm_discover_models_requires_settings_ns(ctx: Any) -> None:
     controllers = RemoteControllers(ctx)
     owner = {"kind": "owner", "id": "test"}
 
-    # With empty settingsNs, should raise ValueError
     with pytest.raises(ValueError, match="settingsNs"):
         await controllers.call(
             "llm/discover-models", {"settingsNs": "", "principal": owner}
         )
 
-    # Missing settingsNs uses default "llm-conduit" - test that it still requires provider/baseURL
     with pytest.raises(Exception, match="provider route or a baseURL"):
         await controllers.call("llm/discover-models", {"principal": owner})
 
@@ -658,7 +652,6 @@ async def test_llm_discover_models_validates_param_types(ctx: Any) -> None:
     controllers = RemoteControllers(ctx)
     owner = {"kind": "owner", "id": "test"}
 
-    # Configure pollinations first
     await controllers.call(
         "llm/providers/configure",
         {
@@ -668,21 +661,18 @@ async def test_llm_discover_models_validates_param_types(ctx: Any) -> None:
         },
     )
 
-    # Non-string provider should raise TypeError
     with pytest.raises(TypeError, match="provider must be a string"):
         await controllers.call(
             "llm/discover-models",
             {"settingsNs": "llm-conduit", "provider": 123, "principal": owner},
         )
 
-    # Non-string baseURL should raise TypeError
     with pytest.raises(TypeError, match="baseURL must be a string"):
         await controllers.call(
             "llm/discover-models",
             {"settingsNs": "llm-conduit", "baseURL": 123, "principal": owner},
         )
 
-    # Non-string apiKey should raise TypeError
     with pytest.raises(TypeError, match="apiKey must be a string"):
         await controllers.call(
             "llm/discover-models",
@@ -694,7 +684,6 @@ async def test_llm_discover_models_validates_param_types(ctx: Any) -> None:
             },
         )
 
-    # Empty apiKey should be ignored (not added to request)
     result = await controllers.call(
         "llm/discover-models",
         {
@@ -708,14 +697,13 @@ async def test_llm_discover_models_validates_param_types(ctx: Any) -> None:
 
 
 @pytest.mark.asyncio
-async def test_llm_discover_models_trims_whitespace(ctx: Any) -> None:
-    """Verifies the handler trims whitespace from string params."""
+async def test_llm_discover_models_trims_and_ignores_blanks(ctx: Any) -> None:
+    """Verifies string params trim whitespace, blank baseURL is ignored, and apiKey passes through."""
     from magimoire.remote.controllers import RemoteControllers
 
     controllers = RemoteControllers(ctx)
     owner = {"kind": "owner", "id": "test"}
 
-    # Configure pollinations first
     await controllers.call(
         "llm/providers/configure",
         {
@@ -725,20 +713,19 @@ async def test_llm_discover_models_trims_whitespace(ctx: Any) -> None:
         },
     )
 
-    # Provider with whitespace should be trimmed
     result = await controllers.call(
         "llm/discover-models",
         {
             "settingsNs": "llm-conduit",
             "provider": "  pollinations  ",
+            "baseURL": "   ",
+            "apiKey": "sk-test-key",
             "principal": owner,
         },
     )
-    assert "models" in result
-    assert len(result["models"]) > 0
+    assert "models" in result and len(result["models"]) > 0
 
-    # baseURL with whitespace should be trimmed (provider specified)
-    result = await controllers.call(
+    result_trimmed = await controllers.call(
         "llm/discover-models",
         {
             "settingsNs": "llm-conduit",
@@ -747,104 +734,308 @@ async def test_llm_discover_models_trims_whitespace(ctx: Any) -> None:
             "principal": owner,
         },
     )
-    # This will fail because no provider is configured for that baseURL, but the trimming happens
-    assert "models" in result
+    assert "models" in result_trimmed
 
 
 @pytest.mark.asyncio
-async def test_llm_discover_models_empty_apiKey_ignored(ctx: Any) -> None:
-    """Verifies empty apiKey is not added to request."""
-    from magimoire.remote.controllers import RemoteControllers
+async def test_credentials_discovery_and_revision_fence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Owner-gated credentials, llm/discover-models, revision fence, and field preservation."""
+    from magimoire.llm.error import RemoteError
 
-    controllers = RemoteControllers(ctx)
-    owner = {"kind": "owner", "id": "test"}
+    harness = create_harness(storage_dir=tmp_path)
+    await harness.flush()
+    controllers = RemoteControllers(harness)
+    owner = {"kind": "owner", "id": "web"}
+    guest = {"kind": "guest", "id": "viewer"}
 
-    # Configure pollinations first
-    await controllers.call(
-        "llm/providers/configure",
-        {
-            "principal": owner,
-            "provider": "pollinations",
-            "displayName": "Pollinations",
-        },
+    # Owner gates
+    with pytest.raises(PermissionError):
+        await controllers.call(
+            "credentials/describe", {"principal": guest, "refs": ["K"]}
+        )
+    with pytest.raises(PermissionError):
+        await controllers.call(
+            "credentials/set", {"principal": guest, "ref": "K", "value": "v"}
+        )
+    with pytest.raises(PermissionError):
+        await controllers.call("credentials/unset", {"principal": guest, "ref": "K"})
+    with pytest.raises(PermissionError):
+        await controllers.call("llm/discover-models", {"principal": guest})
+
+    # Credential validation & CRUD (never returns raw secret)
+    with pytest.raises(ValueError, match="1 to 64"):
+        await controllers.call("credentials/describe", {"principal": owner, "refs": []})
+    with pytest.raises(ValueError, match="valid credential reference"):
+        await controllers.call(
+            "credentials/describe", {"principal": owner, "refs": ["1BAD"]}
+        )
+    with pytest.raises(TypeError, match="value must be a string"):
+        await controllers.call(
+            "credentials/set", {"principal": owner, "ref": "MY_KEY", "value": 123}
+        )
+    with pytest.raises(ValueError, match="blank"):
+        await controllers.call(
+            "credentials/set", {"principal": owner, "ref": "MY_KEY", "value": "   "}
+        )
+    with pytest.raises(ValueError, match="HTTP header"):
+        await controllers.call(
+            "credentials/set", {"principal": owner, "ref": "MY_KEY", "value": "a\nb"}
+        )
+
+    set_res = await controllers.call(
+        "credentials/set",
+        {"principal": owner, "ref": "MY_KEY", "value": "  sk-secret-9999  "},
     )
+    assert set_res["credential"]["configured"] is True
+    assert set_res["credential"]["source"] == "stored"
+    assert "sk-secret-9999" not in str(set_res)
 
-    # Empty apiKey should be ignored (not added to request)
-    # This covers the branch where val == "" for apiKey
-    result = await controllers.call(
+    desc_res = await controllers.call(
+        "credentials/describe",
+        {"principal": owner, "refs": ["MY_KEY", "MISSING_KEY"]},
+    )
+    assert desc_res["credentials"]["MY_KEY"]["configured"] is True
+    assert desc_res["credentials"]["MISSING_KEY"]["configured"] is False
+    assert "sk-secret-9999" not in str(desc_res)
+
+    unset_res = await controllers.call(
+        "credentials/unset", {"principal": owner, "ref": "MY_KEY"}
+    )
+    assert unset_res["credential"]["configured"] is False
+
+    # Discovery endpoint validation & catalog dispatch
+    with pytest.raises(ValueError, match="settingsNs"):
+        await controllers.call(
+            "llm/discover-models", {"principal": owner, "settingsNs": ""}
+        )
+    with pytest.raises(TypeError, match="baseURL must be a string"):
+        await controllers.call(
+            "llm/discover-models", {"principal": owner, "baseURL": 42}
+        )
+    discovered = await controllers.call(
         "llm/discover-models",
         {
-            "settingsNs": "llm-conduit",
-            "provider": "pollinations",
+            "principal": owner,
+            "provider": "groq",
             "apiKey": "",
-            "principal": owner,
+            "baseURL": "",
         },
     )
-    assert "models" in result
-    assert len(result["models"]) > 0
+    assert any(m["id"] == "llama-3.1-8b-instant" for m in discovered["models"])
+    with pytest.raises(RemoteError) as disc_err:
+        await controllers.call(
+            "llm/discover-models",
+            {
+                "principal": owner,
+                "provider": "custom-bad",
+                "apiKey": "   ",
+            },
+        )
+    assert disc_err.value.code == "llm/model-discovery-rejected"
 
+    # Revision fence, createOnly, retryPolicy, and non-UI field preservation
+    listing0 = await controllers.call(
+        "llm/configurable-providers/list", {"principal": owner}
+    )
+    assert listing0["revision"] == 0
+    assert listing0["writable"] is True
+    assert "openai-completions" in listing0["protocols"]
 
-@pytest.mark.asyncio
-async def test_llm_discover_models_empty_trimmed_value_ignored(ctx: Any) -> None:
-    """Verifies empty string after trim is not added to request."""
-    from magimoire.remote.controllers import RemoteControllers
+    # Seed non-UI fields directly via loader so we can prove configure preserves them
+    await harness.loader.update(
+        "llm-conduit",
+        {
+            "config": {
+                "providers": {
+                    "relay": {
+                        "api": "openai-completions",
+                        "baseURL": "https://relay.example/v1",
+                        "models": [{"id": "m1"}],
+                        "headers": {"x-custom": "keep"},
+                        "reasoning": "high",
+                    }
+                }
+            }
+        },
+    )
+    await harness.flush()
 
-    controllers = RemoteControllers(ctx)
-    owner = {"kind": "owner", "id": "test"}
+    with pytest.raises(TypeError, match="expectedRevision"):
+        await controllers.call(
+            "llm/providers/configure",
+            {"principal": owner, "provider": "groq", "expectedRevision": True},
+        )
 
-    # Configure pollinations first
+    with pytest.raises(RemoteError) as conflict_create:
+        await controllers.call(
+            "llm/providers/configure",
+            {
+                "principal": owner,
+                "provider": "relay",
+                "createOnly": True,
+                "expectedRevision": 0,
+            },
+        )
+    assert conflict_create.value.code == "settings/conflict"
+
+    with pytest.raises(ValueError, match="HTTP header"):
+        await controllers.call(
+            "llm/providers/configure",
+            {
+                "principal": owner,
+                "provider": "groq",
+                "apiKey": "bad\nkey",
+                "expectedRevision": 0,
+            },
+        )
+
+    cfg1 = await controllers.call(
+        "llm/providers/configure",
+        {
+            "principal": owner,
+            "provider": "relay",
+            "displayName": "Relay Updated",
+            "api": "openai-completions",
+            "baseURL": "https://relay.example/v2",
+            "models": [{"id": "m2"}],
+            "retryPolicy": {"mode": "always"},
+            "expectedRevision": 0,
+        },
+    )
+    assert cfg1["revision"] == 1
+    saved_relay = controllers._conduit_providers()["relay"]
+    assert saved_relay["headers"] == {"x-custom": "keep"}
+    assert saved_relay["reasoning"] == "high"
+    assert saved_relay["retryPolicy"] == {"mode": "always"}
+
+    # Stale expectedRevision fails with settings/conflict
+    with pytest.raises(RemoteError) as stale_cfg:
+        await controllers.call(
+            "llm/providers/configure",
+            {
+                "principal": owner,
+                "provider": "groq",
+                "expectedRevision": 0,
+            },
+        )
+    assert stale_cfg.value.code == "settings/conflict"
+
+    with pytest.raises(RemoteError) as stale_rm:
+        await controllers.call(
+            "llm/providers/remove",
+            {"principal": owner, "provider": "relay", "expectedRevision": 0},
+        )
+    assert stale_rm.value.code == "settings/conflict"
+
+    # Removing an absent provider does not advance revision; removing relay does
+    noop_rm = await controllers.call(
+        "llm/providers/remove",
+        {"principal": owner, "provider": "absent", "expectedRevision": 1},
+    )
+    assert noop_rm["removed"] is False
+    assert noop_rm["revision"] == 1
+
+    rm_res = await controllers.call(
+        "llm/providers/remove",
+        {"principal": owner, "provider": "relay", "expectedRevision": 1},
+    )
+    assert rm_res["removed"] is True
+    assert rm_res["revision"] == 2
+
+    # retryPolicy sibling preservation across mode updates and reset-to-default
+    await harness.loader.update(
+        "llm-conduit",
+        {
+            "config": {
+                "providers": {
+                    "tuned": {
+                        "api": "openai-completions",
+                        "baseURL": "https://tuned.example/v1",
+                        "models": [{"id": "m1"}],
+                        "retryPolicy": {
+                            "mode": "normal",
+                            "maxRetries": 9,
+                            "retryableCodes": ["SERVER"],
+                            "backoff": {"initialDelayMs": 200},
+                        },
+                    },
+                    "modeonly": {
+                        "api": "openai-completions",
+                        "baseURL": "https://mo.example/v1",
+                        "models": [{"id": "m1"}],
+                        "retryPolicy": {"mode": "always"},
+                    },
+                }
+            }
+        },
+    )
+    await harness.flush()
+
     await controllers.call(
         "llm/providers/configure",
         {
             "principal": owner,
-            "provider": "pollinations",
-            "displayName": "Pollinations",
+            "provider": "tuned",
+            "api": "openai-completions",
+            "baseURL": "https://tuned.example/v1",
+            "models": [{"id": "m1"}],
+            "retryPolicy": {"mode": "always"},
+            "expectedRevision": 2,
         },
     )
+    assert controllers._conduit_providers()["tuned"]["retryPolicy"] == {
+        "mode": "always",
+        "maxRetries": 9,
+        "retryableCodes": ["SERVER"],
+        "backoff": {"initialDelayMs": 200},
+    }
 
-    # baseURL that trims to empty string should be ignored
-    # This covers the branch where trimmed == ""
-    result = await controllers.call(
-        "llm/discover-models",
-        {
-            "settingsNs": "llm-conduit",
-            "provider": "pollinations",
-            "baseURL": "   ",
-            "principal": owner,
-        },
-    )
-    assert "models" in result
-    assert len(result["models"]) > 0
-
-
-@pytest.mark.asyncio
-async def test_llm_discover_models_non_empty_apiKey(ctx: Any) -> None:
-    """Verifies non-empty apiKey is added to request."""
-    from magimoire.remote.controllers import RemoteControllers
-
-    controllers = RemoteControllers(ctx)
-    owner = {"kind": "owner", "id": "test"}
-
-    # Configure pollinations first
     await controllers.call(
         "llm/providers/configure",
         {
             "principal": owner,
-            "provider": "pollinations",
-            "displayName": "Pollinations",
+            "provider": "tuned",
+            "api": "openai-completions",
+            "baseURL": "https://tuned.example/v1",
+            "models": [{"id": "m1"}],
+            "expectedRevision": 3,
         },
     )
+    assert controllers._conduit_providers()["tuned"]["retryPolicy"] == {
+        "mode": "normal",
+        "maxRetries": 9,
+        "retryableCodes": ["SERVER"],
+        "backoff": {"initialDelayMs": 200},
+    }
 
-    # Non-empty apiKey should be added to request
-    # This covers the branch where val != "" for apiKey
-    result = await controllers.call(
-        "llm/discover-models",
+    await controllers.call(
+        "llm/providers/configure",
         {
-            "settingsNs": "llm-conduit",
-            "provider": "pollinations",
-            "apiKey": "sk-test-key",
             "principal": owner,
+            "provider": "modeonly",
+            "api": "openai-completions",
+            "baseURL": "https://mo.example/v1",
+            "models": [{"id": "m1"}],
+            "expectedRevision": 4,
         },
     )
-    assert "models" in result
-    assert len(result["models"]) > 0
+    assert "retryPolicy" not in controllers._conduit_providers()["modeonly"]
+
+    # Rejected profile validation never stores an orphaned apiKey
+    with pytest.raises(LlmError):
+        await controllers.call(
+            "llm/providers/configure",
+            {
+                "principal": owner,
+                "provider": "bad-custom",
+                "apiKey": "sk-never-saved",
+                "expectedRevision": 5,
+            },
+        )
+    orphan_desc = await controllers.call(
+        "credentials/describe",
+        {"principal": owner, "refs": ["BAD_CUSTOM_API_KEY"]},
+    )
+    assert orphan_desc["credentials"]["BAD_CUSTOM_API_KEY"]["configured"] is False
