@@ -8,10 +8,11 @@ from typing import Any
 
 from animas import Context, Disposer, EventMode
 
+from magimoire.agent.cancellation import AbortSignal
 from magimoire.llm.conduit.adapter import ConduitAdapter
 from magimoire.llm.conduit.config import ResolvedProfile, resolve_profiles
 from magimoire.llm.conduit.provider_data import LANES, PROVIDER_DATA
-from magimoire.llm.types import LlmConfigurableProvider
+from magimoire.llm.types import LlmConfigurableProvider, LlmDiscoveredModel
 
 logger = logging.getLogger("magimoire.llm.conduit")
 
@@ -175,6 +176,50 @@ def apply(
                 registration.replace(new_routes)
             current_route_facts = new_route_facts
         resolved = new_resolved
+
+    # Register model discovery for the llm-conduit namespace
+    async def _conduit_model_discovery(
+        request: Any,
+        signal: AbortSignal | None = None,
+    ) -> list[LlmDiscoveredModel]:
+        """Discover models for the llm-conduit namespace."""
+        llm = ctx.get("llm", None, strict=False)
+        if llm is None:
+            return []
+
+        # Get the provider from the request (or iterate all if not specified)
+        requested_provider = (
+            request.get("provider") if isinstance(request, dict) else None
+        )
+
+        providers = llm.list_providers()
+        models: list[LlmDiscoveredModel] = []
+
+        for provider in providers:
+            provider_id = provider.get("id", "")
+            if requested_provider and provider_id != requested_provider:
+                continue
+            # Use the adapter to list models for this provider
+            try:
+                provider_models = await llm.list_models(provider_id)
+            except BaseException:
+                logger.exception("model discovery failed for provider %s", provider_id)
+                continue
+            for model in provider_models:
+                model_id = model.get("id", "")
+                if model_id:
+                    models.append(
+                        LlmDiscoveredModel(
+                            id=model_id,
+                            name=model.get("name", model_id),
+                            contextWindow=model.get("contextWindow"),
+                            maxTokens=model.get("maxTokens"),
+                            inputModalities=model.get("inputModalities", ["text"]),
+                        )
+                    )
+        return models
+
+    llm.register_model_discovery("llm-conduit", _conduit_model_discovery)
 
     def on_config_update(_resolved: Any) -> None:
         """Accept this fiber's config update in place and reconcile.
