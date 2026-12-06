@@ -26,6 +26,7 @@ from magimoire.goal.types import GoalRef
 from magimoire.headless_json import bound_json_line
 from magimoire.llm.conduit.config import resolve_profiles
 from magimoire.llm.message import create_user_message
+from magimoire.llm.types import LlmModelDiscoveryRequest
 from magimoire.profiles.launcher import upsert_profile_row
 from magimoire.session.events import EventType
 from magimoire.subagent.service import ROOT_AGENT_NAME
@@ -258,6 +259,7 @@ class RemoteControllers:
             "llm/providers/list": self.llm_providers_list,
             "llm/models/list": self.llm_models_list,
             "llm/configurable-providers/list": self.llm_configurable_providers_list,
+            "llm/discover-models": self.llm_discover_models,
             "llm/providers/configure": self.llm_providers_configure,
             "llm/providers/remove": self.llm_providers_remove,
             "host/capabilities": self.host_capabilities,
@@ -1103,6 +1105,30 @@ class RemoteControllers:
             "removed": removed,
             "providers": self._llm_service().list_providers(),
         }
+
+    async def llm_discover_models(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Discover candidate models for a catalog or draft provider endpoint."""
+        self._require_owner(params)
+        raw_ns = params.get("settingsNs", "llm-conduit")
+        if not isinstance(raw_ns, str) or not raw_ns.strip():
+            raise ValueError("settingsNs must be a non-empty string")
+        settings_ns = raw_ns.strip()
+        request: LlmModelDiscoveryRequest = {}
+        for key in ("provider", "baseURL", "api", "apiKey"):
+            val = params.get(key)
+            if val is None:
+                continue
+            if not isinstance(val, str):
+                raise TypeError(f"{key} must be a string")
+            if key == "apiKey":
+                if val != "":
+                    request["apiKey"] = val
+            else:
+                trimmed = val.strip()
+                if trimmed:
+                    request[key] = trimmed  # type: ignore[literal-required]
+        models = await self._llm_service().remote_discover_models(settings_ns, request)
+        return {"models": models}
 
     async def host_capabilities(self, _params: dict[str, Any]) -> dict[str, Any]:
         """Truthful capability flags derived from live mounted Animas services."""

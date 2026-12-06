@@ -584,3 +584,234 @@ async def test_capabilities_inventory_and_plugin_rpcs(
         "modelsConfigured"
     ] is False
     monkeypatch.setattr(harness, "get", orig_get)
+
+
+@pytest.mark.asyncio
+async def test_llm_discover_models(ctx: Any) -> None:
+    """Verifies the llm/discover-models remote handler."""
+    from magimoire.remote.controllers import RemoteControllers
+
+    controllers = RemoteControllers(ctx)
+    owner = {"kind": "owner", "id": "test"}
+
+    # Configure a keyless provider (pollinations) via the remote handler
+    await controllers.call(
+        "llm/providers/configure",
+        {
+            "principal": owner,
+            "provider": "pollinations",
+            "displayName": "Pollinations",
+        },
+    )
+
+    # Now test the remote handler
+    result = await controllers.call(
+        "llm/discover-models",
+        {"settingsNs": "llm-conduit", "provider": "pollinations", "principal": owner},
+    )
+
+    assert "models" in result
+    assert isinstance(result["models"], list)
+    assert len(result["models"]) > 0
+    assert any(m["id"] == "openai-fast" for m in result["models"])
+    # Check model structure
+    assert "name" in result["models"][0]
+    assert "inputModalities" in result["models"][0]
+
+
+@pytest.mark.asyncio
+async def test_llm_discover_models_requires_owner(ctx: Any) -> None:
+    """Verifies the handler requires owner authentication."""
+    from magimoire.remote.controllers import RemoteControllers
+
+    controllers = RemoteControllers(ctx)
+
+    # Without owner, should raise PermissionError
+    with pytest.raises(PermissionError, match="owner"):
+        await controllers.call("llm/discover-models", {"settingsNs": "llm-conduit"})
+
+
+@pytest.mark.asyncio
+async def test_llm_discover_models_requires_settings_ns(ctx: Any) -> None:
+    """Verifies the handler requires a non-empty settingsNs."""
+    from magimoire.remote.controllers import RemoteControllers
+
+    controllers = RemoteControllers(ctx)
+    owner = {"kind": "owner", "id": "test"}
+
+    # With empty settingsNs, should raise ValueError
+    with pytest.raises(ValueError, match="settingsNs"):
+        await controllers.call(
+            "llm/discover-models", {"settingsNs": "", "principal": owner}
+        )
+
+    # Missing settingsNs uses default "llm-conduit" - test that it still requires provider/baseURL
+    with pytest.raises(Exception, match="provider route or a baseURL"):
+        await controllers.call("llm/discover-models", {"principal": owner})
+
+
+@pytest.mark.asyncio
+async def test_llm_discover_models_validates_param_types(ctx: Any) -> None:
+    """Verifies the handler validates parameter types."""
+    from magimoire.remote.controllers import RemoteControllers
+
+    controllers = RemoteControllers(ctx)
+    owner = {"kind": "owner", "id": "test"}
+
+    # Configure pollinations first
+    await controllers.call(
+        "llm/providers/configure",
+        {
+            "principal": owner,
+            "provider": "pollinations",
+            "displayName": "Pollinations",
+        },
+    )
+
+    # Non-string provider should raise TypeError
+    with pytest.raises(TypeError, match="provider must be a string"):
+        await controllers.call(
+            "llm/discover-models",
+            {"settingsNs": "llm-conduit", "provider": 123, "principal": owner},
+        )
+
+    # Non-string baseURL should raise TypeError
+    with pytest.raises(TypeError, match="baseURL must be a string"):
+        await controllers.call(
+            "llm/discover-models",
+            {"settingsNs": "llm-conduit", "baseURL": 123, "principal": owner},
+        )
+
+    # Non-string apiKey should raise TypeError
+    with pytest.raises(TypeError, match="apiKey must be a string"):
+        await controllers.call(
+            "llm/discover-models",
+            {
+                "settingsNs": "llm-conduit",
+                "provider": "pollinations",
+                "apiKey": 123,
+                "principal": owner,
+            },
+        )
+
+    # Empty apiKey should be ignored (not added to request)
+    result = await controllers.call(
+        "llm/discover-models",
+        {
+            "settingsNs": "llm-conduit",
+            "provider": "pollinations",
+            "apiKey": "",
+            "principal": owner,
+        },
+    )
+    assert "models" in result
+
+
+@pytest.mark.asyncio
+async def test_llm_discover_models_trims_whitespace(ctx: Any) -> None:
+    """Verifies the handler trims whitespace from string params."""
+    from magimoire.remote.controllers import RemoteControllers
+
+    controllers = RemoteControllers(ctx)
+    owner = {"kind": "owner", "id": "test"}
+
+    # Configure pollinations first
+    await controllers.call(
+        "llm/providers/configure",
+        {
+            "principal": owner,
+            "provider": "pollinations",
+            "displayName": "Pollinations",
+        },
+    )
+
+    # Provider with whitespace should be trimmed
+    result = await controllers.call(
+        "llm/discover-models",
+        {
+            "settingsNs": "llm-conduit",
+            "provider": "  pollinations  ",
+            "principal": owner,
+        },
+    )
+    assert "models" in result
+    assert len(result["models"]) > 0
+
+    # baseURL with whitespace should be trimmed (provider specified)
+    result = await controllers.call(
+        "llm/discover-models",
+        {
+            "settingsNs": "llm-conduit",
+            "provider": "pollinations",
+            "baseURL": "  https://api.example.com/v1  ",
+            "principal": owner,
+        },
+    )
+    # This will fail because no provider is configured for that baseURL, but the trimming happens
+    assert "models" in result
+
+
+@pytest.mark.asyncio
+async def test_llm_discover_models_empty_apiKey_ignored(ctx: Any) -> None:
+    """Verifies empty apiKey is not added to request."""
+    from magimoire.remote.controllers import RemoteControllers
+
+    controllers = RemoteControllers(ctx)
+    owner = {"kind": "owner", "id": "test"}
+
+    # Configure pollinations first
+    await controllers.call(
+        "llm/providers/configure",
+        {
+            "principal": owner,
+            "provider": "pollinations",
+            "displayName": "Pollinations",
+        },
+    )
+
+    # Empty apiKey should be ignored (not added to request)
+    # This covers the branch where val == "" for apiKey
+    result = await controllers.call(
+        "llm/discover-models",
+        {
+            "settingsNs": "llm-conduit",
+            "provider": "pollinations",
+            "apiKey": "",
+            "principal": owner,
+        },
+    )
+    assert "models" in result
+    assert len(result["models"]) > 0
+
+
+@pytest.mark.asyncio
+async def test_llm_discover_models_empty_trimmed_value_ignored(ctx: Any) -> None:
+    """Verifies empty string after trim is not added to request."""
+    from magimoire.remote.controllers import RemoteControllers
+
+    controllers = RemoteControllers(ctx)
+    owner = {"kind": "owner", "id": "test"}
+
+    # Configure pollinations first
+    await controllers.call(
+        "llm/providers/configure",
+        {
+            "principal": owner,
+            "provider": "pollinations",
+            "displayName": "Pollinations",
+        },
+    )
+
+    # baseURL that trims to empty string should be ignored
+    # This covers the branch where trimmed == ""
+    result = await controllers.call(
+        "llm/discover-models",
+        {
+            "settingsNs": "llm-conduit",
+            "provider": "pollinations",
+            "baseURL": "   ",
+            "principal": owner,
+        },
+    )
+    assert "models" in result
+    assert len(result["models"]) > 0

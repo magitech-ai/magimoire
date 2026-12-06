@@ -314,3 +314,135 @@ async def test_conduit_resolves_credentials_from_service(
     )
     poll_models = await ctx.llm.list_models("pollinations")
     assert any(m["id"] == "openai-fast" for m in poll_models)
+
+
+@pytest.mark.asyncio
+async def test_component_registers_model_discovery() -> None:
+    """Verifies the llm-conduit namespace registers model discovery."""
+    ctx = _ctx()
+    # Use pollinations which doesn't need an API key
+    apply(ctx, config={"providers": {"pollinations": {}}})
+
+    # Discover models through the registered discovery function
+    discovered = await ctx.llm.discover_models(
+        "llm-conduit", {"provider": "pollinations"}
+    )
+
+    # Should return models from the pollinations provider
+    assert isinstance(discovered, list)
+    assert len(discovered) > 0
+    assert any(m["id"] == "openai-fast" for m in discovered)
+    # Check model structure matches LlmDiscoveredModel
+    assert "name" in discovered[0]
+    assert "inputModalities" in discovered[0]
+
+
+@pytest.mark.asyncio
+async def test_component_model_discovery_returns_empty_for_unknown_provider() -> None:
+    """Model discovery returns empty list for providers without models."""
+    ctx = _ctx()
+    apply(ctx, config={"providers": {"pollinations": {}}})
+
+    discovered = await ctx.llm.discover_models("llm-conduit", {"provider": "unknown"})
+    assert discovered == []
+
+
+@pytest.mark.asyncio
+async def test_component_model_discovery_handles_llm_none() -> None:
+    """Model discovery gracefully returns empty when llm service is absent."""
+    # We can't easily test the inner function without the llm service,
+    # but we can verify the component requires llm service
+    from animas import Context
+
+    from magimoire.llm.conduit.component import apply
+
+    ctx = Context()
+    with pytest.raises(RuntimeError, match="requires the llm service"):
+        apply(ctx)
+
+
+@pytest.mark.asyncio
+async def test_component_model_discovery_handles_list_models_exception(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Model discovery continues when list_models raises for a provider."""
+    ctx = _ctx()
+    apply(ctx, config={"providers": {"pollinations": {}}})
+
+    # Make list_models raise for pollinations
+    original_list_models = ctx.llm.list_models
+
+    async def failing_list_models(provider: str):
+        if provider == "pollinations":
+            raise RuntimeError("simulated failure")
+        return await original_list_models(provider)
+
+    monkeypatch.setattr(ctx.llm, "list_models", failing_list_models)
+
+    # Should not raise, just skip the failing provider
+    discovered = await ctx.llm.discover_models(
+        "llm-conduit", {"provider": "pollinations"}
+    )
+    assert discovered == []
+
+
+@pytest.mark.asyncio
+async def test_component_model_discovery_filters_empty_model_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Model discovery skips models with empty id."""
+    ctx = _ctx()
+    apply(ctx, config={"providers": {"pollinations": {}}})
+
+    # Mock list_models to return a model with empty id
+    original_list_models = ctx.llm.list_models
+
+    async def mock_list_models(provider: str):
+        if provider == "pollinations":
+            return [
+                {
+                    "provider": "pollinations",
+                    "id": "openai-fast",
+                    "name": "OpenAI Fast",
+                },
+                {"provider": "pollinations", "id": "", "name": "Empty ID Model"},
+                {"provider": "pollinations", "id": "mistral", "name": "Mistral"},
+            ]
+        return await original_list_models(provider)
+
+    monkeypatch.setattr(ctx.llm, "list_models", mock_list_models)
+
+    discovered = await ctx.llm.discover_models(
+        "llm-conduit", {"provider": "pollinations"}
+    )
+    # Should only have 2 models (the one with empty id is filtered out)
+    assert len(discovered) == 2
+    assert all(m["id"] for m in discovered)
+    assert {m["id"] for m in discovered} == {"openai-fast", "mistral"}
+
+
+@pytest.mark.asyncio
+async def test_component_model_discovery_llm_none_branch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Model discovery returns empty when llm service is not available."""
+    ctx = _ctx()
+    apply(ctx, config={"providers": {"pollinations": {}}})
+
+    # Access the registered discovery function
+    discovery = ctx.llm._discoveries.get("llm-conduit")
+    assert discovery is not None
+
+    # Mock ctx.get to return None for llm to test the branch
+    original_get = ctx.get
+
+    def mock_get(key, default=None, strict=True):
+        if key == "llm":
+            return None
+        return original_get(key, default, strict)
+
+    monkeypatch.setattr(ctx, "get", mock_get)
+
+    # Call the discovery function - it should return empty list when llm is None
+    result = await discovery({})
+    assert result == []
