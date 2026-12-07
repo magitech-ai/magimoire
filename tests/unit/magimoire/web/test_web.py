@@ -13,8 +13,8 @@ from magimoire import create_harness
 from magimoire.agent.cancellation import AbortError, AbortSignal
 from magimoire.session.events import ToolCallData
 from magimoire.web.service import (
-    DEEPSEEK_MODEL_ROUTES,
     DEFAULT_MAX_REDIRECTS,
+    DEFAULT_USER_AGENT,
     HttpFetchLimits,
     HttpFetchProvider,
     WebError,
@@ -330,13 +330,14 @@ def test_selection_rules() -> None:
     with pytest.raises(WebError, match="no usable web provider"):
         service.select_search_provider(None)
 
-    service.register_search_provider(FakeSearch("deepseek-official"))
-    assert service.select_search_provider("deepseek-official").id == "deepseek-official"
-    assert service.select_search_provider("kilo").id == "deepseek-official"
+    service.register_search_provider(FakeSearch("primary"))
+    assert service.select_search_provider("primary").id == "primary"
+    assert service.select_search_provider("kilo").id == "primary"
 
-    other = FakeSearch("deepseek-search-api")
+    other = FakeSearch("secondary")
     service.register_search_provider(other)
-    assert service.select_search_provider("kilo").id == "deepseek-search-api"
+    service.search_provider = "secondary"
+    assert service.select_search_provider("kilo").id == "secondary"
     service.search_provider = "missing"
     with pytest.raises(WebError, match="configured .* is not registered"):
         service.select_search_provider(None)
@@ -356,15 +357,15 @@ def test_selection_rules() -> None:
 async def test_readiness() -> None:
     ctx = Context()
     service = WebService(ctx)
-    from magimoire.web.service import DEEPSEEK_ROUTE_SEARCH_PROVIDER
 
     service.register_search_provider(
-        FakeSearch(DEEPSEEK_ROUTE_SEARCH_PROVIDER, ready=False, has_ready=True)
+        FakeSearch("primary", ready=False, has_ready=True)
     )
     assert await service.search_ready(None) is False
     service.register_search_provider(FakeSearch("no-method", has_ready=False))
     assert await service.search_ready("kilo") is True
-    assert await service.search_ready("deepseek-official") is False
+    service.search_provider = "primary"
+    assert await service.search_ready("primary") is False
     assert await service.fetch_ready(None) is True
 
     fetch = FakeFetch()
@@ -419,7 +420,7 @@ def test_env_selection() -> None:
     with patch.dict("os.environ", {"MAGI_WEB_SEARCH_PROVIDER": "env"}):
         service = WebService(Context())
         assert service.search_provider == "env"
-    assert DEEPSEEK_MODEL_ROUTES == {"deepseek-official", "deepseek-account"}
+    assert DEFAULT_USER_AGENT.startswith("magimoire")
     assert DEFAULT_MAX_REDIRECTS == 5
 
 

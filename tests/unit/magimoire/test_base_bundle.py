@@ -60,14 +60,32 @@ EXPECTED_ROWS = [
                     "name": "Standard",
                     "description": "The default Magitech agent composition.",
                     "order": 1,
-                    "plugins": [],
+                    "plugins": [
+                        {
+                            "id": "preset-prompt-standard",
+                            "name": "magimoire.agent.preset_prompt:apply",
+                            "config": {
+                                "name": "agent-preset:standard",
+                                "text": "Preset: standard. Use available tools, planning, and verification workflows thoroughly.",
+                            },
+                        }
+                    ],
                 },
                 {
                     "id": "minimal",
                     "name": "Minimal",
                     "description": "A reduced composition for focused turns.",
                     "order": 2,
-                    "plugins": [],
+                    "plugins": [
+                        {
+                            "id": "preset-prompt-minimal",
+                            "name": "magimoire.agent.preset_prompt:apply",
+                            "config": {
+                                "name": "agent-preset:minimal",
+                                "text": "Preset: minimal. Keep turns concise, direct, and minimal in tool usage.",
+                            },
+                        }
+                    ],
                 },
             ],
         },
@@ -384,6 +402,16 @@ EXPECTED_ROWS = [
     {
         "id": "attachments",
         "name": "magimoire.attachments.service:apply",
+        "config": {"root": "${MAGITECH_ATTACHMENTS_DIR}"},
+    },
+    {
+        "id": "spill-store",
+        "name": "magimoire.spill.local:LocalSpillStore",
+        "config": {},
+    },
+    {
+        "id": "tool-present",
+        "name": "magimoire.tools.present:apply",
         "config": {},
     },
     {

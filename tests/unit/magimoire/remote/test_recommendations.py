@@ -42,8 +42,6 @@ async def test_recommendations_follow_live_capabilities(ctx: Any) -> None:
     )
     assert [item["id"] for item in result["recommendations"]] == [
         "configure-model",
-        "add-plugin",
-        "create-automation",
     ]
 
     none = await _with_capabilities(

@@ -1,5 +1,5 @@
 [project]
-name = "mth-profile-base"
+name = "magimoire-profile-base"
 version = "0.1.0"
 dependencies = []
 

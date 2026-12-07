@@ -1,4 +1,4 @@
-"""Model catalog and route resolution for the pi-ai provider."""
+"""Model catalog and route resolution for the llm-conduit provider."""
 
 from __future__ import annotations
 
@@ -157,7 +157,7 @@ def resolve_reasoning_effort(spec: ModelSpec, effort: str | None) -> str | None:
         return None
     if effort not in supported_thinking_levels(spec):
         raise LlmError(
-            f'pi-ai provider "{spec.provider}" model "{spec.id}" does not support '
+            f'llm-conduit provider "{spec.provider}" model "{spec.id}" does not support '
             f'reasoning effort "{effort}"',
             "UNSUPPORTED_REASONING_EFFORT",
         )
@@ -195,19 +195,19 @@ def _merge_model(
     model_id = str(configured.get("id") or (base.id if base else ""))
     if not model_id:
         raise LlmError(
-            f'pi-ai provider "{provider}" has a model with an empty id',
+            f'llm-conduit provider "{provider}" has a model with an empty id',
             "INVALID_CONFIG",
         )
     api = str(configured.get("api") or route_api or (base.api if base else ""))
     if not api:
         raise LlmError(
-            f'pi-ai provider "{provider}" model "{model_id}" needs an api; set the'
+            f'llm-conduit provider "{provider}" model "{model_id}" needs an api; set the'
             " route's api to the wire protocol its endpoint speaks",
             "INVALID_CONFIG",
         )
     if api not in SUPPORTED_APIS:
         raise LlmError(
-            f'pi-ai provider "{provider}" model "{model_id}" uses unsupported api'
+            f'llm-conduit provider "{provider}" model "{model_id}" uses unsupported api'
             f' "{api}"; supported protocols are'
             f" {', '.join(sorted(SUPPORTED_APIS))}",
             "INVALID_CONFIG",
@@ -220,7 +220,7 @@ def _merge_model(
     )
     if not base_url:
         raise LlmError(
-            f'pi-ai provider "{provider}" model "{model_id}" needs a baseURL',
+            f'llm-conduit provider "{provider}" model "{model_id}" needs a baseURL',
             "INVALID_CONFIG",
         )
     name = str(configured.get("name") or (base.name if base else model_id))
@@ -283,7 +283,7 @@ def _configured_models(
     for entry in configured:
         if not isinstance(entry, Mapping):
             raise LlmError(
-                f'pi-ai provider "{provider}" has a malformed model entry',
+                f'llm-conduit provider "{provider}" has a malformed model entry',
                 "INVALID_CONFIG",
             )
         model_id = str(entry.get("id", ""))
@@ -297,7 +297,7 @@ def _configured_models(
         )
         if spec.id in resolved:
             raise LlmError(
-                f'pi-ai provider "{provider}" lists model "{spec.id}" more than once',
+                f'llm-conduit provider "{provider}" lists model "{spec.id}" more than once',
                 "INVALID_CONFIG",
             )
         resolved[spec.id] = spec
@@ -318,13 +318,13 @@ def _overridden_models(
     for model_id, override in overrides.items():
         if model_id not in resolved:
             raise LlmError(
-                f'pi-ai provider "{provider}" names model "{model_id}" in'
+                f'llm-conduit provider "{provider}" names model "{model_id}" in'
                 " modelOverrides, but the catalog does not describe it",
                 "INVALID_CONFIG",
             )
         if not isinstance(override, Mapping):
             raise LlmError(
-                f'pi-ai provider "{provider}" has a malformed modelOverride for'
+                f'llm-conduit provider "{provider}" has a malformed modelOverride for'
                 f' "{model_id}"',
                 "INVALID_CONFIG",
             )
@@ -379,7 +379,7 @@ def resolve_route_models(
             resolved = dict(vendored)
     elif isinstance(overrides, Mapping) and overrides:
         raise LlmError(
-            f'pi-ai provider "{provider}" sets modelOverrides, but the catalog does'
+            f'llm-conduit provider "{provider}" sets modelOverrides, but the catalog does'
             " not describe this route; declare its models instead",
             "INVALID_CONFIG",
         )
@@ -397,7 +397,7 @@ def resolve_route_models(
 
     if not resolved:
         raise LlmError(
-            f'pi-ai provider "{provider}" resolves no models; declare them in the'
+            f'llm-conduit provider "{provider}" resolves no models; declare them in the'
             " route's models list",
             "INVALID_CONFIG",
         )

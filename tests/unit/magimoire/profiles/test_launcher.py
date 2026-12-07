@@ -85,7 +85,7 @@ def test_compose_and_dump_rows(tmp_path: Path, home: Path) -> None:
     assert commands[0]["name"] == "custom:Commands"
 
     full = launcher.dump_config(str(overlay), [str(overlay)])
-    assert full["schema"] == "mth-config-dump/v1"
+    assert full["schema"] == "magimoire-config-dump/v1"
     assert len(full["layers"]) == 3
     assert full["composed"] == composed
 

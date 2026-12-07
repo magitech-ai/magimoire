@@ -165,8 +165,15 @@ class AcpServer:
     async def initialize(self, _params: dict[str, Any]) -> dict[str, Any]:
         return capabilities(image=self._image_supported())
 
-    async def authenticate(self, _params: dict[str, Any]) -> dict[str, Any]:
-        return {}
+    async def authenticate(self, params: dict[str, Any]) -> dict[str, Any]:
+        method_id = params.get("methodId")
+        if method_id is not None:
+            if not isinstance(method_id, str) or not method_id.strip():
+                raise ValueError("methodId must be a non-empty string")
+            supported = {"none", "credentials", "env"}
+            if method_id not in supported:
+                raise ValueError(f"unsupported auth method: {method_id}")
+        return {"authenticated": True}
 
     def _options(self, session_id: str) -> list[dict[str, Any]]:
         return [
@@ -389,6 +396,18 @@ class AcpServer:
                 self._dispose_mcp(session_id)
                 raise
             self.sessions[session_id] = handle
+            current = handle["agent"].model.current() or {}
+            if isinstance(current.get("model"), str) and current["model"]:
+                self._models[session_id] = current["model"]
+            if (
+                isinstance(current.get("reasoningEffort"), str)
+                and current["reasoningEffort"]
+            ):
+                self._efforts[session_id] = current["reasoningEffort"]
+            provider = current.get("provider") or self.config.get("provider")
+            await self._refresh_config_options(
+                session_id, provider if isinstance(provider, str) else None
+            )
         finally:
             self.activating.discard(session_id)
         return {"configOptions": self._options(session_id)}
@@ -430,9 +449,12 @@ class AcpServer:
             self._models[session_id] = value
         else:
             if value:
+                active_model = self._models.get(session_id) or current.get("model")
+                if not isinstance(active_model, str) or not active_model:
+                    raise ValueError("no model is selected")
                 info = await self.ctx.llm.resolve_model_info(
                     provider,
-                    self._models.get(session_id) or current.get("model", "mock"),
+                    active_model,
                 )
                 efforts = [
                     item.get("id")
@@ -443,7 +465,9 @@ class AcpServer:
                     raise ValueError(f"unsupported reasoning effort: {value}")
             self._efforts[session_id] = value
         selected = dict(current)
-        selected["model"] = self._models.get(session_id) or current.get("model", "mock")
+        resolved_model = self._models.get(session_id) or current.get("model")
+        if isinstance(resolved_model, str) and resolved_model:
+            selected["model"] = resolved_model
         if self._efforts.get(session_id):
             selected["reasoningEffort"] = self._efforts[session_id]
         handle["agent"].model.select(selected)

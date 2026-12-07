@@ -30,12 +30,12 @@ from magimoire.commands.types import (
 COMMAND_NAME = re.compile(r"^[a-z][a-z0-9_-]*$")
 PARSE_NAME = re.compile(r"^/([a-z][a-z0-9_-]*)(?=$|[\t\n\r ])")
 BUILTINS = {
-    "goal": "@deepseek-ai/dsh-command-goal",
-    "plan": "@deepseek-ai/dsh-plan-mode",
-    "feedback": "@deepseek-ai/dsh-command-feedback",
-    "compact": "@deepseek-ai/dsh-command-compact",
-    "permission": "@deepseek-ai/dsh-permission-presets",
-    "export": "@deepseek-ai/dsh-session-log-export",
+    "goal": "@magitech/magimoire-command-goal",
+    "plan": "@magitech/magimoire-plan-mode",
+    "feedback": "@magitech/magimoire-command-feedback",
+    "compact": "@magitech/magimoire-command-compact",
+    "permission": "@magitech/magimoire-permission-presets",
+    "export": "@magitech/magimoire-session-log-export",
 }
 TOKEN_ALIASES = {
     "goal": "goal",

@@ -160,7 +160,7 @@ def dump_config(
         for patch in patches or []:
             layers.append({"label": str(patch), "rows": _load_rows(patch)})
     rows = _base_rows() if default_only else compose_rows(profile, patches)
-    return {"schema": "mth-config-dump/v1", "layers": layers, "composed": rows}
+    return {"schema": "magimoire-config-dump/v1", "layers": layers, "composed": rows}
 
 
 def dump_config_schema() -> dict[str, Any]:
@@ -195,7 +195,7 @@ def _render_profile_pyproject(
 ) -> str:
     return (
         "[project]\n"
-        f"name = {json.dumps(f'mth-profile-{name}')}\n"
+        f"name = {json.dumps(f'magimoire-profile-{name}')}\n"
         'version = "0.1.0"\n'
         f"dependencies = {_format_toml_list(dependencies)}\n\n"
         "[tool.magi.profile]\n"

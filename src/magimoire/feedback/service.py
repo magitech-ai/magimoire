@@ -96,7 +96,7 @@ def apply(ctx: Context, config: Mapping[str, Any] | None = None) -> None:
             name="feedback",
             description="Record feedback about this session",
             handler=handler,
-            definition_id="@deepseek-ai/dsh-command-feedback",
+            definition_id="@magitech/magimoire-command-feedback",
             input=CommandInputDescriptor(hint="<text>"),
             record_input=False,
         )

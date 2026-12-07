@@ -1360,7 +1360,7 @@ def _v2_opening() -> list[dict]:
 
 
 def _system_source() -> dict:
-    return {"kind": "plugin", "plugin": "@deepseek-ai/dsh-system-prompt"}
+    return {"kind": "plugin", "plugin": "@magitech/magimoire-system-prompt"}
 
 
 def test_v2_to_v3_system_promotion() -> None:

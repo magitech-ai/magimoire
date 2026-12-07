@@ -10,10 +10,10 @@ from typing import Any
 import pytest
 
 from magimoire.sdk.client import (
-    DeepSeekHarness,
-    DeepSeekHarnessConfig,
     HarnessClient,
     HarnessClientConfig,
+    Magimoire,
+    MagimoireConfig,
     NotificationSubscription,
     RequestTimeoutError,
     SdkClientError,
@@ -159,11 +159,11 @@ def test_final_response() -> None:
 
 @pytest.mark.asyncio
 async def test_high_level_run(tmp_path: Path) -> None:
-    config = DeepSeekHarnessConfig(
+    config = MagimoireConfig(
         cwd=str(tmp_path),
         client=_client_config(tmp_path),
     )
-    harness = DeepSeekHarness(config)
+    harness = Magimoire(config)
     await harness.start()
     await harness.start()
     session = harness.session("s1")
@@ -264,8 +264,8 @@ def test_final_response_ignores_non_text() -> None:
 
 @pytest.mark.asyncio
 async def test_run_command_and_query_completed_paths(tmp_path: Path) -> None:
-    config = DeepSeekHarnessConfig(cwd=str(tmp_path), client=_client_config(tmp_path))
-    harness = DeepSeekHarness(config)
+    config = MagimoireConfig(cwd=str(tmp_path), client=_client_config(tmp_path))
+    harness = Magimoire(config)
     await harness.start()
     assert harness.client is not None
     original = harness.client.session_query
@@ -332,8 +332,8 @@ async def test_close_without_process_and_completed_process(tmp_path: Path) -> No
 
 @pytest.mark.asyncio
 async def test_run_ignores_empty_assistant_text(tmp_path: Path) -> None:
-    config = DeepSeekHarnessConfig(cwd=str(tmp_path), client=_client_config(tmp_path))
-    harness = DeepSeekHarness(config)
+    config = MagimoireConfig(cwd=str(tmp_path), client=_client_config(tmp_path))
+    harness = Magimoire(config)
     await harness.start()
     assert harness.client is not None
     sub = harness.client.subscribe()
@@ -448,8 +448,8 @@ async def test_close_sends_shutdown_first(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_run_closes_subscription_on_error(tmp_path: Path) -> None:
-    config = DeepSeekHarnessConfig(cwd=str(tmp_path), client=_client_config(tmp_path))
-    harness = DeepSeekHarness(config)
+    config = MagimoireConfig(cwd=str(tmp_path), client=_client_config(tmp_path))
+    harness = Magimoire(config)
     await harness.start()
     assert harness.client is not None
     sub = harness.client.subscribe()

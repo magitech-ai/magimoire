@@ -1651,7 +1651,7 @@ async def test_cli_config_dumps_are_boot_free(
 
     assert await main_async(["--dump-config", "--patch", str(overlay)]) == 0
     report = _json.loads(capsys.readouterr().out)
-    assert report["schema"] == "mth-config-dump/v1"
+    assert report["schema"] == "magimoire-config-dump/v1"
     assert report["layers"][0]["label"] == "base"
 
     assert await main_async(["--dump-default-config"]) == 0

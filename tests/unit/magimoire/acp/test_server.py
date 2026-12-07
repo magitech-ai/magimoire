@@ -68,7 +68,7 @@ def test_codec_and_capabilities() -> None:
 async def test_dispatch_and_session_lifecycle(tmp_path: Path) -> None:
     _ctx, server, _ = await _server(tmp_path)
     assert (await server.dispatch("initialize", {}))["protocolVersion"] == 1
-    assert await server.dispatch("authenticate", {}) == {}
+    assert await server.dispatch("authenticate", {}) == {"authenticated": True}
     with pytest.raises(ValueError, match="unsupported ACP method"):
         await server.dispatch("nope", {})
 

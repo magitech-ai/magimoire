@@ -1,4 +1,4 @@
-"""Shared HTTP, SSE, and chunk helpers for pi-ai protocol clients."""
+"""Shared HTTP, SSE, and chunk helpers for llm-conduit protocol clients."""
 
 from __future__ import annotations
 
@@ -167,7 +167,7 @@ async def raise_for_status(response: httpx.Response) -> None:
         "request-id"
     )
     raise LlmError(
-        f"pi-ai provider request failed ({response.status_code}): {message}",
+        f"llm-conduit provider request failed ({response.status_code}): {message}",
         _failure_code(response.status_code, message),
         status=response.status_code,
         request_id=request_id,

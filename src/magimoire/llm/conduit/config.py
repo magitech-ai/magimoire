@@ -1,4 +1,4 @@
-"""Configuration models and profile resolution for the pi-ai provider."""
+"""Configuration models and profile resolution for the llm-conduit provider."""
 
 from __future__ import annotations
 
@@ -88,7 +88,7 @@ class ProviderProfile(BaseModel):
 
 
 class ConduitConfig(BaseModel):
-    """Top-level pi-ai provider component configuration."""
+    """Top-level llm-conduit provider component configuration."""
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
@@ -116,7 +116,7 @@ class ResolvedProfile:
         self.headers = dict(profile.headers or {})
         self.reasoning = profile.reasoning
         self.retry_policy = resolve_retry_policy(
-            profile.retry_policy, f'pi-ai provider "{provider}" retryPolicy'
+            profile.retry_policy, f'llm-conduit provider "{provider}" retryPolicy'
         )
         self.timeout_ms = (
             profile.timeout_ms if profile.timeout_ms is not None else DEFAULT_TIMEOUT_MS
@@ -164,11 +164,11 @@ class ResolvedProfile:
             raw = os.environ.get(env_name)
         if raw is None or raw == "":
             raise LlmError(
-                f'pi-ai: no credential for provider route "{self.provider}"; set '
+                f'llm-conduit: no credential for provider route "{self.provider}"; set '
                 f"{env_name} in the environment or remove apiKeyEnv",
                 "MISSING_CREDENTIAL",
             )
-        return assert_usable_api_key(raw, "pi-ai", env_name)
+        return assert_usable_api_key(raw, "llm-conduit", env_name)
 
 
 def parse_config(config: Any) -> ConduitConfig:
@@ -179,7 +179,7 @@ def parse_config(config: Any) -> ConduitConfig:
         return config
     if isinstance(config, Mapping):
         return ConduitConfig.model_validate(dict(config))
-    raise TypeError("pi-ai provider configuration must be a mapping")
+    raise TypeError("llm-conduit provider configuration must be a mapping")
 
 
 def resolve_profiles(
@@ -192,7 +192,7 @@ def resolve_profiles(
     resolved: dict[str, ResolvedProfile] = {}
     for provider, profile in parsed.providers.items():
         if not provider:
-            raise LlmError("pi-ai: provider names must be non-empty", "INVALID_CONFIG")
+            raise LlmError("llm-conduit: provider names must be non-empty", "INVALID_CONFIG")
         models = resolve_route_models(provider, profile.to_profile_mapping())
         resolved[provider] = ResolvedProfile(
             provider,

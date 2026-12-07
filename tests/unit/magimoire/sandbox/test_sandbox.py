@@ -242,7 +242,7 @@ async def test_policy_service(tmp_path: Path) -> None:
     )
     assert service.resolve(session)["sessionId"] == "s1"
     assert service._render_context({"session": session}).startswith(
-        "Current DSH file policy"
+        "Current Magimoire file policy"
     )
     service.set_mode(session, "read-only")
 
@@ -457,7 +457,7 @@ async def test_policy_context_and_root_fallback(tmp_path: Path) -> None:
         0
     ]["text"]({"session": session})
     text = sections[0]["text"]({"session": session})
-    assert text.startswith("Current DSH file policy: workspace-write.")
+    assert text.startswith("Current Magimoire file policy: workspace-write.")
     assert "Some platform temporary areas may also be writable." in text
     assert "Do not refuse a required modification" not in text
     extra = tmp_path / "extra"

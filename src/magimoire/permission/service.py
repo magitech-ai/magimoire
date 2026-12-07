@@ -633,7 +633,7 @@ class PermissionPresetService(Service):
                         "Switch the permission preset (sandbox mode + approval policy)"
                     ),
                     handler=handler,
-                    definition_id="@deepseek-ai/dsh-permission-presets",
+                    definition_id="@magitech/magimoire-permission-presets",
                     input=CommandInputDescriptor(hint="<preset>"),
                 )
             ),

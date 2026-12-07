@@ -1,4 +1,4 @@
-"""Wire protocol implementations for pi-ai provider routes."""
+"""Wire protocol implementations for llm-conduit provider routes."""
 
 from __future__ import annotations
 
