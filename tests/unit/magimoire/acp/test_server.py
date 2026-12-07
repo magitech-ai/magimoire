@@ -343,7 +343,7 @@ async def test_acp_profile_template(
 ) -> None:
     from magimoire.profiles.launcher import prepare_profile
 
-    monkeypatch.setenv("MTH_HOME", str(tmp_path))
+    monkeypatch.setenv("MAGIMOIRE_HOME", str(tmp_path))
     directory = prepare_profile("acp")
     assert "acp-server" in (directory / "animas.patch.yaml").read_text()
 

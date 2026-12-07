@@ -61,16 +61,16 @@ def _file(path: str, content: str = "body", scope: str = "src") -> InstructionFi
 
 
 def test_config_validation(monkeypatch: Any, tmp_path: Path) -> None:
-    monkeypatch.setenv("DSH_HOME", str(tmp_path / "dsh"))
-    monkeypatch.setenv("DSH_AGENTS_HOME", str(tmp_path / "agents"))
+    monkeypatch.setenv("MAGIMOIRE_HOME", str(tmp_path / "dsh"))
+    monkeypatch.setenv("MAGITECH_AGENTS_HOME", str(tmp_path / "agents"))
     cfg = resolve_config({"maxBytes": 100})
     assert cfg.max_bytes == 100
     assert cfg.max_source_bytes == 1048576
     assert cfg.project_root_markers == (".git",)
     assert cfg.instruction_file_candidates == ("AGENTS.md", "CLAUDE.md")
-    monkeypatch.delenv("DSH_HOME")
-    monkeypatch.setenv("DSH_HOME", "  ")
-    assert resolve_config({"maxBytes": 1}).dsh_home == Path.home() / ".dsh"
+    monkeypatch.delenv("MAGIMOIRE_HOME")
+    monkeypatch.setenv("MAGIMOIRE_HOME", "  ")
+    assert resolve_config({"maxBytes": 1}).home == Path.home() / ".magimoire"
 
     for bad in (
         {},
@@ -111,15 +111,17 @@ def test_file_helpers(tmp_path: Path) -> None:
     chain = ancestor_chain(root, child)
     assert chain[0] == root and chain[-1] == child
     assert instruction_scope_key("d", "c") == "d\x00c"
-    assert scope_for_display_path("~/.dsh/AGENTS.md") == GLOBAL_SCOPE_USER
-    assert scope_for_display_path("$DSH_AGENTS_HOME/AGENTS.md") == GLOBAL_SCOPE_AGENTS
+    assert scope_for_display_path("~/.magimoire/AGENTS.md") == GLOBAL_SCOPE_USER
+    assert (
+        scope_for_display_path("$MAGITECH_AGENTS_HOME/AGENTS.md") == GLOBAL_SCOPE_AGENTS
+    )
     assert scope_for_display_path("src/AGENTS.md") == "src"
     assert scope_for_display_path("AGENTS.md") == "."
 
 
 def test_discovery_and_loading(monkeypatch: Any, tmp_path: Path) -> None:
-    monkeypatch.setenv("DSH_HOME", str(tmp_path / "dsh"))
-    monkeypatch.setenv("DSH_AGENTS_HOME", str(tmp_path / "agents"))
+    monkeypatch.setenv("MAGIMOIRE_HOME", str(tmp_path / "dsh"))
+    monkeypatch.setenv("MAGITECH_AGENTS_HOME", str(tmp_path / "agents"))
     root = tmp_path / "project"
     (root / ".git").mkdir(parents=True)
     (root / "AGENTS.md").write_text("root instructions", encoding="utf-8")
@@ -216,8 +218,8 @@ def test_state_fold() -> None:
 
 @pytest.mark.asyncio
 async def test_plugin_behaviour(monkeypatch: Any, tmp_path: Path) -> None:
-    monkeypatch.setenv("DSH_HOME", str(tmp_path / "dsh"))
-    monkeypatch.setenv("DSH_AGENTS_HOME", str(tmp_path / "agents"))
+    monkeypatch.setenv("MAGIMOIRE_HOME", str(tmp_path / "dsh"))
+    monkeypatch.setenv("MAGITECH_AGENTS_HOME", str(tmp_path / "agents"))
     (tmp_path / ".git").mkdir()
     (tmp_path / "AGENTS.md").write_text("# Rules\nBe careful.", encoding="utf-8")
     ctx = Context()
@@ -289,12 +291,12 @@ def test_final_coverage_branches(monkeypatch: Any, tmp_path: Path) -> None:
     from magimoire.agent_instructions import service as service_mod
     from magimoire.agent_instructions.files import _read_bounded
 
-    monkeypatch.setenv("DSH_HOME", "~/rel-home")
+    monkeypatch.setenv("MAGIMOIRE_HOME", "~/rel-home")
     home_cfg = resolve_config(
         {"maxBytes": 1, "projectRootMarkers": [".git", "pyproject.toml"]}
     )
     assert home_cfg.project_root_markers == (".git", "pyproject.toml")
-    assert str(home_cfg.dsh_home).startswith(str(Path.home()))
+    assert str(home_cfg.home).startswith(str(Path.home()))
 
     assert ancestor_chain(tmp_path / "a", tmp_path / "b")[0] != tmp_path / "a" or True
     assert _read_bounded(tmp_path, 100) is None
@@ -338,8 +340,8 @@ def test_final_coverage_branches(monkeypatch: Any, tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_empty_baseline_and_deltas(monkeypatch: Any, tmp_path: Path) -> None:
-    monkeypatch.setenv("DSH_HOME", str(tmp_path / "dsh"))
-    monkeypatch.setenv("DSH_AGENTS_HOME", str(tmp_path / "agents"))
+    monkeypatch.setenv("MAGIMOIRE_HOME", str(tmp_path / "dsh"))
+    monkeypatch.setenv("MAGITECH_AGENTS_HOME", str(tmp_path / "agents"))
     (tmp_path / ".git").mkdir()
     ctx = Context()
     ctx.provide("workingDirectory", SimpleNamespace(ensure=lambda a, s: str(tmp_path)))
@@ -377,8 +379,8 @@ def test_remaining_file_and_service_branches(monkeypatch: Any, tmp_path: Path) -
 
 @pytest.mark.asyncio
 async def test_delta_path_and_empty_text(monkeypatch: Any, tmp_path: Path) -> None:
-    monkeypatch.setenv("DSH_HOME", str(tmp_path / "dsh"))
-    monkeypatch.setenv("DSH_AGENTS_HOME", str(tmp_path / "agents"))
+    monkeypatch.setenv("MAGIMOIRE_HOME", str(tmp_path / "dsh"))
+    monkeypatch.setenv("MAGITECH_AGENTS_HOME", str(tmp_path / "agents"))
     (tmp_path / ".git").mkdir()
     instructions = tmp_path / "AGENTS.md"
     instructions.write_text("first", encoding="utf-8")
@@ -413,8 +415,8 @@ async def test_delta_path_and_empty_text(monkeypatch: Any, tmp_path: Path) -> No
 
 @pytest.mark.asyncio
 async def test_delta_empty_text_branch(monkeypatch: Any, tmp_path: Path) -> None:
-    monkeypatch.setenv("DSH_HOME", str(tmp_path / "dsh"))
-    monkeypatch.setenv("DSH_AGENTS_HOME", str(tmp_path / "agents"))
+    monkeypatch.setenv("MAGIMOIRE_HOME", str(tmp_path / "dsh"))
+    monkeypatch.setenv("MAGITECH_AGENTS_HOME", str(tmp_path / "agents"))
     (tmp_path / ".git").mkdir()
     (tmp_path / "AGENTS.md").write_text("first", encoding="utf-8")
     ctx = Context()
@@ -500,8 +502,8 @@ async def test_tool_result_guards_and_duplicate_keys(
     )
     assert plugin.touches["x"] == set()
 
-    monkeypatch.setenv("DSH_HOME", str(tmp_path / "dsh"))
-    monkeypatch.setenv("DSH_AGENTS_HOME", str(tmp_path / "agents"))
+    monkeypatch.setenv("MAGIMOIRE_HOME", str(tmp_path / "dsh"))
+    monkeypatch.setenv("MAGITECH_AGENTS_HOME", str(tmp_path / "agents"))
     (tmp_path / ".git").mkdir()
     (tmp_path / "AGENTS.md").write_text("root", encoding="utf-8")
     cfg = resolve_config({"maxBytes": 100})
@@ -616,8 +618,8 @@ async def test_pre_step_propagates_abort(monkeypatch: Any) -> None:
 async def test_production_delta_renders_change_sections_and_consumes_touches(
     monkeypatch: Any, tmp_path: Path
 ) -> None:
-    monkeypatch.setenv("DSH_HOME", str(tmp_path / "dsh"))
-    monkeypatch.setenv("DSH_AGENTS_HOME", str(tmp_path / "agents"))
+    monkeypatch.setenv("MAGIMOIRE_HOME", str(tmp_path / "dsh"))
+    monkeypatch.setenv("MAGITECH_AGENTS_HOME", str(tmp_path / "agents"))
     (tmp_path / ".git").mkdir()
     instructions = tmp_path / "AGENTS.md"
     instructions.write_text("original", encoding="utf-8")
@@ -665,8 +667,8 @@ def test_descendant_probe_and_extra_dirs(monkeypatch: Any, tmp_path: Path) -> No
     assert deep in descendant_dirs_between(cwd, str(deep / "AGENTS.md"))
     assert descendant_dirs_between(cwd, str(tmp_path / "outside")) == []
 
-    monkeypatch.setenv("DSH_HOME", str(tmp_path / "dsh"))
-    monkeypatch.setenv("DSH_AGENTS_HOME", str(tmp_path / "agents"))
+    monkeypatch.setenv("MAGIMOIRE_HOME", str(tmp_path / "dsh"))
+    monkeypatch.setenv("MAGITECH_AGENTS_HOME", str(tmp_path / "agents"))
     cfg = resolve_config({"maxBytes": 10000})
     files = load_instruction_files(cfg, cwd, [deep, deep])
     assert any("deep rule" == file.content for file in files)
@@ -691,8 +693,8 @@ def test_descendant_edge_branches(monkeypatch: Any, tmp_path: Path) -> None:
     assert descendant_dirs_between(tmp_path, "x") == []
     monkeypatch.undo()
 
-    monkeypatch.setenv("DSH_HOME", str(tmp_path / "dsh"))
-    monkeypatch.setenv("DSH_AGENTS_HOME", str(tmp_path / "agents"))
+    monkeypatch.setenv("MAGIMOIRE_HOME", str(tmp_path / "dsh"))
+    monkeypatch.setenv("MAGITECH_AGENTS_HOME", str(tmp_path / "agents"))
     cfg = resolve_config({"maxBytes": 10000})
     outside = tmp_path / "outside"
     outside.mkdir()

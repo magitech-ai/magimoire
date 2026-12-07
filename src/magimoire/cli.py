@@ -579,25 +579,26 @@ async def run_repl(
             ):  # pragma: no branch - non-string chunk text is ignored
                 out_fn(text, end="", flush=True)
 
+    pending_tools: dict[str, str] = {}
+
     def _on_session_event(subject: Session, event: Any) -> None:
         if subject is not current_session:
             return
         if event.type == EventType.TOOL_CALL:
             payload = event.payload or {}
-            out_fn(
-                f"\n⚡ [Tool Start] {payload.get('name')}({payload.get('arguments')})"
-            )
+            call_id = payload.get("callId")
+            tool_name = payload.get("name")
+            if isinstance(call_id, str) and isinstance(tool_name, str):
+                pending_tools[call_id] = tool_name
+            out_fn(f"\n⚡ [Tool Start] {tool_name}({payload.get('arguments')})")
         elif event.type == EventType.TOOL_RESULT:
             payload = event.payload or {}
-            raw_msg = payload.get("message")
-            msg = raw_msg if isinstance(raw_msg, dict) else {}
-            tool_name = msg.get("toolName") or payload.get("name")
-            is_error = (
-                bool(msg["isError"])
-                if "isError" in msg
-                else bool(payload.get("is_error"))
-            )
-            status = "ERROR" if is_error else "OK"
+            msg = payload.get("message") or {}
+            call_id = msg.get("toolCallId")
+            tool_name = (
+                pending_tools.pop(call_id, None) if isinstance(call_id, str) else None
+            ) or call_id
+            status = "ERROR" if bool(msg.get("isError")) else "OK"
             out_fn(f"\n✔️ [{status}] {tool_name}")
 
     stop_stream = ctx.on("agent/assistant-stream", _on_stream)

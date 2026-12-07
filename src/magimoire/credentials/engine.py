@@ -156,11 +156,7 @@ class CredentialService(Service):
         env_path = os.environ.get("MAGITECH_CREDENTIALS_PATH")
         if env_path:
             return Path(env_path)
-        if (
-            self.cfg.get("persist")
-            or os.environ.get("MAGIMOIRE_HOME")
-            or os.environ.get("MTH_HOME")
-        ):
+        if self.cfg.get("persist") or os.environ.get("MAGIMOIRE_HOME"):
             return default_home_dir() / "credentials.yaml"
         return None
 

@@ -29,7 +29,7 @@ def _client_config(tmp_path: Path, **overrides: Any) -> HarnessClientConfig:
     return HarnessClientConfig(
         launch=LaunchConfig(
             command=(sys.executable, str(FIXTURE)),
-            dsh_home=str(tmp_path),
+            home=str(tmp_path),
             process_cwd=str(tmp_path),
         ),
         **overrides,
@@ -37,10 +37,11 @@ def _client_config(tmp_path: Path, **overrides: Any) -> HarnessClientConfig:
 
 
 def test_launch_plan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("MTH_HOME", str(tmp_path))
+    monkeypatch.setenv("MAGIMOIRE_HOME", str(tmp_path))
     plan = resolve_launch()
     assert plan.command[-2:] == ["--profile", "sdk"]
-    assert plan.env["MTH_HOME"] == str(tmp_path)
+    assert plan.env["MAGIMOIRE_HOME"] == str(tmp_path)
+    assert "MTH_HOME" not in plan.env
     assert plan.cwd
 
     patched = resolve_launch(
@@ -55,15 +56,15 @@ def test_launch_plan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     with pytest.raises(ValueError, match="profile"):
         resolve_launch(LaunchConfig(profile=" "))
-    monkeypatch.delenv("MTH_HOME")
+    monkeypatch.delenv("MAGIMOIRE_HOME")
     with pytest.raises(ValueError, match="harness home"):
         resolve_launch()
     with pytest.raises(ValueError, match="command"):
-        resolve_launch(LaunchConfig(command=(), dsh_home=str(tmp_path)))
+        resolve_launch(LaunchConfig(command=(), home=str(tmp_path)))
     with pytest.raises(ValueError, match="patch"):
-        resolve_launch(LaunchConfig(patches=(" ",), dsh_home=str(tmp_path)))
+        resolve_launch(LaunchConfig(patches=(" ",), home=str(tmp_path)))
 
-    carrier = RuntimeCarrier(dsh_home=str(tmp_path))
+    carrier = RuntimeCarrier(home=str(tmp_path))
     assert carrier.resolve().command[-1] == "sdk"
 
 
@@ -383,7 +384,7 @@ async def test_sdk_profile_apply(
     from magimoire.profiles.launcher import prepare_profile
     from magimoire.sdk.server import apply as sdk_apply
 
-    monkeypatch.setenv("MTH_HOME", str(tmp_path))
+    monkeypatch.setenv("MAGIMOIRE_HOME", str(tmp_path))
     for name in ("sdk", "sdk-minimal"):
         directory = prepare_profile(name)
         assert "sdk-jsonrpc-server" in (directory / "animas.patch.yaml").read_text()

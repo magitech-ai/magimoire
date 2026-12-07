@@ -416,7 +416,7 @@ async def test_fetch_delegates() -> None:
 
 
 def test_env_selection() -> None:
-    with patch.dict("os.environ", {"DSH_WEB_SEARCH_PROVIDER": "env"}):
+    with patch.dict("os.environ", {"MAGI_WEB_SEARCH_PROVIDER": "env"}):
         service = WebService(Context())
         assert service.search_provider == "env"
     assert DEEPSEEK_MODEL_ROUTES == {"deepseek-official", "deepseek-account"}

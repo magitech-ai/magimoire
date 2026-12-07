@@ -69,14 +69,14 @@ def ancestor_chain(root: Path, cwd: Path) -> list[Path]:
 def scope_for_display_path(display_path: str) -> str:
     """Map symbolic global labels to scope names, else the parent directory."""
     if display_path in (
-        "~/.dsh/AGENTS.md",
-        "$DSH_HOME/AGENTS.md",
+        "~/.magimoire/AGENTS.md",
+        "$MAGIMOIRE_HOME/AGENTS.md",
         "~/.agents/AGENTS.md",
-        "$DSH_AGENTS_HOME/AGENTS.md",
+        "$MAGITECH_AGENTS_HOME/AGENTS.md",
     ):
         return (
             GLOBAL_SCOPE_AGENTS
-            if ".agents" in display_path or "DSH_AGENTS_HOME" in display_path
+            if ".agents" in display_path or "MAGITECH_AGENTS_HOME" in display_path
             else GLOBAL_SCOPE_USER
         )
     parent = str(Path(display_path).parent)
@@ -132,7 +132,7 @@ def discover_locations(
     """Enumerate global and project candidate locations in precedence order."""
     locations: list[LocatedFile] = []
     roots = [
-        (config.dsh_home / "AGENTS.md", "~/.dsh/AGENTS.md", GLOBAL_SCOPE_USER),
+        (config.home / "AGENTS.md", "~/.magimoire/AGENTS.md", GLOBAL_SCOPE_USER),
         (config.agents_home / "AGENTS.md", "~/.agents/AGENTS.md", GLOBAL_SCOPE_AGENTS),
     ]
     for path, display, scope in roots:

@@ -1,7 +1,7 @@
 """Named profiles, boot-free config dumps, and profile component lists.
 
 This is the Python counterpart of the dsh launcher's profile plumbing: a named
-profile is a directory under ``$MTH_HOME/profiles/<name>`` holding a YAML row
+profile is a directory under ``$MAGIMOIRE_HOME/profiles/<name>`` holding a YAML row
 list and a marketplace component list. Boot still goes through ``create_harness``;
 these helpers only resolve inputs, compose rows for inspection, and edit the
 component list. No `!!js` evaluator is introduced (ADR 0022).
@@ -22,7 +22,6 @@ from animas.profile_yaml import load_yaml
 from magimoire.profiles.merge import merge_bundle_rows, profile_rows_from_source
 
 HOME_ENV = "MAGIMOIRE_HOME"
-LEGACY_HOME_ENV = "MTH_HOME"
 PROFILE_DIR = "profiles"
 PROFILE_FILE = "animas.patch.yaml"
 MANIFEST_FILE = "pyproject.toml"
@@ -34,7 +33,7 @@ RESERVED_NAMES = frozenset({"desktop"})
 
 def default_home_dir() -> Path:
     """Return the Magimoire home directory, defaulting to ``~/.magimoire``."""
-    configured = os.environ.get(HOME_ENV) or os.environ.get(LEGACY_HOME_ENV)
+    configured = os.environ.get(HOME_ENV)
     return Path(configured) if configured else Path.home() / ".magimoire"
 
 

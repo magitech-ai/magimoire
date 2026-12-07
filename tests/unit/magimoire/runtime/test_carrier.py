@@ -199,7 +199,7 @@ def test_launch_args_and_office(tmp_path: Path, monkeypatch: Any) -> None:
     root = _stage(tmp_path)
     args = resolve_launch_args("exe", root=root, sys_platform="linux", machine="x86_64")
     assert args[0].endswith("magimoire-runtime-linux-x64")
-    monkeypatch.setenv("MTH_RUNTIME_MODE", "node")
+    monkeypatch.setenv("MAGI_RUNTIME_MODE", "node")
     monkeypatch.setattr(
         "magimoire.runtime.carrier.shutil.which", lambda _n: "/usr/bin/node"
     )
@@ -228,15 +228,15 @@ def test_office_sidecar(tmp_path: Path, monkeypatch: Any) -> None:
         "cli", encoding="utf-8"
     )
     (sidecar / "complete").write_text(IDENTITY, encoding="utf-8")
-    monkeypatch.setenv("MTH_OFFICE_SIDECAR", str(sidecar))
+    monkeypatch.setenv("MAGI_OFFICE_SIDECAR", str(sidecar))
     node, cli = office_launch_args(root / "runtime" / "linux-x64", "linux-x64")
     assert node.endswith("node") and cli.endswith("cli.js")
 
-    monkeypatch.delenv("MTH_OFFICE_SIDECAR")
-    monkeypatch.setenv("MTH_RESOURCE_CACHE", "relative")
+    monkeypatch.delenv("MAGI_OFFICE_SIDECAR")
+    monkeypatch.setenv("MAGI_RESOURCE_CACHE", "relative")
     with pytest.raises(CarrierError, match="INVALID_CACHE"):
         office_launch_args(root / "runtime" / "linux-x64", "linux-x64")
-    monkeypatch.setenv("MTH_RESOURCE_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("MAGI_RESOURCE_CACHE", str(tmp_path / "cache"))
     with pytest.raises(CarrierError, match="INCOMPLETE_DOWNLOAD"):
         office_launch_args(root / "runtime" / "linux-x64", "linux-x64")
     staged = tmp_path / "cache" / IDENTITY / "office"
@@ -254,7 +254,7 @@ def test_office_sidecar(tmp_path: Path, monkeypatch: Any) -> None:
 
 
 def test_main_requires_home(monkeypatch: Any) -> None:
-    monkeypatch.delenv("MTH_HOME", raising=False)
+    monkeypatch.delenv("MAGIMOIRE_HOME", raising=False)
     with pytest.raises(SystemExit) as exc:
         main()
     assert exc.value.code == 2
@@ -273,12 +273,12 @@ def test_office_cache_success_and_relative_sidecar(
         "cli", encoding="utf-8"
     )
     (staged / "complete").write_text(IDENTITY, encoding="utf-8")
-    monkeypatch.setenv("MTH_RESOURCE_CACHE", str(cache))
-    monkeypatch.delenv("MTH_OFFICE_SIDECAR", raising=False)
+    monkeypatch.setenv("MAGI_RESOURCE_CACHE", str(cache))
+    monkeypatch.delenv("MAGI_OFFICE_SIDECAR", raising=False)
     node, cli = office_launch_args(root / "runtime" / "linux-x64", "linux-x64")
     assert node.endswith("node") and cli.endswith("cli.js")
 
-    monkeypatch.setenv("MTH_OFFICE_SIDECAR", "relative")
+    monkeypatch.setenv("MAGI_OFFICE_SIDECAR", "relative")
     with pytest.raises(CarrierError, match="INVALID_CACHE"):
         office_launch_args(root / "runtime" / "linux-x64", "linux-x64")
 
@@ -292,14 +292,14 @@ def test_office_missing_resource_after_complete(
     (sidecar / "node_modules/magitech-office-kit/lib").mkdir(parents=True)
     (sidecar / "node/bin/node").write_text("node", encoding="utf-8")
     (sidecar / "complete").write_text(IDENTITY, encoding="utf-8")
-    monkeypatch.setenv("MTH_OFFICE_SIDECAR", str(sidecar))
+    monkeypatch.setenv("MAGI_OFFICE_SIDECAR", str(sidecar))
     with pytest.raises(CarrierError, match="INCOMPLETE_DOWNLOAD"):
         office_launch_args(root / "runtime" / "linux-x64", "linux-x64")
 
 
 def test_main_launches_runtime(monkeypatch: Any) -> None:
     calls: list[Any] = []
-    monkeypatch.setenv("MTH_HOME", str(Path.cwd()))
+    monkeypatch.setenv("MAGIMOIRE_HOME", str(Path.cwd()))
     monkeypatch.setattr(
         "magimoire.runtime.carrier.resolve_launch_args",
         lambda: ("/usr/bin/magi-runtime",),

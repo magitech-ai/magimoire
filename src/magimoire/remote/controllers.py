@@ -1335,9 +1335,7 @@ class RemoteControllers:
         )
         llm = self.ctx.get("llm", None, strict=False)
         models_configured = bool(llm.list_providers()) if llm is not None else False
-        app_origin = str(
-            os.environ.get("MAGI_WEB_URL") or os.environ.get("MTH_WEB_URL") or ""
-        ).strip()
+        app_origin = str(os.environ.get("MAGI_WEB_URL") or "").strip()
         is_desktop = self._is_desktop_host()
         return {
             "profile": profile_name if isinstance(profile_name, str) else None,

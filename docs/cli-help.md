@@ -11,7 +11,7 @@ page is maintained by hand from the parser; the docs review checks it against
 |---|---|
 | `--version` | Print `magi <version>` and exit |
 | `--storage DIR` | Directory for JSONL session logs (default `.sessions`) |
-| `--profile NAME\|PATH` | Named profile under `$MTH_HOME/profiles` or a YAML overlay path |
+| `--profile NAME\|PATH` | Named profile under `$MAGIMOIRE_HOME/profiles` or a YAML overlay path |
 | `--patch PATH` | Extra patch-list overlay applied after the profile (repeatable) |
 | `--model SLUG` | Model slug, e.g. `openrouter/anthropic/claude-3.5-sonnet` |
 | `--from-default-profile NAME` | Reset the named profile from a shipped template, then boot it |
@@ -22,7 +22,7 @@ page is maintained by hand from the parser; the docs review checks it against
 Component rows resolve in overlay order: the shipped bundle, then `--profile`,
 then each `--patch` in argv order. A later overlay overrides an earlier row with
 the same id; a missing or malformed overlay file fails at boot. A bare profile
-name resolves to `$MTH_HOME/profiles/<name>/profile.yaml`, initialized from the
+name resolves to `$MAGIMOIRE_HOME/profiles/<name>/profile.yaml`, initialized from the
 shipped `base` or `headless` template on first use. The overlay flags precede
 the subcommand (for example `magi --patch p.yaml headless "task"`). See
 [configuration](subsystems/configuration.md#bundle-and-profile-composition-overlay-chain)
@@ -73,7 +73,7 @@ Inspects and manages stored sessions.
 ## `magi plugin --profile NAME ACTION [COMPONENT]`
 
 Edits the named profile's marketplace component list at
-`$MTH_HOME/profiles/<name>/components.yaml`. Actions are `list`, `add`, `remove`,
+`$MAGIMOIRE_HOME/profiles/<name>/components.yaml`. Actions are `list`, `add`, `remove`,
 and `show`.
 
 **[Python]** dsh forwards `plugin` to pnpm inside the profile directory;

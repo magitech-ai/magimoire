@@ -16,7 +16,7 @@ GUEST = {"principal": {"kind": "guest", "id": "viewer"}}
 
 @pytest.fixture
 async def ctx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
-    monkeypatch.setenv("MTH_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("MAGIMOIRE_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("MAGITECH_AGENTS_HOME", str(tmp_path / "agents"))
     harness = create_harness(storage_dir=tmp_path)
     await harness.flush()
