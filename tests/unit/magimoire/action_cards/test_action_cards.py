@@ -345,6 +345,7 @@ async def test_action_cards_service_all_three_kinds_and_notices(tmp_path: Path) 
         "create-automation",
         "enable-plugin",
         "enter-worktree",
+        "personalized-page",
     )
 
     pm = _FakePluginManager()

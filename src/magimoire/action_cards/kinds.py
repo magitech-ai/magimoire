@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -287,10 +288,112 @@ class CreateAutomationActionCardKind:
         }
 
 
+_PAGE_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+
+
+class PersonalizedPageActionCardKind:
+    """Action Card kind: open or register a Personalized Page in the host UI."""
+
+    action: str = "personalized-page"
+    verbs: tuple[ActionCardVerb, ...] = (
+        ActionCardVerb(name="open", label="Open page"),
+        ActionCardVerb(name="dismiss", label="Dismiss", writes=False),
+    )
+    status_fields: tuple[str, ...] = ("slug", "title", "route")
+    status_guidance: str = (
+        "Open a personalized interactive page in the host UI or dismiss the card."
+    )
+
+    @staticmethod
+    def _page_spec(proposal: Mapping[str, Any]) -> tuple[str, str, str, str] | None:
+        details = proposal.get("details")
+        if not isinstance(details, Mapping):
+            return None
+        slug = details.get("slug")
+        title = details.get("title")
+        content = details.get("content")
+        fmt = str(details.get("format") or "markdown").lower()
+        if (
+            not isinstance(slug, str)
+            or not _PAGE_SLUG_RE.match(slug.strip())
+            or not isinstance(title, str)
+            or not title.strip()
+            or not isinstance(content, str)
+            or not content.strip()
+        ):
+            return None
+        if fmt not in ("markdown", "html"):
+            return None
+        return slug.strip(), title.strip(), content, fmt
+
+    async def reconcile(
+        self,
+        ctx: Context,
+        agent: Any,
+        proposal: Mapping[str, Any],
+    ) -> dict[str, Any] | None:
+        del agent
+        spec = self._page_spec(proposal)
+        if spec is None:
+            return None
+        slug, title, _content, _fmt = spec
+        pages = ctx.get("personalizedPages", None, strict=False)
+        if pages is None or not hasattr(pages, "get_page"):
+            return None
+        if pages.get_page(slug) is not None:
+            return {
+                "phase": "settled",
+                "data": {
+                    "slug": slug,
+                    "title": title,
+                    "route": f"/pages/{slug}",
+                    "alreadyExists": True,
+                },
+            }
+        return None
+
+    async def execute(
+        self,
+        ctx: Context,
+        agent: Any,
+        proposal: Mapping[str, Any],
+        verb: str,
+        payload: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        del agent, verb, payload
+        spec = self._page_spec(proposal)
+        if spec is None:
+            return {
+                "status": "refused",
+                "reason": (
+                    "details.slug (lower-kebab-case), details.title, details.content, "
+                    "and valid details.format (markdown|html) are required"
+                ),
+            }
+        slug, title, content, fmt = spec
+        route = f"/pages/{slug}"
+        page_record = {
+            "slug": slug,
+            "title": title,
+            "content": content,
+            "format": fmt,
+            "route": route,
+        }
+        pages = ctx.get("personalizedPages", None, strict=False)
+        if pages is not None and hasattr(pages, "register_page"):
+            pages.register_page(page_record)
+        ctx.emit("personalized-page/open", page_record)
+        return {
+            "status": "settled",
+            "data": {"slug": slug, "title": title, "route": route, "format": fmt},
+        }
+
+
 DEFAULT_ACTION_CARD_KINDS: tuple[ActionCardKind, ...] = (
     EnablePluginActionCardKind(),
     EnterWorktreeActionCardKind(),
     CreateAutomationActionCardKind(),
+    PersonalizedPageActionCardKind(),
 )
 
 
@@ -301,4 +404,5 @@ __all__ = [
     "CreateAutomationActionCardKind",
     "EnablePluginActionCardKind",
     "EnterWorktreeActionCardKind",
+    "PersonalizedPageActionCardKind",
 ]

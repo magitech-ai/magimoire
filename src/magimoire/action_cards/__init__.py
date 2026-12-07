@@ -7,6 +7,7 @@ from magimoire.action_cards.kinds import (
     CreateAutomationActionCardKind,
     EnablePluginActionCardKind,
     EnterWorktreeActionCardKind,
+    PersonalizedPageActionCardKind,
 )
 from magimoire.action_cards.parser import (
     ActionCardFence,
@@ -31,6 +32,7 @@ __all__ = [
     "CreateAutomationActionCardKind",
     "EnablePluginActionCardKind",
     "EnterWorktreeActionCardKind",
+    "PersonalizedPageActionCardKind",
     "apply",
     "extract_first_action_card",
     "parse_action_card_fences",
