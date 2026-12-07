@@ -34,6 +34,11 @@ from magimoire.llm.message import create_user_message
 from magimoire.llm.types import LlmModelDiscoveryRequest
 from magimoire.profiles.launcher import upsert_profile_row
 from magimoire.session.events import EventType
+from magimoire.session.stats import (
+    derive_session_stats_detail,
+    extract_llm_fetches,
+    inspect_runtime_tree,
+)
 from magimoire.subagent.service import ROOT_AGENT_NAME
 
 DEFAULT_WORKSPACE_MAX_BYTES = 1_048_576
@@ -342,6 +347,23 @@ class RemoteControllers:
             "account/complete": self.account_complete,
             "account/refresh": self.account_refresh,
             "account/signOut": self.account_sign_out,
+            "actionCards/act": self.action_cards_act,
+            "actionCards/view": self.action_cards_view,
+            "session/stats": self.session_stats,
+            "inspector/runtime": self.inspector_runtime,
+            "inspector/session": self.inspector_session,
+            "worktree/list": self.worktree_list,
+            "worktree/create": self.worktree_create,
+            "worktree/enter": self.worktree_enter,
+            "worktree/exit": self.worktree_exit,
+            "worktree/remove": self.worktree_remove,
+            "forge/status": self.forge_status,
+            "forge/rerunChecks": self.forge_rerun_checks,
+            "voice/status": self.voice_status,
+            "voice/transcribe": self.voice_transcribe,
+            "voice/speak": self.voice_speak,
+            "timeline/state": self.timeline_state,
+            "timeline/annotate": self.timeline_annotate,
         }
 
     @staticmethod
@@ -1354,6 +1376,12 @@ class RemoteControllers:
             "pluginManager": self.ctx.get("pluginManager", None, strict=False)
             is not None,
             "modelsConfigured": models_configured,
+            "actionCards": self.ctx.get("actionCards", None, strict=False) is not None,
+            "worktrees": self.ctx.get("worktrees", None, strict=False) is not None,
+            "githubForge": self.ctx.get("githubForge", None, strict=False) is not None,
+            "voice": self.ctx.get("voice", None, strict=False) is not None,
+            "timeline": self.ctx.get("timeline", None, strict=False) is not None,
+            "inspector": self.ctx.get("sessions", None, strict=False) is not None,
         }
 
     async def plugin_inventory_list(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -2103,6 +2131,292 @@ class RemoteControllers:
     async def terminal_close(self, params: dict[str, Any]) -> dict[str, Any]:
         terminal_id = _require_string(params, "terminalId")
         return cast(dict[str, Any], self._terminal().close(terminal_id))
+
+    # P1 seams: action cards, observability/inspector, worktrees, forge, voice, timeline
+    def _action_cards(self) -> Any:
+        service = self.ctx.get("actionCards", None, strict=False)
+        if service is None:
+            raise ValueError("actionCards service is unavailable")
+        return service
+
+    async def action_cards_view(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        session = self.ctx.sessions.read(session_id)
+        if session is None:
+            raise ValueError(f"session not found: {session_id}")
+        return cast(dict[str, Any], self._action_cards().view(session))
+
+    async def action_cards_act(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        card_id = _require_string(params, "cardId")
+        verb = _require_string(params, "verb")
+        payload = params.get("payload")
+        if payload is not None and not isinstance(payload, Mapping):
+            raise TypeError("payload must be a mapping")
+        service = self._action_cards()
+        handle = self._agents.get(session_id)
+        if handle is None:
+            agents = self.ctx.get("agents", None, strict=False)
+            if agents is None:
+                raise ValueError("agent registry is unavailable")
+            if self.ctx.sessions.read(session_id) is None:
+                raise ValueError(f"session not found: {session_id}")
+            handle = await agents.resume({"resumeSessionId": session_id})
+            self._agents[session_id] = handle
+        return cast(
+            dict[str, Any],
+            await service.act(handle["agent"], card_id, verb, payload),
+        )
+
+    async def session_stats(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        session = self.ctx.sessions.read(session_id)
+        if session is None:
+            raise ValueError(f"session not found: {session_id}")
+        snapshot = self.ctx.sessions.read_projections(session_id)
+        proj_values = (
+            dict(snapshot.get("values") or {}) if isinstance(snapshot, Mapping) else {}
+        )
+        return derive_session_stats_detail(session, projections=proj_values)
+
+    async def inspector_runtime(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        return inspect_runtime_tree(self.ctx)
+
+    async def inspector_session(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        session = self.ctx.sessions.read(session_id)
+        if session is None:
+            raise ValueError(f"session not found: {session_id}")
+        since_seq = params.get("sinceSeq", 0)
+        if (
+            isinstance(since_seq, bool)
+            or not isinstance(since_seq, int)
+            or since_seq < 0
+        ):
+            raise ValueError("sinceSeq must be a non-negative integer")
+        limit = params.get("limit", 200)
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            raise ValueError("limit must be a positive integer")
+        type_filter = params.get("typeFilter")
+        snapshot = self.ctx.sessions.read_projections(session_id)
+        events = [
+            {
+                "seq": event.seq,
+                "id": event.id,
+                "type": event.type,
+                "timestamp": event.timestamp,
+                "payload": event.payload,
+            }
+            for event in session.events
+            if event.seq >= since_seq
+            and (
+                not isinstance(type_filter, str)
+                or not type_filter.strip()
+                or type_filter.strip().lower() in event.type.lower()
+            )
+        ]
+        if len(events) > limit:
+            events = events[-limit:]
+        return {
+            "sessionId": session_id,
+            "projections": snapshot
+            if snapshot is not None
+            else {"as_of_seq": 0, "values": {}},
+            "events": events,
+            "llmFetches": extract_llm_fetches(session, limit=limit),
+        }
+
+    def _worktrees_service(self) -> Any:
+        service = self.ctx.get("worktrees", None, strict=False)
+        if service is None:
+            raise ValueError("worktrees service is unavailable")
+        return service
+
+    def _resolve_session_cwd(self, session_id: str | None) -> str:
+        working_dir = self.ctx.get("workingDirectory", None, strict=False)
+        if session_id:
+            session = self.ctx.sessions.read(session_id)
+            if session is not None and working_dir is not None:
+                return str(working_dir.get(session))
+        if working_dir is not None:
+            return str(working_dir.default_directory)
+        return os.getcwd()
+
+    async def worktree_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        service = self._worktrees_service()
+        session_id = params.get("sessionId")
+        cwd = params.get("cwd") or self._resolve_session_cwd(
+            session_id if isinstance(session_id, str) else None
+        )
+        return cast(dict[str, Any], await service.list_worktrees(str(cwd)))
+
+    async def _require_agent_for_session(self, session_id: str) -> Any:
+        handle = self._agents.get(session_id)
+        if handle is None:
+            agents = self.ctx.get("agents", None, strict=False)
+            if agents is None:
+                raise ValueError("agent registry is unavailable")
+            if self.ctx.sessions.read(session_id) is None:
+                handle = await agents.create({"sessionId": session_id})
+            else:
+                handle = await agents.resume({"resumeSessionId": session_id})
+            self._agents[session_id] = handle
+        return handle["agent"]
+
+    async def worktree_create(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        service = self._worktrees_service()
+        agent = await self._require_agent_for_session(session_id)
+        return cast(
+            dict[str, Any],
+            await service.create(
+                agent,
+                slug=params.get("slug") or params.get("name"),
+                base_ref=params.get("baseRef"),
+                branch=params.get("branch"),
+            ),
+        )
+
+    async def worktree_enter(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        target = _require_string(params, "target")
+        service = self._worktrees_service()
+        agent = await self._require_agent_for_session(session_id)
+        return cast(dict[str, Any], await service.enter(agent, target))
+
+    async def worktree_exit(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        service = self._worktrees_service()
+        agent = await self._require_agent_for_session(session_id)
+        return cast(
+            dict[str, Any],
+            await service.exit(agent, remove=bool(params.get("remove", False))),
+        )
+
+    async def worktree_remove(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        target = _require_string(params, "target")
+        service = self._worktrees_service()
+        session_id = params.get("sessionId")
+        cwd = params.get("cwd") or self._resolve_session_cwd(
+            session_id if isinstance(session_id, str) else None
+        )
+        return cast(
+            dict[str, Any],
+            await service.remove(
+                str(cwd), target, force=bool(params.get("force", False))
+            ),
+        )
+
+    def _github_forge(self) -> Any:
+        service = self.ctx.get("githubForge", None, strict=False)
+        if service is None:
+            raise ValueError("githubForge service is unavailable")
+        return service
+
+    async def forge_status(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        service = self._github_forge()
+        session_id = params.get("sessionId")
+        cwd = params.get("cwd") or self._resolve_session_cwd(
+            session_id if isinstance(session_id, str) else None
+        )
+        return cast(dict[str, Any], await service.inspect_workspace(str(cwd)))
+
+    async def forge_rerun_checks(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        service = self._github_forge()
+        session_id = params.get("sessionId")
+        cwd = params.get("cwd") or self._resolve_session_cwd(
+            session_id if isinstance(session_id, str) else None
+        )
+        pr_number = params.get("prNumber")
+        return cast(
+            dict[str, Any],
+            await service.rerun_failed_checks(
+                str(cwd),
+                pr_number=int(pr_number) if pr_number is not None else None,
+            ),
+        )
+
+    async def voice_status(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        service = self.ctx.get("voice", None, strict=False)
+        if service is None:
+            return {
+                "available": False,
+                "sttAvailable": False,
+                "ttsAvailable": False,
+                "reason": "voice service is not mounted",
+            }
+        return cast(dict[str, Any], service.status())
+
+    async def voice_transcribe(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        audio_b64 = _require_string(params, "audioBase64")
+        service = self.ctx.get("voice", None, strict=False)
+        if service is None:
+            raise ValueError("voice service is unavailable")
+        try:
+            audio_bytes = base64.b64decode(audio_b64, validate=True)
+        except Exception as exc:
+            raise ValueError("audioBase64 must be valid base64") from exc
+        return cast(dict[str, Any], await service.transcribe_bytes(audio_bytes))
+
+    async def voice_speak(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        text = _require_string(params, "text")
+        service = self.ctx.get("voice", None, strict=False)
+        if service is None:
+            raise ValueError("voice service is unavailable")
+        voice = params.get("voice")
+        wav_bytes = await service.synthesize_wav_bytes(
+            text, voice=str(voice) if isinstance(voice, str) and voice else None
+        )
+        return {
+            "mimeType": "audio/wav",
+            "audioBase64": base64.b64encode(wav_bytes).decode("ascii"),
+        }
+
+    def _timeline_service(self) -> Any:
+        service = self.ctx.get("timeline", None, strict=False)
+        if service is None:
+            raise ValueError("timeline service is unavailable")
+        return service
+
+    async def timeline_state(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        session = self.ctx.sessions.read(session_id)
+        if session is None:
+            raise ValueError(f"session not found: {session_id}")
+        return cast(dict[str, Any], self._timeline_service().view(session))
+
+    async def timeline_annotate(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        text = _require_string(params, "text")
+        task_id = params.get("taskId")
+        session = self.ctx.sessions.read(session_id)
+        if session is None:
+            raise ValueError(f"session not found: {session_id}")
+        return cast(
+            dict[str, Any],
+            self._timeline_service().annotate(
+                session,
+                text,
+                task_id=str(task_id) if isinstance(task_id, str) and task_id else None,
+            ),
+        )
 
 
 name = "remote-controllers"
