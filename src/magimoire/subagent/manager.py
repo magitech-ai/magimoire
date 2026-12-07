@@ -17,6 +17,8 @@ from magimoire import check_bundle_entries, create_harness
 from magimoire.agent.cancellation import AbortSignal
 from magimoire.cli import summarize_headless_outcome
 from magimoire.llm.message import create_user_message
+from magimoire.llm.slug import resolve_route_async
+from magimoire.profiles.launcher import default_sessions_dir
 from magimoire.scope import create_scope
 from magimoire.subagent.types import (
     RESEARCH_PRESET_TOOLS,
@@ -61,7 +63,7 @@ class SubagentManager(Service):
         super().__init__(ctx, "_subagentWorker")
         cfg = config or {}
         self.subsessions_dir = cfg.get("subsessions_dir") or (
-            Path.home() / ".agents" / "sessions" / "subsessions"
+            default_sessions_dir() / "subsessions"
         )
         self.subsessions_dir.mkdir(parents=True, exist_ok=True)
         self.workspace_root = (
@@ -184,6 +186,25 @@ class SubagentManager(Service):
                 active_name = name
         if active_name is not None:
             child_llm.set_active_provider(active_name)
+        parent_adapters = getattr(parent_llm, "_adapters", None)
+        if isinstance(parent_adapters, dict):  # pragma: no branch
+            existing = {str(item["id"]) for item in child_llm.list_providers()}
+            grouped: dict[int, tuple[Any, list[str]]] = {}
+            for route, reg in parent_adapters.items():
+                if route in existing:
+                    continue
+                adapter = reg.adapter
+                bucket = grouped.setdefault(id(adapter), (adapter, []))
+                bucket[1].append(str(route))
+            for adapter, routes in grouped.values():
+                child_llm.register_adapter(routes, adapter)
+
+    async def _resolve_child_route(
+        self, child_ctx: Context, raw_model: str
+    ) -> tuple[str, str]:
+        """Resolve ``(provider, model)`` for a child subagent turn."""
+        target = None if raw_model == "inherit" else raw_model
+        return await resolve_route_async(child_ctx, target, default_ctx=self.ctx)
 
     @staticmethod
     def _allowed_tools_for(spec: SubagentSpec) -> frozenset[str] | None:
@@ -312,19 +333,9 @@ class SubagentManager(Service):
                     f"Session {record.session_id} not found in child context"
                 )
             if agent is None:
-                # Resolve provider/model for the unified driver.
-                model = None if record.model_id == "inherit" else record.model_id
-                if model is not None:
-                    if "/" in model:
-                        provider, model_name = model.split("/", 1)
-                    else:
-                        provider, model_name = "mock", model
-                else:
-                    registered = child_ctx.llm.list_providers()
-                    provider = (
-                        registered[0]["id"] if registered else "mock"
-                    )  # pragma: no cover - no-provider fallback
-                    model_name = "mock"
+                provider, model_name = await self._resolve_child_route(
+                    child_ctx, record.model_id
+                )
                 options: dict[str, Any] = {
                     "agentOptions": {"provider": provider, "model": model_name},
                 }

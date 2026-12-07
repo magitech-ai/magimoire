@@ -854,3 +854,50 @@ def test_service_guards(tmp_path: Any) -> None:
 
 async def _noop() -> dict[str, Any]:
     return {}
+
+
+@pytest.mark.asyncio
+async def test_resolve_child_route_inherits_real_adapter(tmp_path: Path) -> None:
+    """Subagent 'inherit' and bare models resolve non-mock routes instead of model='mock'."""
+    from magimoire.llm.service import LlmAdapter
+    from magimoire.subagent.manager import SubagentManager
+
+    class _RealAdapter(LlmAdapter):
+        def provider_info(self, provider: str) -> dict[str, str]:
+            return {"id": provider, "name": provider}
+
+        async def list_models(self, provider: str) -> list[dict[str, str]]:
+            return [{"provider": provider, "id": "sonnet-real", "name": "Sonnet"}]
+
+    parent = Context()
+    LLMService(parent)
+    parent.llm.register_adapter(["anthropic"], _RealAdapter())
+
+    child = Context()
+    LLMService(child)
+    child.llm.register_adapter(["mock"], _RealAdapter())
+    parent.llm.register_adapter(["mock"], _RealAdapter())
+    mgr = SubagentManager(parent, {"subsessions_dir": tmp_path / "subs"})
+    mgr._copy_providers(child)
+
+    assert await mgr._resolve_child_route(child, "inherit") == (
+        "anthropic",
+        "sonnet-real",
+    )
+    parent.provide(
+        "agentDefaultModel",
+        SimpleNamespace(get=lambda: {"provider": "anthropic", "model": "pinned"}),
+    )
+    assert await mgr._resolve_child_route(child, "inherit") == ("anthropic", "pinned")
+    assert await mgr._resolve_child_route(child, "sonnet-real") == (
+        "anthropic",
+        "sonnet-real",
+    )
+    assert await mgr._resolve_child_route(child, "anthropic/opus") == (
+        "anthropic",
+        "opus",
+    )
+    assert await mgr._resolve_child_route(child, "other-bare") == (
+        "anthropic",
+        "other-bare",
+    )

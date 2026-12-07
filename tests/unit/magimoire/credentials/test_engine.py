@@ -336,3 +336,58 @@ def test_provider_seam_delegates_and_disposes() -> None:
     service.set_provider(successor)  # type: ignore[arg-type]
     dispose()
     assert service.resolve(ref) == {"value": "from-provider", "source": "environment"}
+
+
+def test_local_store_persistence_and_permissions(tmp_path: object) -> None:
+    """CredentialService persists refs and records with 0600 permissions across restarts."""
+    from pathlib import Path
+
+    from animas import Context
+
+    from magimoire.credentials.engine import (
+        CredentialKey,
+        CredentialRef,
+        CredentialService,
+    )
+
+    store = Path(str(tmp_path)) / "creds.yaml"
+    svc1 = CredentialService(Context(), {"store_path": str(store)})
+    svc1.set(CredentialRef("OPENAI_API_KEY"), "sk-123456")
+    svc1.modify_record(
+        CredentialKey("llm", "acct"),
+        lambda _c: {"kind": "grant", "payload": {"token": "tok"}},
+    )
+    assert store.is_file()
+    assert (store.stat().st_mode & 0o777) == 0o600
+
+    svc2 = CredentialService(Context(), {"store_path": str(store)})
+    assert svc2.resolve(CredentialRef("OPENAI_API_KEY")) == {
+        "value": "sk-123456",
+        "source": "stored",
+    }
+    assert svc2.read_record(CredentialKey("llm", "acct")) == {
+        "kind": "grant",
+        "payload": {"token": "tok"},
+    }
+    svc2.unset(CredentialRef("OPENAI_API_KEY"))
+    svc2.delete_record(CredentialKey("llm", "acct"))
+
+    svc3 = CredentialService(Context(), {"store_path": str(store)})
+    assert svc3.resolve(CredentialRef("OPENAI_API_KEY")) is None
+    assert svc3.read_record(CredentialKey("llm", "acct")) is None
+
+    # MAGITECH_CREDENTIALS_PATH env override
+    env_store = Path(str(tmp_path)) / "env_creds.yaml"
+    env_store.write_text("", encoding="utf-8")
+    with patch.dict(os.environ, {"MAGITECH_CREDENTIALS_PATH": str(env_store)}):
+        from types import SimpleNamespace
+
+        svc_env = CredentialService(Context())
+        svc_env.set(CredentialRef("K_ENV"), "v-env")
+        svc_env.set_provider(SimpleNamespace(resolve=lambda _r: None))  # type: ignore[arg-type]
+        svc_env.set(CredentialRef("K_EXT"), "v-ext")
+        assert CredentialService(Context()).resolve(CredentialRef("K_ENV")) == {
+            "value": "v-env",
+            "source": "stored",
+        }
+        assert CredentialService(Context()).resolve(CredentialRef("K_EXT")) is None

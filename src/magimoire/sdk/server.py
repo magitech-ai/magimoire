@@ -445,9 +445,15 @@ class SdkJsonRpcServer:
             finally:
                 detach()
             outcome = result.get("outcome") if isinstance(result, dict) else None
-            if outcome not in ("allowed-once", "rejected", "cancelled"):
+            if outcome not in (
+                "allowed-once",
+                "allowed-session",
+                "rejected",
+                "cancelled",
+            ):
                 raise TypeError(
-                    "approval/request response requires an allowed-once, rejected, or cancelled outcome"
+                    "approval/request response requires an allowed-once, "
+                    "allowed-session, rejected, or cancelled outcome"
                 )
             return cast(str, outcome)
 

@@ -23,11 +23,17 @@ from magimoire.session.projection_registry import (
     ProjectionHandle,
 )
 
-ApprovalOutcome = Literal["allowed-once", "rejected", "cancelled", "unavailable"]
+ApprovalOutcome = Literal[
+    "allowed-once",
+    "allowed-session",
+    "rejected",
+    "cancelled",
+    "unavailable",
+]
 ApprovalPolicy = Literal["ask", "never"]
 
 ALL_OUTCOMES: frozenset[str] = frozenset(
-    {"allowed-once", "rejected", "cancelled", "unavailable"}
+    {"allowed-once", "allowed-session", "rejected", "cancelled", "unavailable"}
 )
 ALL_POLICIES: frozenset[str] = frozenset({"ask", "never"})
 
@@ -115,6 +121,7 @@ class ApprovalService(Service):
         self._handler: Callable[[ApprovalRequest], Awaitable[str]] | None = None
         self._lock = asyncio.Lock()
         self._projection: ProjectionHandle[_ApprovalState] | None = None
+        self._session_grants: dict[str, set[str]] = {}
 
     @property
     def policy(self) -> ApprovalPolicy:
@@ -177,10 +184,17 @@ class ApprovalService(Service):
         )
 
         outcome = await self._decide({**req, "requestId": request_id}, session)
+        tool_name = str(req.get("toolName") or "")
+        if outcome == "allowed-session" and tool_name:
+            self._session_grants.setdefault(str(session.id), set()).add(tool_name)
         session.append(
             EventType.APPROVAL_DECIDED, {"id": request_id, "outcome": outcome}
         )
         return outcome
+
+    def clear_session_grants(self, session: Any) -> None:
+        """Clear any session-scoped tool approvals for *session*."""
+        self._session_grants.pop(str(session.id), None)
 
     async def _decide(self, req: ApprovalRequest, session: Any) -> ApprovalOutcome:
         signal = req.get("signal")
@@ -188,6 +202,9 @@ class ApprovalService(Service):
             return "cancelled"
         if self.effective_policy(session) == "never":
             return "rejected"
+        tool_name = str(req.get("toolName") or "")
+        if tool_name and tool_name in self._session_grants.get(str(session.id), ()):
+            return "allowed-session"
 
         async def _resolve() -> ApprovalOutcome:
             if self._handler is not None:

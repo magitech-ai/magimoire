@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Any
+
+import pytest
+
 from magimoire.schedule.engine import (
     ScheduleService,
 )
@@ -270,9 +274,350 @@ def test_schedule_config_default() -> None:
 
 
 def test_schedule_config_with_values() -> None:
-    """OtelService with config uses provided values."""
+    """ScheduleService with config uses provided values."""
     from animas import Context
 
     ctx = Context()
     service = ScheduleService(ctx, {"delivery_history_days": 30})
     assert service.cfg["delivery_history_days"] == 30
+
+
+@pytest.mark.asyncio
+async def test_schedule_persistence_timing_and_execution_loop(tmp_path: Any) -> None:
+    """ScheduleService persists tasks/history, computes all schedules, ticks, and loops."""
+    import asyncio
+    from datetime import UTC, datetime, timedelta
+
+    from animas import Context
+
+    from magimoire import create_harness
+    from magimoire.llm.service import MockLlmAdapter, MockLLMProvider
+    from magimoire.schedule.engine import _compute_next_run, _next_cron
+
+    ctx = create_harness(storage_dir=tmp_path / "sess")
+    await ctx.flush()
+    store = tmp_path / "schedules.json"
+    svc = ScheduleService(
+        ctx,
+        {
+            "store_path": str(store),
+            "delivery_history_days": 7,
+            "delivery_history_records": 2,
+            "new_session_interval_seconds": 3600,
+            "poll_interval_seconds": 0.01,
+        },
+    )
+    created_dt = datetime(2026, 1, 1, 10, 0, 0, tzinfo=UTC)
+    assert _next_cron("* * *", created_dt, None) is None
+    assert (
+        _compute_next_run(
+            {"kind": "after", "after_seconds": 0},
+            after_dt=created_dt,
+            created_dt=created_dt,
+        )
+        is None
+    )
+    assert (
+        _compute_next_run(
+            {"kind": "after", "after_seconds": 30},
+            after_dt=created_dt,
+            created_dt=created_dt,
+            delivery_count=1,
+        )
+        is None
+    )
+    assert (
+        _compute_next_run(
+            {"kind": "at", "scheduled_at": "2026-01-01T11:00:00Z"},
+            after_dt=created_dt,
+            created_dt=created_dt,
+            delivery_count=1,
+        )
+        is None
+    )
+    assert (
+        _compute_next_run(
+            {"kind": "every", "every_seconds": 0},
+            after_dt=created_dt,
+            created_dt=created_dt,
+        )
+        is None
+    )
+    assert _compute_next_run(
+        {"kind": "every", "every_seconds": 60},
+        after_dt=created_dt,
+        created_dt=created_dt,
+    ) == created_dt + timedelta(seconds=60)
+    assert _compute_next_run(
+        {"kind": "daily", "time": "09:00:00", "time_zone": "UTC"},
+        after_dt=created_dt,
+        created_dt=created_dt,
+    ) == datetime(2026, 1, 2, 9, 0, 0, tzinfo=UTC)
+    assert (
+        _compute_next_run(
+            {"kind": "weekly", "weekdays": [], "time": "09:00:00"},
+            after_dt=created_dt,
+            created_dt=created_dt,
+        )
+        is None
+    )
+    weekly_next = _compute_next_run(
+        {"kind": "weekly", "weekdays": [5], "time": "09:00:00"},
+        after_dt=created_dt,
+        created_dt=created_dt,
+    )
+    assert weekly_next is not None and (weekly_next.isoweekday() % 7) == 5
+    cron_next = _next_cron("0,30 */2 1-15 1 4,7", created_dt, "UTC")
+    assert cron_next is not None
+    assert (
+        _compute_next_run(
+            {"kind": "cron", "expression": "0 9 * * *"},
+            after_dt=created_dt,
+            created_dt=created_dt,
+        )
+        is not None
+    )
+    assert (
+        _compute_next_run(
+            {"kind": "rrule", "rrule": "FREQ=DAILY;COUNT=1"},
+            after_dt=created_dt,
+            created_dt=created_dt,
+            delivery_count=1,
+        )
+        is None
+    )
+    assert (
+        _compute_next_run(
+            {"kind": "rrule", "rrule": "FREQ=BOGUS"},
+            after_dt=created_dt,
+            created_dt=created_dt,
+        )
+        is None
+    )
+    assert (
+        _compute_next_run(
+            {"kind": "rrule", "rrule": "FREQ=DAILY;UNTIL=20260101T000000Z"},
+            after_dt=created_dt,
+            created_dt=created_dt,
+        )
+        is None
+    )
+    assert (
+        _compute_next_run(
+            {"kind": "rrule", "rrule": "FREQ=DAILY;UNTIL=2027-01-01T00:00:00"},
+            after_dt=created_dt,
+            created_dt=created_dt,
+        )
+        is not None
+    )
+    assert (
+        _compute_next_run({"kind": "bogus"}, after_dt=created_dt, created_dt=created_dt)
+        is None
+    )  # type: ignore[typeddict-item]
+
+    svc.schedule_create(
+        {
+            "name": "once-after",
+            "instruction": "Ping",
+            "timing": {"kind": "after", "after_seconds": 1},
+            "target": {"kind": "new"},
+        }
+    )
+    svc.schedule_create(
+        {
+            "name": "recur",
+            "instruction": "Recur",
+            "timing": {"kind": "every", "every_seconds": 10},
+            "target": {"kind": "new"},
+        }
+    )
+    svc.schedule_edit({"id": "recur", "action": "pause"})
+    assert svc.schedule_edit({"id": "recur", "action": "resume"}) is not None
+    assert (
+        svc.schedule_edit(
+            {
+                "id": "recur",
+                "action": "update",
+                "patch": {
+                    "title": "Recur2",
+                    "timing": {"kind": "every", "every_seconds": 5},
+                },
+            }
+        )
+        is not None
+    )
+
+    delivered: list[str] = []
+
+    async def _exec(task: Any, sid: str) -> None:
+        if task["id"] == "fail-task":
+            raise RuntimeError("boom")
+        delivered.append(f"{task['id']}:{sid}")
+
+    svc.set_executor(_exec)
+    await svc.tick(now=datetime.now(UTC) + timedelta(seconds=20))
+    assert any(item.startswith("once-after:") for item in delivered)
+    assert any(item.startswith("recur:") for item in delivered)
+
+    view = svc.schedule_view("once-after")
+    assert view is not None and view["status"] == "ended"
+    assert view["last_delivery"] is not None
+    assert (
+        view["delivery_history"] is not None
+        and len(view["delivery_history"]["records"]) == 1
+    )
+
+    # Persisted reload on fresh Context restores tasks & history
+    ctx2 = Context()
+    reloaded = ScheduleService(ctx2, {"store_path": str(store)})
+    assert reloaded.schedule_view("once-after") is not None
+    assert reloaded.schedule_view("recur") is not None
+
+    # Reuse "new" session within interval and allocate new once expired
+    s1 = (await svc.run_now("recur"))["sessionId"]
+    s2 = (await svc.run_now("recur"))["sessionId"]
+    assert s1 == s2
+    s3 = (await svc.run_now("recur", now=datetime.now(UTC) + timedelta(seconds=7200)))[
+        "sessionId"
+    ]
+    assert s3 != s2
+    assert (
+        svc.schedule_edit({"id": "recur", "action": "bogus"})  # type: ignore[arg-type]
+        is not None
+    )
+    view_recur = svc.schedule_view("recur")
+    assert (
+        view_recur is not None and len(view_recur["delivery_history"]["records"]) == 2
+    )
+    assert len(svc.schedule_list(limit=1, offset=1)["tasks"]) == 1
+    assert (
+        _compute_next_run(
+            {"kind": "rrule", "rrule": "FREQ=DAILY;COUNT=2"},
+            after_dt=created_dt,
+            created_dt=created_dt,
+            delivery_count=1,
+        )
+        is not None
+    )
+    svc._tasks["recur"]["status"] = "paused"
+    await svc.tick(now=datetime.now(UTC) + timedelta(seconds=100))
+    svc._tasks["recur"]["status"] = "active"
+    svc._next_runs["recur"] = (datetime.now(UTC) + timedelta(days=1)).isoformat()
+    await svc.tick(now=datetime.now(UTC))
+
+    svc.schedule_create(
+        {
+            "name": "fail-task",
+            "instruction": "Fail",
+            "timing": {"kind": "every", "every_seconds": 5},
+            "target": {"kind": "session", "session_id": ""},
+        }
+    )
+    import pytest
+
+    with pytest.raises(ValueError, match="session_id"):
+        await svc.run_now("fail-task")
+
+    svc.schedule_edit(
+        {
+            "id": "fail-task",
+            "action": "update",
+            "patch": {"target": {"kind": "new_once"}},
+        }
+    )
+    err_res = await svc.run_now("fail-task")
+    assert err_res["status"] == "error"
+    assert err_res["error"] == "boom"
+
+    # Background init/stop loop ticks automatically using executor
+    loop_ctx = Context()
+    loop_svc = ScheduleService(loop_ctx, {"poll_interval_seconds": 0.01})
+    loop_hits: list[str] = []
+
+    async def _loop_exec(task: Any, sid: str) -> None:
+        loop_hits.append(f"{task['id']}:{sid}")
+
+    loop_svc.set_executor(_loop_exec)
+    loop_svc.schedule_create(
+        {
+            "name": "loop-task",
+            "instruction": "tick",
+            "timing": {"kind": "after", "after_seconds": 1},
+        }
+    )
+    loop_svc._next_runs["loop-task"] = datetime(2020, 1, 1, tzinfo=UTC).isoformat()
+    stop_cb = await loop_svc.init()
+    await asyncio.sleep(0.05)
+    stop_cb()
+    stop_cb()
+    assert len(loop_hits) == 1
+
+    # Immediate stop during sleep covers the post-sleep _stopped guard without cancelling
+    idle_loop_svc = ScheduleService(Context(), {"poll_interval_seconds": 0.02})
+    stop2 = await idle_loop_svc.init()
+    await asyncio.sleep(0.005)
+    idle_loop_svc._stopped = True
+    await asyncio.sleep(0.03)
+    stop2()
+
+    # Sync dispose in _deliver_task is also supported
+    sync_ctx = create_harness(storage_dir=tmp_path / "sync_sched")
+    await sync_ctx.flush()
+    sync_sched = ScheduleService(sync_ctx)
+    sync_sched.schedule_create(
+        {
+            "name": "sync-task",
+            "instruction": "hi",
+            "timing": {"kind": "after", "after_seconds": 1},
+        }
+    )
+
+    class _SyncAgent:
+        def followup(self, _m: Any) -> None:
+            return None
+
+        async def when_idle(self) -> None:
+            return None
+
+    async def _sync_create(_o: Any) -> Any:
+        return {"agent": _SyncAgent(), "dispose": lambda: None}
+
+    sync_ctx.agents.create = _sync_create  # type: ignore[method-assign]
+    assert (await sync_sched.run_now("sync-task"))["status"] == "ok"
+
+    # Default executor with AgentRegistry (session target create + resume)
+    ctx_agent = create_harness(storage_dir=tmp_path / "agent_sess")
+    await ctx_agent.flush()
+    ctx_agent.llm.register_provider("mock", MockLLMProvider())
+    ctx_agent.llm.register_adapter(["mock"], MockLlmAdapter())
+    sched_agent = ScheduleService(
+        ctx_agent,
+        {"storage_dir": str(tmp_path / "agent_dir")},
+    )
+    sched_agent.schedule_create(
+        {
+            "name": "agent-due",
+            "instruction": "hello",
+            "timing": {"kind": "after", "after_seconds": 1},
+            "target": {"kind": "session", "session_id": "s-sched"},
+        }
+    )
+    res_agent = await sched_agent.run_now("agent-due")
+    assert res_agent["status"] == "ok"
+    res_agent2 = await sched_agent.run_now("agent-due")
+    assert res_agent2["status"] == "ok"
+    await ctx_agent.flush()
+
+    assert reloaded.record_delivery("missing") is None
+    with pytest.raises(ValueError, match="unknown schedule task"):
+        await reloaded.run_now("missing")
+    # Default agent delivery fails cleanly when agents unavailable
+    no_agents = ScheduleService(Context())
+    no_agents.schedule_create(
+        {
+            "name": "na",
+            "instruction": "hi",
+            "timing": {"kind": "after", "after_seconds": 1},
+        }
+    )
+    assert (await no_agents.run_now("na"))["status"] == "error"

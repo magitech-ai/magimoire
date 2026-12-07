@@ -272,11 +272,15 @@ class WebService(Service):
     def __init__(self, ctx: Context, config: dict[str, Any] | None = None) -> None:
         super().__init__(ctx, "web")
         cfg = dict(config or {})
-        self.search_provider = cfg.get("searchProvider") or os.environ.get(
-            "DSH_WEB_SEARCH_PROVIDER"
+        self.search_provider = (
+            cfg.get("searchProvider")
+            or os.environ.get("MAGI_WEB_SEARCH_PROVIDER")
+            or os.environ.get("DSH_WEB_SEARCH_PROVIDER")
         )
-        self.fetch_provider = cfg.get("fetchProvider") or os.environ.get(
-            "DSH_WEB_FETCH_PROVIDER"
+        self.fetch_provider = (
+            cfg.get("fetchProvider")
+            or os.environ.get("MAGI_WEB_FETCH_PROVIDER")
+            or os.environ.get("DSH_WEB_FETCH_PROVIDER")
         )
         self.max_results = int(cfg.get("maxResults", 5))
         self._search_providers: dict[str, WebSearchProvider] = {}

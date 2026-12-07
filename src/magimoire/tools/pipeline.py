@@ -599,7 +599,7 @@ class ToolExecutionPipeline:
         outcome = approval.request(req)
         if inspect.isawaitable(outcome):
             outcome = await outcome
-        if outcome == "allowed-once":
+        if outcome in ("allowed-once", "allowed-session"):
             return _AskResolution(decision={"kind": "allow"}, approval_cancelled=False)
         if outcome == "rejected":
             return _AskResolution(

@@ -444,3 +444,15 @@ def test_wire_payload_fields_match_reference() -> None:
         "finalResponse",
         "finishReason",
     }
+
+
+@pytest.mark.asyncio
+async def test_wait_closed_awaits_eof() -> None:
+    reader, _, transport = _transport()
+    reader.feed_eof()
+    await transport.wait_closed()
+    idle = protocol.JsonRpcLineTransport(
+        asyncio.StreamReader(),
+        cast(asyncio.StreamWriter, _Writer()),
+    )
+    await idle.wait_closed()

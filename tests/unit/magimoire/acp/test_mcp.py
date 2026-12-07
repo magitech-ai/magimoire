@@ -345,3 +345,33 @@ async def test_mount_teardown_on_agent_failure(
         )
     assert clients.mounted == {}
     assert "stale" not in server._mcp
+
+
+def test_mcp_client_connector_lifecycle() -> None:
+    """set_connector attaches runtime handles on mount and disposes them on close."""
+    from animas import Context
+
+    from magimoire.mcp.client import McpClientService
+
+    svc = McpClientService(Context())
+    events: list[str] = []
+
+    def connector(cfg: dict[str, Any], sid: str) -> Any:
+        events.append(f"mount:{sid}:{cfg['serverName']}")
+        return lambda: events.append(f"dispose:{sid}:{cfg['serverName']}")
+
+    detach = svc.set_connector(connector)
+    svc.mount_client({"serverName": "srv"}, session_id="s1")
+    assert events == ["mount:s1:srv"]
+    assert svc.dispose("srv", "s1") is True
+    assert events == ["mount:s1:srv", "dispose:s1:srv"]
+    assert svc.dispose("srv", "s1") is False
+
+    # Stale detach does not unset a newer connector, and non-callable disposer is ignored
+    detach2 = svc.set_connector(lambda _c, _s: None)
+    svc.mount_client({"serverName": "srv_nc"}, session_id="s1")
+    detach()
+    assert svc._connector is not None
+    detach2()
+    svc.mount_client({"serverName": "srv2"}, session_id="s1")
+    assert len(events) == 2

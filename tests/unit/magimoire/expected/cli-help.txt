@@ -16,7 +16,7 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
   --version             output the version number
-  --storage STORAGE     Directory to persist JSONL session logs (default: .sessions)
+  --storage STORAGE     Directory to persist JSONL session logs (default: ~/.magimoire/sessions)
   --profile PROFILE     Optional YAML profile path to customize loaded components
   --model MODEL         Model slug to use (e.g. 'openrouter/anthropic/claude-3.5-sonnet')
   --patch PATCH         Extra patch-list overlay applied after the profile (repeatable)
