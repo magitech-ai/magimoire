@@ -254,7 +254,7 @@ def test_office_sidecar(tmp_path: Path, monkeypatch: Any) -> None:
 
 
 def test_main_requires_home(monkeypatch: Any) -> None:
-    monkeypatch.delenv("MTH_HOME", raising=False)
+    monkeypatch.delenv("MAGIMOIRE_HOME", raising=False)
     with pytest.raises(SystemExit) as exc:
         main()
     assert exc.value.code == 2
@@ -299,7 +299,7 @@ def test_office_missing_resource_after_complete(
 
 def test_main_launches_runtime(monkeypatch: Any) -> None:
     calls: list[Any] = []
-    monkeypatch.setenv("MTH_HOME", str(Path.cwd()))
+    monkeypatch.setenv("MAGIMOIRE_HOME", str(Path.cwd()))
     monkeypatch.setattr(
         "magimoire.runtime.carrier.resolve_launch_args",
         lambda: ("/usr/bin/magi-runtime",),

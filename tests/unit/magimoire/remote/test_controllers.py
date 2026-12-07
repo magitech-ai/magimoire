@@ -481,7 +481,7 @@ async def test_capabilities_inventory_and_plugin_rpcs(
 
     # The configured Web URL is published so the browser panel can refuse
     # the application's own origin (dsh parity).
-    monkeypatch.setenv("MTH_WEB_URL", "http://127.0.0.1:3080")
+    monkeypatch.setenv("MAGI_WEB_URL", "http://127.0.0.1:3080")
     with_origin = await controllers.call("host/capabilities", {})
     assert with_origin["appOrigin"] == "http://127.0.0.1:3080"
 

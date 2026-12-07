@@ -589,15 +589,9 @@ async def run_repl(
             )
         elif event.type == EventType.TOOL_RESULT:
             payload = event.payload or {}
-            raw_msg = payload.get("message")
-            msg = raw_msg if isinstance(raw_msg, dict) else {}
-            tool_name = msg.get("toolName") or payload.get("name")
-            is_error = (
-                bool(msg["isError"])
-                if "isError" in msg
-                else bool(payload.get("is_error"))
-            )
-            status = "ERROR" if is_error else "OK"
+            msg = payload.get("message") or {}
+            tool_name = msg.get("toolName")
+            status = "ERROR" if bool(msg.get("isError")) else "OK"
             out_fn(f"\n✔️ [{status}] {tool_name}")
 
     stop_stream = ctx.on("agent/assistant-stream", _on_stream)

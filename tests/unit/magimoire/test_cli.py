@@ -190,7 +190,7 @@ async def test_run_repl_interactive_stream_and_tools() -> None:
                 id="r1",
                 session_id=repl_session.id,
                 type=EventType.TOOL_RESULT,
-                payload={"name": "dummy_tool", "is_error": False},
+                payload={"message": {"toolName": "dummy_tool", "isError": False}},
             ),
         )
 
@@ -1655,7 +1655,7 @@ async def test_cli_config_dumps_are_boot_free(
 async def test_cli_named_profile_component_and_template_reset(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
-    """Named profiles resolve under MTH_HOME and component edits persist across resets."""
+    """Named profiles resolve under MAGIMOIRE_HOME and component edits persist across resets."""
     import json as _json
 
     from magimoire.profiles.launcher import (

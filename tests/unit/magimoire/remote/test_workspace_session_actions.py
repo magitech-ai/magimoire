@@ -22,7 +22,7 @@ OWNER = {"principal": {"kind": "owner", "id": "web"}}
 
 @pytest.fixture
 async def ctx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
-    monkeypatch.setenv("MTH_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("MAGIMOIRE_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("MAGITECH_AGENTS_HOME", str(tmp_path / "agents"))
     harness = create_harness(storage_dir=tmp_path)
     await harness.flush()
@@ -201,7 +201,7 @@ async def test_pin_archive_state_is_durable(
     """The sets survive a new harness context over the same home."""
     home = tmp_path / "home"
     agents = tmp_path / "agents"
-    monkeypatch.setenv("MTH_HOME", str(home))
+    monkeypatch.setenv("MAGIMOIRE_HOME", str(home))
     monkeypatch.setenv("MAGITECH_AGENTS_HOME", str(agents))
     first = create_harness(storage_dir=tmp_path)
     await first.flush()

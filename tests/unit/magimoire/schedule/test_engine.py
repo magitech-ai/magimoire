@@ -353,6 +353,11 @@ async def test_schedule_persistence_timing_and_execution_loop(tmp_path: Any) -> 
         after_dt=created_dt,
         created_dt=created_dt,
     ) == datetime(2026, 1, 2, 9, 0, 0, tzinfo=UTC)
+    assert _compute_next_run(
+        {"kind": "daily", "time": "09:00:00", "time_zone": "UTC"},
+        after_dt=datetime(2026, 1, 1, 8, 0, 0, tzinfo=UTC),
+        created_dt=created_dt,
+    ) == datetime(2026, 1, 1, 9, 0, 0, tzinfo=UTC)
     assert (
         _compute_next_run(
             {"kind": "weekly", "weekdays": [], "time": "09:00:00"},
