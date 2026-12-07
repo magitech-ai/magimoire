@@ -49,7 +49,9 @@ def test_parse_and_resolve() -> None:
     assert parse_command(None) is None  # type: ignore[arg-type]
 
     descriptors = [
-        CommandDescriptor("goal", "g", definition_id="@magitech/magimoire-command-goal"),
+        CommandDescriptor(
+            "goal", "g", definition_id="@magitech/magimoire-command-goal"
+        ),
         CommandDescriptor("plan", "p", definition_id="@magitech/magimoire-plan-mode"),
     ]
     assert resolve_command("goal", descriptors).name == "goal"

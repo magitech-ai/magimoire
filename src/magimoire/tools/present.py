@@ -15,7 +15,9 @@ from magimoire.session.events import EventType
 from magimoire.tools.schema import define_tool
 
 
-def _render_present(_args: dict[str, Any], value: dict[str, Any]) -> list[dict[str, Any]]:
+def _render_present(
+    _args: dict[str, Any], value: dict[str, Any]
+) -> list[dict[str, Any]]:
     files = value.get("files") or []
     summary = ", ".join(str(item.get("path", "")) for item in files)
     return [{"type": "text", "text": f"Presented deliverables: {summary}"}]
@@ -52,9 +54,7 @@ def apply(ctx: Context, config: dict[str, Any] | None = None) -> None:
                 root = await fs.resolve(cwd)
                 target = await fs.resolve(path_str, {"cwd": cwd})
                 if not fs.contains(root, target):
-                    raise ValueError(
-                        f"path lies outside session workspace: {path_str}"
-                    )
+                    raise ValueError(f"path lies outside session workspace: {path_str}")
             entry: dict[str, Any] = {"path": path_str}
             if isinstance(item.get("label"), str) and item["label"].strip():
                 entry["label"] = item["label"].strip()

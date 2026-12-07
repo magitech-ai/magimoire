@@ -225,11 +225,11 @@ async def test_recommendations_list_surfaces_pending_action_cards(
     )
 
     controllers = RemoteControllers(ctx)
-    res = await controllers.call("recommendations/list", {**OWNER, "sessionId": "s-rec"})
+    res = await controllers.call(
+        "recommendations/list", {**OWNER, "sessionId": "s-rec"}
+    )
     card_items = [
-        item
-        for item in res["recommendations"]
-        if item["id"].startswith("action-card:")
+        item for item in res["recommendations"] if item["id"].startswith("action-card:")
     ]
     assert len(card_items) == 1
     assert card_items[0]["action"] == "enable-plugin"
@@ -294,7 +294,9 @@ async def test_acp_authenticate_and_no_mock_fallback(
     # Setting reasoning_effort when no model is selected raises instead of falling back to "mock"
     session_id = "acp-nomodel"
     fake_agent = SimpleNamespace(
-        model=SimpleNamespace(current=lambda: {"provider": "mock"}, select=lambda _s: None)
+        model=SimpleNamespace(
+            current=lambda: {"provider": "mock"}, select=lambda _s: None
+        )
     )
     server.sessions[session_id] = {"agent": fake_agent}
     with pytest.raises(ValueError, match="no model is selected"):
@@ -334,7 +336,7 @@ async def test_acp_authenticate_and_no_mock_fallback(
 
     # Resume when agent has no current model selected
     empty_agent = SimpleNamespace(
-        model=SimpleNamespace(current=lambda: {}, select=lambda _s: None)
+        model=SimpleNamespace(current=dict, select=lambda _s: None)
     )
 
     async def _fake_resume_empty(_self: Any, _opts: dict[str, Any]) -> dict[str, Any]:

@@ -358,9 +358,7 @@ async def test_readiness() -> None:
     ctx = Context()
     service = WebService(ctx)
 
-    service.register_search_provider(
-        FakeSearch("primary", ready=False, has_ready=True)
-    )
+    service.register_search_provider(FakeSearch("primary", ready=False, has_ready=True))
     assert await service.search_ready(None) is False
     service.register_search_provider(FakeSearch("no-method", has_ready=False))
     assert await service.search_ready("kilo") is True

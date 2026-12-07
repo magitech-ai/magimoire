@@ -192,7 +192,9 @@ def resolve_profiles(
     resolved: dict[str, ResolvedProfile] = {}
     for provider, profile in parsed.providers.items():
         if not provider:
-            raise LlmError("llm-conduit: provider names must be non-empty", "INVALID_CONFIG")
+            raise LlmError(
+                "llm-conduit: provider names must be non-empty", "INVALID_CONFIG"
+            )
         models = resolve_route_models(provider, profile.to_profile_mapping())
         resolved[provider] = ResolvedProfile(
             provider,
