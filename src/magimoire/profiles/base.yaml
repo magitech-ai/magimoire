@@ -218,6 +218,9 @@
 - id: tool-ask-user
   name: magimoire.context.user_questions:apply
   config: {}
+- id: action-cards
+  name: magimoire.action_cards.service:apply
+  config: {}
 - id: web
   name: magimoire.web.service:apply
   config:

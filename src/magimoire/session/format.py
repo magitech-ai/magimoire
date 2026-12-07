@@ -607,6 +607,7 @@ RELEASED_V3_EVENT_TYPES: frozenset[str] = frozenset(
 KNOWN_SESSION_EVENT_TYPES: frozenset[str] = frozenset(
     set(RELEASED_V3_EVENT_TYPES)
     | {
+        "action-cards/decision",
         "developer/message",
         "job/registered",
         "job/settled",
@@ -616,7 +617,7 @@ KNOWN_SESSION_EVENT_TYPES: frozenset[str] = frozenset(
         "workspace-root/change",
     }
 )
-"""Every event type this build understands at format v4 (66)."""
+"""Every event type this build understands at format v4 (67)."""
 
 # ---------------------------------------------------------------------------
 # Artifacts, runs, envelopes

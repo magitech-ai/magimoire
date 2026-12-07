@@ -45,6 +45,7 @@ CORE_EVENT_TYPES: frozenset[str] = frozenset(
 OWNER_EVENT_TYPES: dict[str, tuple[str, ...]] = {
     "preset/agent-preset-registry": ("agent-preset/selected",),
     "core/agent": ("agent/inbox/spliced", "model/selection"),
+    "interaction/action-cards": ("action-cards/decision",),
     "interaction/user-approval": (
         "approval/asked",
         "approval/decided",
@@ -142,6 +143,7 @@ class EventType(str, Enum):
     STEP_END = "step/end"
     USER_MESSAGE = "user/message"
     USER_QUESTION = "user/question"
+    ACTION_CARDS_DECISION = "action-cards/decision"
     ASSISTANT_MESSAGE = "assistant/message"
     TOOL_CALL = "tool/call"
     TOOL_RESULT = "tool/result"

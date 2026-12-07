@@ -372,6 +372,11 @@ EXPECTED_ROWS = [
         "config": {},
     },
     {
+        "id": "action-cards",
+        "name": "magimoire.action_cards.service:apply",
+        "config": {},
+    },
+    {
         "id": "web",
         "name": "magimoire.web.service:apply",
         "config": {"fetch_timeout_seconds": 30, "search_timeout_ms": 60000},
