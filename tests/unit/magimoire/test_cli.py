@@ -187,10 +187,27 @@ async def test_run_repl_interactive_stream_and_tools() -> None:
             "session/event",
             repl_session,
             SessionEvent(
+                id="r0",
+                session_id=repl_session.id,
+                type=EventType.TOOL_CALL,
+                payload={"callId": "call-r1", "name": "dummy_tool", "arguments": {}},
+            ),
+        )
+        repl_ctx.emit(
+            "session/event",
+            repl_session,
+            SessionEvent(
                 id="r1",
                 session_id=repl_session.id,
                 type=EventType.TOOL_RESULT,
-                payload={"message": {"toolName": "dummy_tool", "isError": False}},
+                payload={
+                    "message": {
+                        "role": "tool",
+                        "toolCallId": "call-r1",
+                        "isError": False,
+                        "content": [],
+                    }
+                },
             ),
         )
 
@@ -1864,14 +1881,29 @@ async def test_cli_real_provider_resolution_auto_lanes_and_repl_fixes(
                     "session/event",
                     sess,
                     SessionEvent(
+                        id="tc-err",
+                        session_id=sess.id,
+                        type=EventType.TOOL_CALL,
+                        surface_op="append",
+                        payload={
+                            "callId": "call-bash-1",
+                            "name": "bash",
+                            "arguments": {"command": "false"},
+                        },
+                    ),
+                )
+                ctx_repl.emit(
+                    "session/event",
+                    sess,
+                    SessionEvent(
                         id="tr-err",
                         session_id=sess.id,
                         type=EventType.TOOL_RESULT,
                         surface_op="append",
                         payload={
                             "message": {
-                                "role": "toolResult",
-                                "toolName": "bash",
+                                "role": "tool",
+                                "toolCallId": "call-bash-1",
                                 "isError": True,
                                 "content": [],
                             }

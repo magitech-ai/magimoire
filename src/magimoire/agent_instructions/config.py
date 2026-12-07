@@ -21,7 +21,7 @@ class AgentInstructionsError(ValueError):
 
 @dataclass(frozen=True)
 class ResolvedConfig:
-    dsh_home: Path
+    home: Path
     agents_home: Path
     project_root_markers: tuple[str, ...]
     instruction_file_candidates: tuple[str, ...]
@@ -96,8 +96,8 @@ def resolve_config(config: dict[str, Any] | None = None) -> ResolvedConfig:
     ):
         raise AgentInstructionsError("maxSourceBytes must be a positive integer")
     return ResolvedConfig(
-        dsh_home=_home("DSH_HOME", ".dsh"),
-        agents_home=_home("DSH_AGENTS_HOME", ".agents"),
+        home=_home("MAGIMOIRE_HOME", ".magimoire"),
+        agents_home=_home("MAGITECH_AGENTS_HOME", ".agents"),
         project_root_markers=markers,
         instruction_file_candidates=_candidates(
             cfg.get("instructionFileCandidates"), DEFAULT_INSTRUCTION_FILE_CANDIDATES

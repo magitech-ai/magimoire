@@ -24,7 +24,7 @@ ARCH_TAGS = {
     "arm64": "arm64",
     "aarch64": "arm64",
 }
-RUNTIME_MODE_ENV = "MTH_RUNTIME_MODE"
+RUNTIME_MODE_ENV = "MAGI_RUNTIME_MODE"
 MANIFEST = "magimoire-runtime.json"
 IDENTITY_RE = re.compile(r"^[a-f0-9]{64}$")
 
@@ -161,19 +161,19 @@ def office_launch_args(root: Path, tag: str | None = None) -> tuple[str, str]:
     manifest = validate_downloads(root, resolved)
     cache = Path(
         os.environ.get(
-            "MTH_RESOURCE_CACHE", str(Path.home() / ".cache/magitech/resources")
+            "MAGI_RESOURCE_CACHE", str(Path.home() / ".cache/magitech/resources")
         )
     )
     if not cache.is_absolute():
-        raise CarrierError("INVALID_CACHE", "MTH_RESOURCE_CACHE must be absolute")
+        raise CarrierError("INVALID_CACHE", "MAGI_RESOURCE_CACHE must be absolute")
     office = Path(
         os.environ.get(
-            "MTH_OFFICE_SIDECAR", str(cache / manifest["identity"] / "office")
+            "MAGI_OFFICE_SIDECAR", str(cache / manifest["identity"] / "office")
         )
     )
     if not office.is_absolute():
-        raise CarrierError("INVALID_CACHE", "MTH_OFFICE_SIDECAR must be absolute")
-    if "MTH_OFFICE_SIDECAR" not in os.environ:
+        raise CarrierError("INVALID_CACHE", "MAGI_OFFICE_SIDECAR must be absolute")
+    if "MAGI_OFFICE_SIDECAR" not in os.environ:
         marker = office / "complete"
         if (
             not marker.is_file()
