@@ -44,7 +44,10 @@ def resolve_default_route_sync(
     if default is not None and default["provider"] in registered:
         return str(default["provider"]), str(default["model"])
     if non_mock:
-        return non_mock[0], "mock"
+        # Best-effort: without async catalog access, return empty model so the
+        # async resolution path can pick a real catalog model instead of
+        # hardcoding "mock" for real providers.
+        return non_mock[0], ""
     provider = registered[0] if registered else "mock"
     return provider, "mock"
 
@@ -89,5 +92,8 @@ async def resolve_route_async(
             models = []
         if models:
             return pid, str(models[0]["id"])
+        # Real provider registered but no catalog models: force empty model
+        # so the provider picks its own default rather than "mock".
+        return pid, ""
     provider = registered[0] if registered else "mock"
     return provider, "mock"

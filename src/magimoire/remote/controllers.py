@@ -575,11 +575,18 @@ class RemoteControllers:
 
     @staticmethod
     def _prompt_agent_options(params: Mapping[str, Any]) -> dict[str, Any]:
-        """Resolve the agent options a prompt carries (provider/model/effort)."""
-        options: dict[str, Any] = {
-            "provider": params.get("provider", "mock"),
-            "model": params.get("model", "mock"),
-        }
+        """Resolve the agent options a prompt carries (provider/model/effort).
+
+        Only keys explicitly present in ``params`` are returned; absent keys
+        are omitted so the agent's current/default model is preserved.
+        """
+        options: dict[str, Any] = {}
+        provider = params.get("provider")
+        model = params.get("model")
+        if provider:
+            options["provider"] = provider
+        if model:
+            options["model"] = model
         effort = params.get("effort") or params.get("reasoningEffort")
         if isinstance(effort, str) and effort:
             options["reasoningEffort"] = effort

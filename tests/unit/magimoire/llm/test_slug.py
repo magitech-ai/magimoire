@@ -80,7 +80,7 @@ async def test_route_resolution_helpers() -> None:
     assert resolve_default_route_sync(
         _MockCtx(["openai"], default=("openai", "d1")), None
     ) == ("openai", "d1")
-    assert resolve_default_route_sync(_MockCtx(["openai"]), None) == ("openai", "mock")
+    assert resolve_default_route_sync(_MockCtx(["openai"]), None) == ("openai", "")
     assert resolve_default_route_sync(_MockCtx(["mock"]), None) == ("mock", "mock")
 
     assert await resolve_route_async(_MockCtx([]), "openai/gpt-4") == (
@@ -99,9 +99,9 @@ async def test_route_resolution_helpers() -> None:
     ) == ("openai", "d1")
     assert await resolve_route_async(_MockCtx(["openai"], {"openai": []}), None) == (
         "openai",
-        "mock",
+        "",
     )
-    assert await resolve_route_async(_MockCtx(["err"], {}), None) == ("err", "mock")
+    assert await resolve_route_async(_MockCtx(["err"], {}), None) == ("err", "")
     assert await resolve_route_async(
         _MockCtx(["openai"], {"openai": [{"id": "m1"}]}), None
     ) == ("openai", "m1")
