@@ -82,7 +82,7 @@ class HarnessError(Exception):
 class RemoteError(Exception):
     """Structured remote boundary failure with stable code and details mapping."""
 
-    is_mth_remote_error: bool = True
+    is_magi_remote_error: bool = True
 
     def __init__(
         self,

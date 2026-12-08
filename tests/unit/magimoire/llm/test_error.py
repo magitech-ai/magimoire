@@ -42,7 +42,7 @@ def test_error_constants_and_classes() -> None:
     assert err_non_exc.__cause__ is None
 
     remote = RemoteError("rpc/bad", "rejected", {"id": "1"}, cause=root)
-    assert remote.is_mth_remote_error is True
+    assert remote.is_magi_remote_error is True
     assert remote.code == "rpc/bad"
     assert remote.details == {"id": "1"}
     assert remote.__cause__ is root

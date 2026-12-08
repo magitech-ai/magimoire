@@ -300,7 +300,7 @@ def _write_atomic(
     path: Path, data: bytes, *, mode: int, create_if_absent: bool = False
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(prefix=".mth-stage-", dir=str(path.parent)))
+    staging = Path(tempfile.mkdtemp(prefix=".magi-stage-", dir=str(path.parent)))
     temp_path = staging / f".tmp-{uuid.uuid4().hex}"
     try:
         fd = os.open(

@@ -41,11 +41,13 @@ def test_workspace_display_and_file_address() -> None:
 
     assert (
         file_address_for("s1", "/repo", "/repo/src/a.py")
-        == "mth-resource://file/s1/src/a.py"
+        == "magi-resource://file/s1/src/a.py"
     )
-    assert file_address_for("s1", "/repo", "/repo") == "mth-resource://file/s1/"
+    assert file_address_for("s1", "/repo", "/repo") == "magi-resource://file/s1/"
     assert (
         file_address_for("s1", "/repo", "/etc/passwd")
-        == "mth-resource://file/s1//etc/passwd"
+        == "magi-resource://file/s1//etc/passwd"
     )
-    assert file_address_for("s1", None, "rel/a.py") == "mth-resource://file/s1/rel/a.py"
+    assert (
+        file_address_for("s1", None, "rel/a.py") == "magi-resource://file/s1/rel/a.py"
+    )

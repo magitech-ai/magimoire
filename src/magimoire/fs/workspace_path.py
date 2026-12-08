@@ -73,13 +73,13 @@ def file_address_for(session_id: str, cwd: str | None, path: str) -> str:
     """Format a canonical session file resource URI for *path*."""
     normalized = path.replace("\\", "/")
     if not is_absolute_workspace_path(normalized):
-        return f"mth-resource://file/{session_id}/{normalized}"
+        return f"magi-resource://file/{session_id}/{normalized}"
     root = "" if cwd is None else cwd.replace("\\", "/").rstrip("/")
     if root and normalized == root:
-        return f"mth-resource://file/{session_id}/"
+        return f"magi-resource://file/{session_id}/"
     if root and normalized.startswith(f"{root}/"):
-        return f"mth-resource://file/{session_id}/{normalized[len(root) + 1 :]}"
-    return f"mth-resource://file/{session_id}/{normalized}"
+        return f"magi-resource://file/{session_id}/{normalized[len(root) + 1 :]}"
+    return f"magi-resource://file/{session_id}/{normalized}"
 
 
 __all__ = [
