@@ -10,6 +10,7 @@ from animas import Context
 
 from magimoire.llm.conduit.component import apply, directory_entries
 from magimoire.llm.conduit.config import resolve_profiles
+from magimoire.llm.conduit.provider_data import LANES, PROVIDER_DATA
 from magimoire.llm.service import LLMService
 
 
@@ -19,15 +20,22 @@ def _ctx() -> Context:
     return ctx
 
 
-def test_directory_entries_cover_every_catalog_provider() -> None:
-    """Verifies the directory offers all backed catalog lanes."""
+def test_directory_entries_cover_every_provider() -> None:
+    """Verifies the directory offers every known provider.
+
+    Catalog-backed LANES are ready to configure (declared=False); every
+    other PROVIDER_DATA entry is offered declared=True for explicit
+    models/api/baseURL configuration.
+    """
     entries = directory_entries({})
-    assert len(entries) == 8
+    assert len(entries) == len(PROVIDER_DATA)
     providers = {entry["provider"] for entry in entries}
+    assert set(LANES) <= providers
     assert "openrouter" in providers
     assert "openai" in providers
     assert "opencode" in providers
-    assert "amazon-bedrock" not in providers
+    assert "amazon-bedrock" in providers
+    assert "deepseek" in providers
     by_provider = {entry["provider"]: entry for entry in entries}
     assert by_provider["openai"]["defaultBaseURL"] == "https://api.openai.com/v1"
     assert by_provider["openai"]["nativeAuth"] == {
@@ -35,6 +43,13 @@ def test_directory_entries_cover_every_catalog_provider() -> None:
         "oauth": False,
     }
     assert by_provider["openrouter"]["declared"] is False
+    assert by_provider["deepseek"]["declared"] is True
+    assert by_provider["deepseek"]["defaultBaseURL"] == "https://api.deepseek.com"
+    assert by_provider["amazon-bedrock"]["declared"] is True
+    assert by_provider["amazon-bedrock"]["baseURLEnv"] == [
+        "AWS_REGION",
+        "AWS_DEFAULT_REGION",
+    ]
 
 
 def test_directory_entries_include_configured_routes() -> None:
@@ -64,7 +79,7 @@ def test_component_mounts_dormant_without_configuration() -> None:
     ctx = _ctx()
     apply(ctx)
     assert ctx.llm.list_providers() == []
-    assert len(ctx.llm.list_configurable_providers()) == 8
+    assert len(ctx.llm.list_configurable_providers()) == len(PROVIDER_DATA)
 
 
 def test_component_registers_configured_routes() -> None:
@@ -103,7 +118,7 @@ def test_component_withdraws_a_dormant_mount_when_unmounted() -> None:
     """Verifies a dormant mount releases its directory entries."""
     ctx = _ctx()
     dispose = apply(ctx)
-    assert len(ctx.llm.list_configurable_providers()) == 8
+    assert len(ctx.llm.list_configurable_providers()) == len(PROVIDER_DATA)
     dispose()
     assert ctx.llm.list_configurable_providers() == []
 
