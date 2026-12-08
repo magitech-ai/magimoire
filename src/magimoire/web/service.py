@@ -7,9 +7,9 @@ execution-time route selection, ``searchReady``/``fetchReady`` admission,
 error taxonomy. The base bundle mounts the anonymous HTTP fetch provider;
 search providers are opt-in and must be registered explicitly (via
 ``register_search_provider``, or the ``searchProvider`` config /
-``MAGI_WEB_SEARCH_PROVIDER`` env var). With no usable search provider
-registered, ``web_search`` is not admitted and ``search_ready`` returns
-``False`` rather than admitting the tool only to fail at execution.
+``MAGI_WEB_SEARCH_PROVIDER`` env var). ``web_search`` is admitted when no
+provider is registered; calling it without a provider raises
+``WEB_PROVIDER_UNAVAILABLE`` rather than silently returning nothing.
 """
 
 from __future__ import annotations
@@ -394,9 +394,11 @@ class WebService(Service):
             provider = select()
         except WebError:
             # Selection failed (no provider, configured provider missing,
-            # unavailable, or ambiguous): the tool cannot execute, so it is
-            # not admitted.
-            return False
+            # unavailable, or ambiguous): the tool is still admitted so it
+            # appears in the model's tool list; calling it raises a clear
+            # ``WEB_PROVIDER_UNAVAILABLE`` error rather than silently
+            # returning nothing.
+            return True
         ready = getattr(provider, "ready", None)
         if ready is None:
             return True

@@ -360,24 +360,23 @@ async def test_readiness() -> None:
 
     service.register_search_provider(FakeSearch("primary", ready=False, has_ready=True))
     assert await service.search_ready(None) is False
-
-    # A provider without a ready method is assumed ready (single provider,
-    # so selection succeeds without ambiguity).
-    no_ready_ctx = Context()
-    no_ready = WebService(no_ready_ctx)
-    no_ready.register_search_provider(FakeSearch("no-method", has_ready=False))
-    assert await no_ready.search_ready("kilo") is True
-
+    service.register_search_provider(FakeSearch("no-method", has_ready=False))
+    assert await service.search_ready("kilo") is True
     service.search_provider = "primary"
     assert await service.search_ready("primary") is False
-    assert await service.fetch_ready(None) is False
+    assert await service.fetch_ready(None) is True
 
     fetch = FakeFetch()
     service.register_fetch_provider(fetch)
     assert await service.fetch_ready(None) is True
 
     unavailable = WebService(ctx, {"searchProvider": "missing"})
-    assert await unavailable.search_ready(None) is False
+    assert await unavailable.search_ready(None) is True
+
+    no_ready_ctx = Context()
+    no_ready = WebService(no_ready_ctx)
+    no_ready.register_search_provider(FakeSearch(has_ready=False))
+    assert await no_ready.search_ready(None) is True
 
 
 @pytest.mark.asyncio
@@ -561,8 +560,7 @@ async def test_tool_admission_and_execution(tmp_path: Any) -> None:
         id="root",
     )
 
-    # No search provider: admission predicate reports False (selection failure),
-    # so web_search is not admitted until a provider is registered.
+    # No search provider: admission predicate reports True (selection failure).
     resolved = await ctx.tools.resolve(
         {"agent": agent, "modelSelection": {}, "signal": AbortSignal()}
     )
