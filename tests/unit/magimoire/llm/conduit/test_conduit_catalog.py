@@ -265,6 +265,34 @@ def test_resolve_route_models_refuses_an_unserviceable_route() -> None:
         )
 
 
+def test_resolve_route_models_non_lane_bare_names_missing_fields() -> None:
+    """Bare non-LANE provider names every missing field in the error."""
+    with pytest.raises(
+        LlmError,
+        match='deepseek" resolves no models; declare the route\'s "models" list; '
+        'each model needs "api"; each model needs "baseURL"',
+    ):
+        resolve_route_models("deepseek", {})
+
+
+def test_resolve_route_models_non_lane_route_api_baseurl_names_models() -> None:
+    """Route-level api/baseURL leaves only the models list missing."""
+    with pytest.raises(
+        LlmError,
+        match=r'deepseek" resolves no models; declare the route\'s "models" list\.$',
+    ):
+        resolve_route_models(
+            "deepseek",
+            {"api": "openai-completions", "baseURL": "https://api.deepseek.com"},
+        )
+
+
+def test_resolve_route_models_lane_bare_still_works() -> None:
+    """A catalog lane with no declared models still serves its vendored catalog."""
+    models = resolve_route_models("openai", {})
+    assert models  # vendored catalog serves models
+
+
 def test_resolve_route_models_merges_compat_and_default_input() -> None:
     """Verifies configured compat and default input reach the model."""
     models = resolve_route_models(

@@ -165,7 +165,7 @@ class _ScopedContext(Context):
             filter_predicate=filter_predicate,
         )
         if scope_key is not None:
-            object.__setattr__(self, "_mth_scope", scope_key)
+            object.__setattr__(self, "_magi_scope", scope_key)
 
     @property
     def _backing_fiber(self) -> Fiber:
@@ -376,8 +376,8 @@ def scope_of(ctx: Context) -> ScopeKey | None:
     """Read the nearest scope key inherited by `ctx`, or None when unscoped."""
     curr: Any = ctx
     while curr is not None:
-        if "_mth_scope" in curr.__dict__:
-            return cast(ScopeKey | None, curr.__dict__["_mth_scope"])
+        if "_magi_scope" in curr.__dict__:
+            return cast(ScopeKey | None, curr.__dict__["_magi_scope"])
         curr = getattr(curr, "_parent", None)
     return None
 

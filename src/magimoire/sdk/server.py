@@ -42,7 +42,7 @@ class SdkTeardownError(Exception):
         super().__init__("SDK server teardown failed")
 
 
-SERVER_INFO_NAME = "deepseek-harness-sdk-runtime"
+SERVER_INFO_NAME = "magi-sdk-runtime"
 SERVER_INFO_VERSION = "0.0.1"
 SDK_COMMANDS = frozenset({"compact", "permission", "plan", "goal"})
 _BUILTIN_BY_DEFINITION = {
