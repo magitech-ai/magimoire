@@ -5,8 +5,11 @@ provider-neutral seam with ``registerSearchProvider``/``registerFetchProvider``,
 execution-time route selection, ``searchReady``/``fetchReady`` admission,
 ``listProviders``, ``web/providers-changed`` events and a stable ``WEB_*``
 error taxonomy. The base bundle mounts the anonymous HTTP fetch provider;
-search providers are opt-in, so an unconfigured search call fails with
-``WEB_PROVIDER_UNAVAILABLE`` rather than silently returning nothing.
+search providers are opt-in and must be registered explicitly (via
+``register_search_provider``, or the ``searchProvider`` config /
+``MAGI_WEB_SEARCH_PROVIDER`` env var). With no usable search provider
+registered, ``web_search`` is not admitted and ``search_ready`` returns
+``False`` rather than admitting the tool only to fail at execution.
 """
 
 from __future__ import annotations
@@ -390,7 +393,10 @@ class WebService(Service):
         try:
             provider = select()
         except WebError:
-            return True
+            # Selection failed (no provider, configured provider missing,
+            # unavailable, or ambiguous): the tool cannot execute, so it is
+            # not admitted.
+            return False
         ready = getattr(provider, "ready", None)
         if ready is None:
             return True
