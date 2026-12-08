@@ -33,6 +33,23 @@ def test_service_duplicate_raises() -> None:
         pass
 
 
+def test_schedule_explicit_storage_dir_branch(tmp_path: Any) -> None:
+    """Explicit storage_dir config resolves schedules.json at that path."""
+    from animas import Context
+
+    ctx = Context()
+    store_dir = tmp_path / "sched_dir"
+    svc = ScheduleService(ctx, {"storage_dir": str(store_dir)})
+    svc.schedule_create(
+        {
+            "name": "explicit-dir-task",
+            "instruction": "ping",
+            "timing": {"kind": "after", "after_seconds": 1},
+        }
+    )
+    assert (store_dir / "schedules.json").is_file()
+
+
 def test_schedule_create() -> None:
     """schedule_create() creates a task."""
     from animas import Context
