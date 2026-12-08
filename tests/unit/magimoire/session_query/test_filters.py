@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from magimoire.session_query.errors import SessionQueryError
 from magimoire.session_query.filters import (
+    _list_matches,
+    _range_matches,
+    _validate_range,
     compile_event_filter,
     compile_session_filter,
 )
@@ -258,3 +261,104 @@ def test_event_matches_filter_case_insensitive() -> None:
     assert event_matches_filter(event, [{"kind": "text", "text": "hello"}]) is True
     assert event_matches_filter(event, [{"kind": "text", "text": "WORLD"}]) is True
     assert event_matches_filter(event, [{"kind": "text", "text": "foo"}]) is False
+
+
+def test_validate_range_non_dict() -> None:
+    try:
+        _validate_range("seq", ["not", "a", "dict"])  # type: ignore[arg-type]
+        assert False, "Should have raised invalid_filter"
+    except SessionQueryError:
+        pass
+
+
+def test_validate_range_only_gte() -> None:
+    pred = compile_session_filter([{"kind": "created-at", "gte": 1000}])
+    assert pred({"header": {"createdAt": 1500}}) is True
+    assert pred({"header": {"createdAt": 500}}) is False
+
+
+def test_validate_range_only_lte() -> None:
+    pred = compile_session_filter([{"kind": "created-at", "lte": 1000}])
+    assert pred({"header": {"createdAt": 500}}) is True
+    assert pred({"header": {"createdAt": 1500}}) is False
+
+
+def test_validate_range_not_comparable() -> None:
+    try:
+        compile_session_filter([{"kind": "created-at", "gte": "abc", "lte": "def"}])
+        assert False, "Should have raised invalid_filter"
+    except SessionQueryError:
+        pass
+
+
+def test_range_matches_uncomparable_value() -> None:
+    assert _range_matches("not-a-number", {"gte": 1, "lte": 10}) is False
+    assert _range_matches("not-a-number", {"gte": 1}) is False
+    assert _range_matches("not-a-number", {"lte": 10}) is False
+
+
+def test_list_matches_empty_values() -> None:
+    assert _list_matches("a", []) is False
+
+
+def test_list_matches_none_value_no_none_in_values() -> None:
+    assert _list_matches(None, ["a", "b"]) is False
+
+
+def test_compile_event_filter_time() -> None:
+    pred = compile_event_filter([{"kind": "time", "gte": 1000, "lte": 2000}])
+    assert (
+        pred(
+            {
+                "sessionId": "s1",
+                "seq": 1,
+                "type": "t",
+                "time": 1500,
+                "surface": "current",
+                "text": "",
+            }
+        )
+        is True
+    )
+    assert (
+        pred(
+            {
+                "sessionId": "s1",
+                "seq": 1,
+                "type": "t",
+                "time": 500,
+                "surface": "current",
+                "text": "",
+            }
+        )
+        is False
+    )
+
+
+def test_compile_session_filter_availability_all_false() -> None:
+    pred = compile_session_filter(
+        [{"kind": "availability", "values": ["live", "persisted", "both"]}]
+    )
+    assert pred({"header": {}, "live": False, "persisted": False}) is False
+
+
+def test_compile_session_filter_availability_persisted() -> None:
+    pred = compile_session_filter([{"kind": "availability", "values": ["persisted"]}])
+    assert pred({"header": {}, "live": False, "persisted": True}) is True
+    assert pred({"header": {}, "live": True, "persisted": False}) is False
+
+
+def test_compile_session_filter_unknown_kind() -> None:
+    try:
+        compile_session_filter([{"kind": "nope", "values": ["a"]}])  # type: ignore[typeddict-item]
+        assert False, "Should have raised invalid_filter"
+    except SessionQueryError:
+        pass
+
+
+def test_compile_event_filter_unknown_kind() -> None:
+    try:
+        compile_event_filter([{"kind": "nope", "values": ["a"]}])  # type: ignore[typeddict-item]
+        assert False, "Should have raised invalid_filter"
+    except SessionQueryError:
+        pass

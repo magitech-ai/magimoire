@@ -153,3 +153,11 @@ def test_corrupt_session() -> None:
 def test_index_failed() -> None:
     err = index_failed("index build failed")
     assert err.code == SessionQueryErrorCode.INDEX_FAILED
+
+
+def test_session_query_error_repr() -> None:
+    """SessionQueryError.__repr__ carries code and message."""
+    err = SessionQueryError(SessionQueryErrorCode.SESSION_NOT_FOUND, "no such session")
+    text = repr(err)
+    assert "SESSION_QUERY_SESSION_NOT_FOUND" in text
+    assert "no such session" in text

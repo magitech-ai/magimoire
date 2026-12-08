@@ -52,3 +52,30 @@ def test_service_registration_duplicate_raises() -> None:
         assert False, "Should have raised RuntimeError"
     except RuntimeError:
         pass
+
+
+def test_service_registration_applies_config() -> None:
+    """SessionQueryService passes known config keys through to the engine."""
+    ctx = Context()
+    SessionQueryService(
+        ctx,
+        {
+            "readWindowMax": 90,
+            "persistedReadConcurrency": 7,
+            "preparedSessionCacheSize": 11,
+        },
+    )
+    engine = ctx.get("sessionQuery", None, strict=False)
+    assert engine is not None
+    assert engine.config["readWindowMax"] == 90
+    assert engine.config["persistedReadConcurrency"] == 7
+    assert engine.config["preparedSessionCacheSize"] == 11
+
+
+@pytest.mark.asyncio
+async def test_service_check_is_healthy() -> None:
+    """SessionQueryService.check is a no-op healthy lifecycle check."""
+    ctx = Context()
+    svc = SessionQueryService(ctx)
+    assert ctx.get("sessionQuery", None, strict=False) is not None
+    await svc.check()

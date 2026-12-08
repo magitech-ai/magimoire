@@ -88,8 +88,6 @@ def _resolve_engine(
         return existing  # type: ignore[no-any-return]
     SessionQueryService(ctx, dict(config) if config else None)
     engine = ctx.get("sessionQuery", None, strict=False)
-    if engine is None:  # pragma: no cover - defensive guard
-        raise RuntimeError("sessionQuery service failed to register")
     return engine  # type: ignore[no-any-return]
 
 
