@@ -104,11 +104,6 @@ EXPECTED_ROWS = [
         "config": {},
     },
     {
-        "id": "mcp-client",
-        "name": "magimoire.mcp.client:apply",
-        "config": {},
-    },
-    {
         "id": "tools",
         "name": "magimoire.tools.service:ToolService",
         "config": {},
