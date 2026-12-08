@@ -72,22 +72,63 @@ top-level body.
 
 ## Example: registering a tool
 
+Shipped tools register a validated `ToolDefinition` with `ctx.tools.register()`.
+The `bash` tool (`src/magimoire/tools/bash_tool.py`) uses the keyword form:
+
 ```python
 from magimoire.tools.schema import define_tool
 
-echo = define_tool(
-    {
-        "name": "echo",
-        "description": "Echo the given text",
-        "parameters": {"text": {"type": "string", "required": True}},
-        "output": {
-            "schema": {"type": "string"},
-            "render": lambda args, value: [{"type": "text", "text": value}],
+async def _execute(args: dict, exec_view: Any = None) -> str:
+    ...
+
+ctx.tools.register(
+    define_tool(
+        name="bash",
+        description="Execute a bash command in a subprocess.",
+        parameters={
+            "command": {
+                "type": "string",
+                "description": "Shell command to execute",
+                "required": True,
+            },
+            "timeout_ms": {
+                "type": "integer",
+                "description": "Timeout in milliseconds (default 30000)",
+            },
+            "cwd": {"type": "string", "description": "Optional working directory"},
         },
-        "execute": lambda args: args["text"],
-    }
+        execute=_execute,
+    )
 )
-ctx.tools.register(echo)
 ```
+
+`todo_write` (`src/magimoire/tools/todo.py`) declares the full `output` spec — a
+JSON-schema output shape plus a render — and a handler that receives
+`(args, exec_view)`:
+
+```python
+ctx.tools.register(
+    define_tool(
+        name="todo_write",
+        description="Record and update a task list ...",
+        parameters={
+            "todos": {
+                "type": "array",
+                "required": True,
+                "description": "The COMPLETE task list, replacing any previous list.",
+            },
+        },
+        output={
+            "schema": {...},
+            "render": lambda _args, value: [{"type": "text", "text": ...}],
+        },
+        execute=_execute_todo_write,
+    )
+)
+```
+
+The short keyword form (`name`, `description`, `parameters`, `execute`) is
+normalized to the same definition with a string output schema and text renderer;
+new tools should declare `output` explicitly.
 
 Unresolved questions: none.
