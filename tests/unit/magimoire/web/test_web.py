@@ -2,16 +2,23 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
+import httpx
 import pytest
 from animas import Context
 
 from magimoire import create_harness
 from magimoire.agent.cancellation import AbortError, AbortSignal
 from magimoire.session.events import ToolCallData
+from magimoire.web.search_provider import (
+    KeylessWebSearchProvider,
+    _decode_uddg,
+    _extract_results,
+)
 from magimoire.web.service import (
     DEFAULT_MAX_REDIRECTS,
     DEFAULT_USER_AGENT,
@@ -605,6 +612,202 @@ async def test_tool_admission_and_execution(tmp_path: Any) -> None:
     assert result.is_error is False
     assert result.content["body"]["content"] == "ok"
     assert FETCH_SECTION and SEARCH_SECTION
+
+
+# -- keyless default provider (web template) ---------------------------------
+
+
+def _canned_duckduckgo_html() -> str:
+    return (
+        "<html><body>"
+        '<a class="result__a" href="/l/?kh=-1&uddg=https%3A%2F%2Fexample.com%2Fpage&x=1">Example Page</a>'
+        '<a class="result__a" href="/l/?kh=-1&uddg=https%3A%2F%2Fexample.org%2F">Example Org</a>'
+        "</body></html>"
+    )
+
+
+class _FakeResponse:
+    def __init__(self, text: str, status_code: int = 200) -> None:
+        self.status_code = status_code
+        self.text = text
+
+
+class _FakeClient:
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        pass
+
+    async def get(self, url: str, **kwargs: Any) -> _FakeResponse:
+        return _FakeResponse(_canned_duckduckgo_html())
+
+
+def _patch_keyless_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("magimoire.web.search_provider.httpx.AsyncClient", _FakeClient)
+
+
+@pytest.mark.asyncio
+async def test_web_template_boot_mounts_keyless_search_provider(
+    tmp_path: Path,
+) -> None:
+    """Web template boot registers a functioning search provider by default."""
+    from magimoire.profiles.launcher import TEMPLATES
+
+    web = TEMPLATES / "web" / "animas.patch.yaml"
+    ctx = create_harness(storage_dir=tmp_path / "web-template", profile=web)
+    await ctx.flush()
+    providers = ctx.web.list_providers()
+    search_ids = {p["id"] for p in providers["search"]}
+    assert "keyless-web-search" in search_ids
+    assert await ctx.web.search_ready(None) is True
+    selected = ctx.web.select_search_provider(None)
+    assert selected.id == "keyless-web-search"
+
+
+@pytest.mark.asyncio
+async def test_web_search_live_query_returns_results(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A live search query returns results with the transport stubbed."""
+    from magimoire.profiles.launcher import TEMPLATES
+
+    web = TEMPLATES / "web" / "animas.patch.yaml"
+    ctx = create_harness(storage_dir=tmp_path / "web-search", profile=web)
+    await ctx.flush()
+    _patch_keyless_client(monkeypatch)
+    result = await ctx.web.search({"query": "duckduckgo things", "maxResults": 5})
+    assert result["truncated"] is False
+    assert len(result["sources"]) == 2
+    titles = {s["title"] for s in result["sources"]}
+    urls = {s["url"] for s in result["sources"]}
+    assert titles == {"Example Page", "Example Org"}
+    assert "https://example.com/page" in urls
+    assert "https://example.org/" in urls
+
+
+# -- keyless provider uncovered branches -----------------------------
+
+
+class _AbortingSignal:
+    def throw_if_aborted(self) -> None:
+        raise AbortError()
+
+
+class _RaisingClient:
+    async def get(self, url: str, **kwargs: Any) -> Any:
+        raise httpx.ConnectError("boom")
+
+
+class _ErrorClient:
+    async def get(self, url: str, **kwargs: Any) -> Any:
+        return _FakeResponse("error", status_code=502)
+
+
+class _ManyResultsClient:
+    async def get(self, url: str, **kwargs: Any) -> Any:
+        links = "".join(
+            f'<a class="result__a" href="/l/?uddg=https%3A%2F%2Fexample{i}.com%2F">Result {i}</a>'
+            for i in range(7)
+        )
+        return _FakeResponse(f"<html><body>{links}</body></html>")
+
+
+@pytest.mark.asyncio
+async def test_keyless_provider_signal_abort(tmp_path: Path) -> None:
+    """An aborted signal propagates before any network request."""
+    from animas import Context
+
+    svc = WebService(Context())
+    provider = KeylessWebSearchProvider()
+    svc.register_search_provider(provider)
+    with pytest.raises(AbortError):
+        await provider.search({"query": "x"}, signal=_AbortingSignal())
+
+
+@pytest.mark.asyncio
+async def test_keyless_provider_empty_query(tmp_path: Path) -> None:
+    """An empty query returns empty results without a network request."""
+    from animas import Context
+
+    svc = WebService(Context())
+    provider = KeylessWebSearchProvider(client=_RaisingClient())  # type: ignore[arg-type]
+    svc.register_search_provider(provider)
+    result = await provider.search({"query": "   "})
+    assert result == {"content": "", "sources": [], "truncated": False}
+
+
+@pytest.mark.asyncio
+async def test_keyless_provider_network_failure(tmp_path: Path) -> None:
+    """A transport failure becomes WEB_SEARCH_FAILED."""
+    from animas import Context
+
+    svc = WebService(Context())
+    provider = KeylessWebSearchProvider(client=_RaisingClient())  # type: ignore[arg-type]
+    svc.register_search_provider(provider)
+    with pytest.raises(WebError, match="search request failed"):
+        await provider.search({"query": "x"})
+
+
+@pytest.mark.asyncio
+async def test_keyless_provider_http_error(tmp_path: Path) -> None:
+    """A 4xx+ response becomes WEB_SEARCH_FAILED."""
+    from animas import Context
+
+    svc = WebService(Context())
+    provider = KeylessWebSearchProvider(client=_ErrorClient())  # type: ignore[arg-type]
+    svc.register_search_provider(provider)
+    with pytest.raises(WebError, match="search request failed with HTTP 502"):
+        await provider.search({"query": "x"})
+
+
+@pytest.mark.asyncio
+async def test_keyless_provider_truncated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """More results than max_results are truncated."""
+    from animas import Context
+
+    svc = WebService(Context())
+    provider = KeylessWebSearchProvider(
+        max_results=2,
+        client=_ManyResultsClient(),  # type: ignore[arg-type]
+    )
+    svc.register_search_provider(provider)
+    result = await provider.search({"query": "x"})
+    assert result["truncated"] is True
+    assert len(result["sources"]) == 2
+
+
+def test_decode_uddg_passthrough() -> None:
+    """A link without a uddg param is returned as-is."""
+    assert _decode_uddg("https://example.com/") == "https://example.com/"
+
+
+def test_extract_results_skips_invalid() -> None:
+    """Results without a usable title/URL are skipped."""
+    html = '<a class="result__a" href="/l/?uddg=https%3A%2F%2Fexample.com%2F"> </a>'
+    sources = _extract_results(html, 5)
+    assert sources == []
+
+
+@pytest.mark.asyncio
+async def test_search_unavailable_without_provider_is_actionable() -> None:
+    """No search provider registered -> actionable WEB_PROVIDER_UNAVAILABLE."""
+    from animas import Context
+
+    svc = WebService(Context())
+    assert svc.list_providers()["search"] == []
+    with pytest.raises(WebError, match="no usable web provider"):
+        svc.select_search_provider(None)
+    with pytest.raises(WebError, match="register a search provider"):
+        await svc.search({"query": "x"})
+
+
+def test_search_configured_missing_is_actionable() -> None:
+    """Explicitly configured-but-missing provider fails closed and names the fix."""
+    from animas import Context
+
+    svc = WebService(Context(), {"searchProvider": "nope"})
+    with pytest.raises(WebError, match="configured .* is not registered"):
+        svc.select_search_provider(None)
 
 
 def test_mount_shape(tmp_path: Any) -> None:
