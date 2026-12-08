@@ -36,7 +36,7 @@ async def _main() -> None:
         if method == "initialize":
             return {
                 "serverInfo": {
-                    "name": "deepseek-harness-sdk-runtime",
+                    "name": "magi-sdk-runtime",
                     "version": "0.0.1",
                 }
             }

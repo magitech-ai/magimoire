@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 PROTOCOL_VERSION = 1
-AGENT_NAME = "deepseek-harness-acp"
+AGENT_NAME = "magi-acp"
 AGENT_VERSION = "0.0.1"
 
 METHODS = {

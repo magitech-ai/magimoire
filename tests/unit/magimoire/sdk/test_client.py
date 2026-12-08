@@ -78,7 +78,7 @@ async def test_client_roundtrip_and_subscriptions(tmp_path: Path) -> None:
     result = await client.initialize(
         "/work", "mock", "mock", reasoning_effort="high", max_tokens=10
     )
-    assert result["serverInfo"]["name"] == "deepseek-harness-sdk-runtime"
+    assert result["serverInfo"]["name"] == "magi-sdk-runtime"
 
     filtered = client.subscribe(lambda n: n.get("event", {}).get("type") == "turn/end")
     subscription = client.subscribe()
