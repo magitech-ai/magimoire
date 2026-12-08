@@ -43,6 +43,16 @@ def default_sessions_dir() -> Path:
     return Path(configured) if configured else default_home_dir() / "sessions"
 
 
+def default_attachments_dir() -> Path:
+    """Return the attachments storage directory, honoring ``MAGITECH_ATTACHMENTS_DIR``.
+
+    Mirrors :func:`default_sessions_dir` home logic: an explicit env var wins,
+    otherwise attachments live under ``~/.magimoire/attachments``.
+    """
+    configured = os.environ.get("MAGITECH_ATTACHMENTS_DIR")
+    return Path(configured) if configured else default_home_dir() / "attachments"
+
+
 def profiles_root() -> Path:
     """Return the profile root, defaulting to ``~/.magimoire/profiles``."""
     return default_home_dir() / PROFILE_DIR

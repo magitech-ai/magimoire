@@ -43,7 +43,7 @@ from magimoire.llm.service import (
 )
 from magimoire.llm.slug import parse_model_slug
 from magimoire.llm.types import ModelChunk, ModelResponse, UsageData
-from magimoire.profiles.launcher import is_standalone
+from magimoire.profiles.launcher import default_attachments_dir, is_standalone
 from magimoire.profiles.merge import merge_bundle_rows, profile_rows_from_source
 from magimoire.session.events import (
     EventType,
@@ -178,6 +178,17 @@ def create_harness(
         env["MAGITECH_SESSIONS_DIR"] = str(base_path)
     else:
         env.pop("MAGITECH_SESSIONS_DIR", None)
+
+    # Attachments are durable by default: an explicit MAGITECH_ATTACHMENTS_DIR
+    # wins; otherwise the root is derived under storage_dir when given, else
+    # under the default home dir (~/.magimoire/attachments). The base bundle
+    # row interpolates ${MAGITECH_ATTACHMENTS_DIR}, so a missing value would
+    # make the store memory-only -- always populate it here.
+    if "MAGITECH_ATTACHMENTS_DIR" not in env:
+        attachments_root = (
+            base_path / "attachments" if base_path is not None else default_attachments_dir()
+        )
+        env["MAGITECH_ATTACHMENTS_DIR"] = str(attachments_root)
 
     # Mount the default bundle rows. The loader installs here; the
     # bundle loads after prepare, so the hook runs before any row
