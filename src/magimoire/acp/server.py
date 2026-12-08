@@ -678,5 +678,6 @@ async def apply(
         exit=cfg.get("exit") or sys.exit,
     )
     transport.start()
-    ctx.provide("acpServer", server)
+    server_disposer = ctx.reflect.provide("acpServer", server)
+    ctx.effect(lambda: server_disposer, label='ctx.reflect.provide("acpServer")')
     ctx.effect(lambda: server._event_stop, "acp server: close")

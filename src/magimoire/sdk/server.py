@@ -357,6 +357,9 @@ class SdkJsonRpcServer:
     ) -> None:
         self.ctx = ctx
         self.transport = transport
+        on_request = getattr(transport, "on_request", None)
+        if on_request is not None:
+            on_request(self.handle_request)
         self.cwd = cwd or str(cast(Any, ctx.get("cwd", None, strict=False)) or ".")
         self.max_tokens_as_success = max_tokens_as_success
         self.exit = exit
@@ -1081,5 +1084,6 @@ async def apply(
     transport.on_input_end(observer.observe_stdin_end)
     ctx.effect(lambda: observer.close, "sdk process events")
     transport.start()
-    ctx.provide("sdkServer", server)
+    server_disposer = ctx.reflect.provide("sdkServer", server)
+    ctx.effect(lambda: server_disposer, label='ctx.reflect.provide("sdkServer")')
     ctx.effect(lambda: server.close, "sdk server: close")

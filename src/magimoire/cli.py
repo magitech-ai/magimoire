@@ -865,217 +865,241 @@ async def main_async(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    cmd = args.command
-    dumps = args.dump_config or args.dump_default_config or args.dump_config_schema
-    if dumps and cmd is not None:
-        parser.error("config dumps take no subcommand")
-    if args.from_default_profile and (args.profile is None or "/" in args.profile):
-        parser.error("--from-default-profile needs a named profile")
-    if args.dump_default_config and args.patch:
-        parser.error("--dump-default-config takes no --patch")
-
+    _old_mock_env = os.environ.get("MAGITECH_MOCK")
+    if args.mock:
+        # --mock forces the offline mock provider. Publish it as MAGITECH_MOCK so the llm service
+        # registers the mock adapter in __init__ and re-registers it across llm fiber reloads (which
+        # reset _adapters). Restore the previous value on exit so the mutation does not leak out of
+        # this process (e.g. into the unit-test process that imports this module).
+        os.environ["MAGITECH_MOCK"] = "1"
     try:
-        source = resolve_profile_source(args.profile, args.from_default_profile)
-    except (OSError, ValueError) as exc:
-        print(f"magi: {exc}", file=sys.stderr)
-        return 1
+        cmd = args.command
+        dumps = args.dump_config or args.dump_default_config or args.dump_config_schema
+        if dumps and cmd is not None:
+            parser.error("config dumps take no subcommand")
+        if args.from_default_profile and (args.profile is None or "/" in args.profile):
+            parser.error("--from-default-profile needs a named profile")
+        if args.dump_default_config and args.patch:
+            parser.error("--dump-default-config takes no --patch")
 
-    if dumps:
-        if args.dump_config_schema:
-            report = dump_config_schema()
-        else:
-            report = dump_config(
-                None if args.dump_default_config else source,
-                args.patch or None,
-                default_only=args.dump_default_config,
-            )
-        print(json.dumps(report, indent=2))
-        return 0
-
-    if cmd == "plugin":
-        parts = args.args or []
-        if not parts or not parts[0]:
-            parser.error("plugin needs an action (list/add/remove/show)")
-        if len(parts) > 2:
-            parser.error("plugin takes an action and at most one component name")
         try:
-            components = edit_components(
-                args.component_profile,
-                parts[0],
-                parts[1] if len(parts) == 2 else None,
-            )
+            source = resolve_profile_source(args.profile, args.from_default_profile)
         except (OSError, ValueError) as exc:
             print(f"magi: {exc}", file=sys.stderr)
             return 1
-        print("\n".join(components) if components else "(none)")
-        return 0
 
-    storage_path = (
-        default_sessions_dir()
-        if args.storage is None
-        else (Path(args.storage) if args.storage.strip() else None)
-    )
-    ctx = create_harness(
-        storage_dir=storage_path,
-        profile=source,
-        patches=args.patch or None,
-    )
-    await ctx.flush()
-    check_bundle_entries(ctx)
-
-    script_spec = None
-    if getattr(args, "script", None):
-        from magimoire.llm.scripted import ScriptedLlmAdapter, load_script
-
-        try:
-            script_spec = load_script(Path(args.script))
-        except (OSError, ValueError) as exc:
-            print(f"magi: invalid script: {exc}", file=sys.stderr)
-            return 1
-        # Title generation uses the legacy llm.call path, so keep a provider.
-        explicit_mock = args.mock or _env_mock_forced()
-        _emit_provider_key_notices(ctx)
-        if explicit_mock:
-            # Explicit mock opt-in wins even if a provider is already mounted.
-            from magimoire.llm.service import MockLLMProvider
-
-            ctx.llm.register_provider("mock", MockLLMProvider())
-            print(
-                "magi: offline mock provider forced via --mock/MAGITECH_MOCK",
-                file=sys.stderr,
-            )
-        elif not ctx.llm.providers and not ctx.llm.list_providers():
-            print(
-                "magi: no LLM provider configured; using offline mock provider",
-                file=sys.stderr,
-            )
-        ctx.llm.register_adapter(
-            [script_spec.provider], ScriptedLlmAdapter(script_spec)
-        )
-    else:
-        if not ctx.llm.list_providers():
-            await _auto_mount_configured_lanes(ctx)
-        explicit_mock = args.mock or _env_mock_forced()
-        if explicit_mock:
-            # Explicit mock opt-in wins even after LANE auto-mount.
-            from magimoire.llm.service import MockLlmAdapter, MockLLMProvider
-
-            ctx.llm.register_provider("mock", MockLLMProvider())
-            ctx.llm.register_adapter(["mock"], MockLlmAdapter())
-            print(
-                "magi: offline mock provider forced via --mock/MAGITECH_MOCK",
-                file=sys.stderr,
-            )
-        elif not ctx.llm.providers and not ctx.llm.list_providers():
-            _emit_provider_key_notices(ctx)
-            print(
-                "magi: no LLM provider configured; using offline mock provider",
-                file=sys.stderr,
-            )
-            from magimoire.llm.service import MockLlmAdapter, MockLLMProvider
-
-            ctx.llm.register_provider("mock", MockLLMProvider())
-            ctx.llm.register_adapter(["mock"], MockLlmAdapter())
-
-    if cmd == "headless":
-        effective_model = args.model
-        if script_spec is not None:
-            effective_model = f"{script_spec.provider}/{script_spec.model}"
-        task = args.task
-        if task == "-":
-            task = None
-        return await _run_headless(
-            ctx,
-            task,
-            model=effective_model,
-            session_id=args.session_id,
-            json_mode=bool(args.json),
-        )
-
-    elif cmd == "session":
-        if args.session_command == "show":
-            if not args.session_id or not args.session_id.strip():
-                print("magi: session id must not be blank", file=sys.stderr)
-                return 1
-            sess = ctx.sessions.read(args.session_id)
-            if sess:
-                print(f"Session '{sess.session_id}' ({len(sess.events)} events):")
-                for ev in sess.events:
-                    print(f"  [{ev.type}] {ev.payload}")
+        if dumps:
+            if args.dump_config_schema:
+                report = dump_config_schema()
             else:
-                print(f"Session not found: {args.session_id}")
-        else:
-            sessions = ctx.sessions.list_sessions()
-            print(f"Stored sessions ({len(sessions)}):")
-            for s in sessions:
-                print(f"  - {s}")
-        return 0
-
-    elif cmd == "component":
-        sub = args.component_command
-        if sub == "discover":
-            from magimoire.components.discovery import (
-                discover_installed_components,
-            )
-
-            available = discover_installed_components()
-            print(f"Available components ({len(available)}):")
-            for record in available:
-                version = record.get("version", "")
-                description = record.get("description", "")
-                suffix = f" ({version})" if version else ""
-                print(f"  - {record['name']}{suffix} — {description}")
+                report = dump_config(
+                    None if args.dump_default_config else source,
+                    args.patch or None,
+                    default_only=args.dump_default_config,
+                )
+            print(json.dumps(report, indent=2))
             return 0
-        if sub == "install":
-            from magimoire.components.discovery import (
-                discover_installed_components,
-            )
 
-            available = discover_installed_components()
-            match = next((r for r in available if r.get("name") == args.name), None)
-            if match is None:
-                print(f"magi: no such component: {args.name}", file=sys.stderr)
+        if cmd == "plugin":
+            parts = args.args or []
+            if not parts or not parts[0]:
+                parser.error("plugin needs an action (list/add/remove/show)")
+            if len(parts) > 2:
+                parser.error("plugin takes an action and at most one component name")
+            try:
+                components = edit_components(
+                    args.component_profile,
+                    parts[0],
+                    parts[1] if len(parts) == 2 else None,
+                )
+            except (OSError, ValueError) as exc:
+                print(f"magi: {exc}", file=sys.stderr)
                 return 1
-            target = match.get("target")
-            if not target:
+            print("\n".join(components) if components else "(none)")
+            return 0
+
+        storage_path = (
+            default_sessions_dir()
+            if args.storage is None
+            else (Path(args.storage) if args.storage.strip() else None)
+        )
+        ctx = create_harness(
+            storage_dir=storage_path,
+            profile=source,
+            patches=args.patch or None,
+        )
+        await ctx.flush()
+        check_bundle_entries(ctx)
+
+        script_spec = None
+        if getattr(args, "script", None):
+            from magimoire.llm.scripted import ScriptedLlmAdapter, load_script
+
+            try:
+                script_spec = load_script(Path(args.script))
+            except (OSError, ValueError) as exc:
+                print(f"magi: invalid script: {exc}", file=sys.stderr)
+                return 1
+            # Title generation uses the legacy llm.call path, so keep a provider.
+            explicit_mock = args.mock or _env_mock_forced()
+            _emit_provider_key_notices(ctx)
+            if explicit_mock:
+                # Explicit mock opt-in wins even if a provider is already mounted.
+                from magimoire.llm.service import MockLLMProvider
+
+                ctx.llm.register_provider("mock", MockLLMProvider())
                 print(
-                    f"magi: component '{args.name}' has no mount target",
+                    "magi: offline mock provider forced via --mock/MAGITECH_MOCK",
                     file=sys.stderr,
                 )
-                return 1
-            print("Add this row to your profile (or pass it via --profile):")
-            print(f'  - "{target}"')
+            elif not ctx.llm.providers and not ctx.llm.list_providers():
+                print(
+                    "magi: no LLM provider configured; using offline mock provider",
+                    file=sys.stderr,
+                )
+            if script_spec.provider not in {p["id"] for p in ctx.llm.list_providers()}:
+                ctx.llm.register_adapter(
+                    [script_spec.provider], ScriptedLlmAdapter(script_spec)
+                )
+        else:
+            if not ctx.llm.list_providers():
+                await _auto_mount_configured_lanes(ctx)
+            explicit_mock = args.mock or _env_mock_forced()
+            if explicit_mock:
+                # Explicit mock opt-in wins even after LANE auto-mount.
+                from magimoire.llm.service import MockLLMProvider
+
+                ctx.llm.register_provider("mock", MockLLMProvider())
+                # The mock adapter is registered by LLMService.__init__ when
+                # MAGITECH_MOCK is set (which the CLI publishes for --mock) and
+                # re-registered across llm fiber reloads, so no cli-side
+                # adapter registration is needed here.
+                print(
+                    "magi: offline mock provider forced via --mock/MAGITECH_MOCK",
+                    file=sys.stderr,
+                )
+            elif not ctx.llm.providers and not ctx.llm.list_providers():
+                _emit_provider_key_notices(ctx)
+                print(
+                    "magi: no LLM provider configured; using offline mock provider",
+                    file=sys.stderr,
+                )
+                from magimoire.llm.service import MockLlmAdapter, MockLLMProvider
+
+                ctx.llm.register_provider("mock", MockLLMProvider())
+                # register_adapter runs _commit_routes synchronously inside
+                # ctx.effect, populating _adapters before this call returns.
+                # The llm/adapters-updated notify has no production listener,
+                # so it cannot reload the llm fiber and reset _adapters here.
+                # The elif guard (no providers/adapters) guarantees mock is not
+                # already registered, so duplicate-registration is impossible.
+                ctx.llm.register_adapter(["mock"], MockLlmAdapter())
+
+        if cmd == "headless":
+            effective_model = args.model
+            if script_spec is not None:
+                effective_model = f"{script_spec.provider}/{script_spec.model}"
+            task = args.task
+            if task == "-":
+                task = None
+            return await _run_headless(
+                ctx,
+                task,
+                model=effective_model,
+                session_id=args.session_id,
+                json_mode=bool(args.json),
+            )
+
+        elif cmd == "session":
+            if args.session_command == "show":
+                if not args.session_id or not args.session_id.strip():
+                    print("magi: session id must not be blank", file=sys.stderr)
+                    return 1
+                sess = ctx.sessions.read(args.session_id)
+                if sess:
+                    print(f"Session '{sess.session_id}' ({len(sess.events)} events):")
+                    for ev in sess.events:
+                        print(f"  [{ev.type}] {ev.payload}")
+                else:
+                    print(f"Session not found: {args.session_id}")
+            else:
+                sessions = ctx.sessions.list_sessions()
+                print(f"Stored sessions ({len(sessions)}):")
+                for s in sessions:
+                    print(f"  - {s}")
             return 0
 
-        components = ctx.components.mounted_components
-        print(f"Loaded components ({len(components)}):")
-        for manifest, _fiber in components.values():
-            print(f"  - {manifest.name} ({manifest.version})")
-        loader = ctx.get("loader", None, strict=False)
-        if loader is not None:
-            entries = [e for e in loader.entries() if getattr(e, "options", None)]
-            print(f"Bundle service rows ({len(entries)}):")
-            for entry in entries:
-                name = entry.options.get("name", "?")
-                # entry.disabled is the evaluated boolean; the raw option may
-                # be a JS expression node whose truthiness is always True.
-                disabled = entry.disabled
-                state = "disabled" if disabled else "mounted"
-                print(f"  - {entry.id} [bundle row] ({name}, {state})")
-        return 0
+        elif cmd == "component":
+            sub = args.component_command
+            if sub == "discover":
+                from magimoire.components.discovery import (
+                    discover_installed_components,
+                )
 
-    else:
-        sdk_server = ctx.get("sdkServer", None, strict=False)
-        acp_server = ctx.get("acpServer", None, strict=False)
-        if sdk_server is not None or acp_server is not None:
-            server = sdk_server if sdk_server is not None else acp_server
-            await _wait_stdio_server(server)
+                available = discover_installed_components()
+                print(f"Available components ({len(available)}):")
+                for record in available:
+                    version = record.get("version", "")
+                    description = record.get("description", "")
+                    suffix = f" ({version})" if version else ""
+                    print(f"  - {record['name']}{suffix} — {description}")
+                return 0
+            if sub == "install":
+                from magimoire.components.discovery import (
+                    discover_installed_components,
+                )
+
+                available = discover_installed_components()
+                match = next((r for r in available if r.get("name") == args.name), None)
+                if match is None:
+                    print(f"magi: no such component: {args.name}", file=sys.stderr)
+                    return 1
+                target = match.get("target")
+                if not target:
+                    print(
+                        f"magi: component '{args.name}' has no mount target",
+                        file=sys.stderr,
+                    )
+                    return 1
+                print("Add this row to your profile (or pass it via --profile):")
+                print(f'  - "{target}"')
+                return 0
+
+            components = ctx.components.mounted_components
+            print(f"Loaded components ({len(components)}):")
+            for manifest, _fiber in components.values():
+                print(f"  - {manifest.name} ({manifest.version})")
+            loader = ctx.get("loader", None, strict=False)
+            if loader is not None:
+                entries = [e for e in loader.entries() if getattr(e, "options", None)]
+                print(f"Bundle service rows ({len(entries)}):")
+                for entry in entries:
+                    name = entry.options.get("name", "?")
+                    # entry.disabled is the evaluated boolean; the raw option may
+                    # be a JS expression node whose truthiness is always True.
+                    disabled = entry.disabled
+                    state = "disabled" if disabled else "mounted"
+                    print(f"  - {entry.id} [bundle row] ({name}, {state})")
+            return 0
+
+        else:
+            sdk_server = ctx.get("sdkServer", None, strict=False)
+            acp_server = ctx.get("acpServer", None, strict=False)
+            if sdk_server is not None or acp_server is not None:
+                server = sdk_server if sdk_server is not None else acp_server
+                await _wait_stdio_server(server)
+                await _drain_and_flush(ctx)
+                return 0
+            # Default or 'repl': run interactive REPL
+            await run_repl(ctx, model=args.model)
             await _drain_and_flush(ctx)
             return 0
-        # Default or 'repl': run interactive REPL
-        await run_repl(ctx, model=args.model)
-        await _drain_and_flush(ctx)
-        return 0
+
+    finally:
+        if _old_mock_env is None:
+            os.environ.pop("MAGITECH_MOCK", None)
+        else:
+            os.environ["MAGITECH_MOCK"] = _old_mock_env
 
 
 def main() -> None:
