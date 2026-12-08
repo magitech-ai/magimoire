@@ -326,6 +326,19 @@ async def test_terminal_controller_validation(
 
 
 @pytest.mark.asyncio
+async def test_schedule_service_unavailable_without_mount(tmp_path: Path) -> None:
+    """Bare context without schedule mounted -> schedule seam fails closed."""
+    from animas import Context
+
+    bare = Context()
+    controllers = RemoteControllers(bare)
+    with pytest.raises(RuntimeError, match="schedule service is unavailable"):
+        await controllers.call(
+            "schedule/list", {"principal": {"kind": "owner", "id": "web"}}
+        )
+
+
+@pytest.mark.asyncio
 async def test_llm_catalog_methods(ctx: Any) -> None:
     """llm/providers/list and llm/models/list surface the adapter registry."""
     controllers = RemoteControllers(ctx)
@@ -469,7 +482,7 @@ async def test_capabilities_inventory_and_plugin_rpcs(
 
     caps = await controllers.call("host/capabilities", {})
     assert caps["liveshare"] is False
-    assert caps["automations"] is False
+    assert caps["automations"] is True
     assert caps["browser"] is False
     assert caps["agentTeam"] is False
     assert caps["subagents"] is True

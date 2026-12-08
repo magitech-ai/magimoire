@@ -5,9 +5,6 @@
   config:
     personaPrefix: "You are a coding agent powered by the {{model}} model."
     includeHarnessIdentity: false
-- id: schedule
-  name: magimoire.schedule.engine:ScheduleService
-  config: {}
 - id: session-title-first-prompt
   name: magimoire.session.title_first_prompt:apply
   disabled: true

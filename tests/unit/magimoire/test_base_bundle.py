@@ -20,6 +20,8 @@ from magimoire.fs.local import LocalFileSystem
 from magimoire.jobs.local import LocalJobRegistry
 from magimoire.llm.service import LLMService
 from magimoire.permission.service import PermissionPresetService
+from magimoire.profiles import launcher
+from magimoire.schedule.engine import ScheduleService
 from magimoire.session.persistence_jsonl import (
     JsonlSessionPersistenceService,
 )
@@ -405,6 +407,11 @@ EXPECTED_ROWS = [
         "config": {"root": "${MAGITECH_ATTACHMENTS_DIR}"},
     },
     {
+        "id": "schedule",
+        "name": "magimoire.schedule.engine:ScheduleService",
+        "config": {},
+    },
+    {
         "id": "spill-store",
         "name": "magimoire.spill.local:LocalSpillStore",
         "config": {},
@@ -556,6 +563,7 @@ def test_bundle_slots_are_row_services() -> None:
     assert isinstance(ctx.sessionProjections, SessionProjectionRegistry)
     assert isinstance(ctx.sessions, SessionService)
     assert isinstance(ctx.sessionTitle, SessionTitleService)
+    assert isinstance(ctx.schedule, ScheduleService)
     assert isinstance(ctx.agents, AgentRegistry)
     assert isinstance(ctx.agentLoop, AgentLoop)
     assert isinstance(ctx.sessionPersistence, JsonlSessionPersistenceService)
@@ -1021,3 +1029,42 @@ def test_swapped_working_directory_dependencies_resolve_via_injection(
         monkeypatch.setattr(magimoire, "_BASE_BUNDLE_PATH", missing_bundle)
         with pytest.raises(RuntimeError, match="working-directory"):
             create_harness()
+
+
+def test_attachments_durable_by_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fresh default harness (no env) has a durable attachments root under tmp home."""
+    home = tmp_path / "home"
+    monkeypatch.setenv(launcher.HOME_ENV, str(home))
+    monkeypatch.delenv("MAGITECH_ATTACHMENTS_DIR", raising=False)
+    ctx = create_harness()
+    store = ctx.get("attachments", None, strict=False)
+    assert store is not None
+    assert store.root is not None
+    assert store.root == home / "attachments"
+    # Upload -> read + host paths resolve on the same instance
+    import base64
+
+    png = base64.b64encode(b"hello-bytes").decode("ascii")
+    refs = store.save_images([{"data": png, "mediaType": "image/png", "name": "shot"}])
+    assert store.read(refs[0].id) == b"hello-bytes"
+    assert store.image_host_path(refs[0].id) is not None
+    assert store.file_host_path(refs[0].id) is not None
+
+
+def test_attachments_env_override_wins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Explicit MAGITECH_ATTACHMENTS_DIR is respected, not overridden."""
+    monkeypatch.setenv("MAGITECH_ATTACHMENTS_DIR", str(tmp_path / "custom-attachments"))
+    ctx = create_harness()
+    store = ctx.get("attachments", None, strict=False)
+    assert store.root == (tmp_path / "custom-attachments").resolve()
+
+
+def test_attachments_root_under_storage_dir(tmp_path: Path) -> None:
+    """storage_dir derives the attachments root under it."""
+    ctx = create_harness(storage_dir=tmp_path)
+    store = ctx.get("attachments", None, strict=False)
+    assert store.root == (tmp_path / "attachments").resolve()

@@ -370,7 +370,11 @@ class WebService(Service):
         usable = [p for p in providers.values() if p.available()]
         if not usable:
             raise WebError(
-                "no usable web provider is registered", "WEB_PROVIDER_UNAVAILABLE"
+                "no usable web provider is registered; register a search provider "
+                "via ctx.web.register_search_provider() or set the "
+                "searchProvider config / MAGI_WEB_SEARCH_PROVIDER environment "
+                "variable",
+                "WEB_PROVIDER_UNAVAILABLE",
             )
         if len(usable) > 1:
             ids = ", ".join(p.id for p in usable)

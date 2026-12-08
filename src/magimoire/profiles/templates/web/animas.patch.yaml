@@ -6,6 +6,7 @@
   name: magimoire.system_prompt.service:SystemPromptService
   config:
     personaPrefix: "You are a coding agent powered by the {{model}} model."
-- id: schedule
-  name: magimoire.schedule.engine:ScheduleService
-  config: {}
+- id: search-provider
+  name: magimoire.web.search_provider:apply
+  config:
+    max_results: 5

@@ -19,6 +19,7 @@ options:
   --storage STORAGE     Directory to persist JSONL session logs (default: ~/.magimoire/sessions)
   --profile PROFILE     Optional YAML profile path to customize loaded components
   --model MODEL         Model slug to use (e.g. 'openrouter/anthropic/claude-3.5-sonnet')
+  --mock                Force the offline mock LLM provider (for tests/demos).
   --patch PATCH         Extra patch-list overlay applied after the profile (repeatable)
   --from-default-profile FROM_DEFAULT_PROFILE
                         Replace a named profile with a fresh copy of a shipped template, then boot it

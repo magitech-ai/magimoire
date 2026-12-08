@@ -1959,3 +1959,210 @@ async def test_cli_real_provider_resolution_auto_lanes_and_repl_fixes(
     )
     assert resumed_sess.session_id == "s-persisted"
     assert resumed_agent.model is not None
+
+
+@pytest.mark.asyncio
+async def test_non_lane_key_set_undeclared_emits_loud_notice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    """Non-LANE provider API key set but undeclared → loud actionable notice.
+
+    Setting DEEPSEEK_API_KEY (a non-LANE PROVIDER_DATA provider) without
+    declaring its models/api/baseURL must not silently fall back to mock
+    answers; it must print a loud notice naming the missing configuration
+    step (declare in profile or Settings).
+    """
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test-deepseek")
+    seen: dict[str, Any] = {}
+
+    async def spy_repl(ctx: Any, model: Any = None) -> None:
+        seen["providers"] = set(ctx.llm.providers)
+
+    monkeypatch.setattr("magimoire.cli.run_repl", spy_repl)
+    await main_async(["--storage", str(tmp_path)])
+    err = capsys.readouterr().err
+    assert "deepseek" in err
+    assert "declare its models/api/baseURL" in err
+    assert "profile or Settings" in err
+    # Mock fallback still occurs (preceded by the notice) so the run proceeds.
+    assert seen["providers"] == {"mock"}
+
+
+@pytest.mark.asyncio
+async def test_script_no_provider_warns_identically_silent_mock_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    """--script with no provider warns identically; silent legacy mock removed.
+
+    Scripted runs no longer register the MockLLMProvider silently. When no
+    provider is configured they print the same stderr notice as interactive
+    mode; the script adapter is still registered for the script's provider.
+    """
+    script = tmp_path / "script.json"
+    script.write_text(
+        '{"provider": "mock", "model": "mock", "turns": [[{"type": "text", "text": "hi"}]]}\n',
+        encoding="utf-8",
+    )
+    seen: dict[str, Any] = {}
+
+    async def spy_headless(
+        ctx: Any,
+        task: Any,
+        *,
+        model: Any = None,
+        session_id: Any = None,
+        json_mode: Any = False,
+    ) -> int:
+        seen["providers"] = set(ctx.llm.providers)
+        seen["adapters"] = {p["id"] for p in ctx.llm.list_providers()}
+        return 0
+
+    monkeypatch.setattr("magimoire.cli._run_headless", spy_headless)
+    await main_async(["headless", "--script", str(script), "hi"])
+    err = capsys.readouterr().err
+    assert "no LLM provider configured" in err
+    # Silent legacy mock provider registration removed.
+    assert "mock" not in seen["providers"]
+    # The script adapter is still registered for the script's provider.
+    assert seen["adapters"] == {"mock"}
+
+
+@pytest.mark.asyncio
+async def test_explicit_mock_opt_in_registers_mock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    """--mock / MAGITECH_MOCK explicitly opts into the offline mock provider."""
+    seen: dict[str, Any] = {}
+
+    async def spy_repl(ctx: Any, model: Any = None) -> None:
+        seen["providers"] = set(ctx.llm.providers)
+
+    monkeypatch.setattr("magimoire.cli.run_repl", spy_repl)
+    monkeypatch.delenv("MAGITECH_MOCK", raising=False)
+
+    await main_async(["--storage", str(tmp_path), "--mock"])
+    err = capsys.readouterr().err
+    assert "forced via --mock/MAGITECH_MOCK" in err
+    assert seen["providers"] == {"mock"}
+
+    seen.clear()
+    monkeypatch.setenv("MAGITECH_MOCK", "1")
+    await main_async(["--storage", str(tmp_path)])
+    err = capsys.readouterr().err
+    assert "forced via --mock/MAGITECH_MOCK" in err
+    assert seen["providers"] == {"mock"}
+
+    # Strict parsing: "0" is not an affirmative value -> falls through to the
+    # normal no-provider notice path; mock is still registered but no forced
+    # notice is printed.
+    seen.clear()
+    monkeypatch.setenv("MAGITECH_MOCK", "0")
+    await main_async(["--storage", str(tmp_path)])
+    err = capsys.readouterr().err
+    assert "forced via --mock/MAGITECH_MOCK" not in err
+    assert "no LLM provider configured" in err
+    assert seen["providers"] == {"mock"}
+
+    seen.clear()
+    monkeypatch.setenv("MAGITECH_MOCK", "true")
+    await main_async(["--storage", str(tmp_path)])
+    err = capsys.readouterr().err
+    assert "forced via --mock/MAGITECH_MOCK" in err
+    assert seen["providers"] == {"mock"}
+
+
+@pytest.mark.asyncio
+async def test_lane_key_with_explicit_mock_wins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    """--mock wins even when a LANE key is present and auto-mounted."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+    seen: dict[str, Any] = {}
+
+    async def spy_repl(ctx: Any, model: Any = None) -> None:
+        seen["providers"] = set(ctx.llm.providers)
+        seen["adapters"] = {p["id"] for p in ctx.llm.list_providers()}
+
+    monkeypatch.setattr("magimoire.cli.run_repl", spy_repl)
+    await main_async(["--storage", str(tmp_path), "--mock"])
+    err = capsys.readouterr().err
+    assert "forced via --mock/MAGITECH_MOCK" in err
+    # Mock is the registered legacy answering provider; the LANE route does
+    # not win answers when --mock is explicit.
+    assert seen["providers"] == {"mock"}
+
+
+@pytest.mark.asyncio
+async def test_script_non_lane_key_emits_declare_notice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    """--script with a non-LANE key set emits the key-specific declare notice.
+
+    The script path also runs _emit_provider_key_notices, so a non-LANE key
+    (deepseek) without a declared route yields the actionable notice instead
+    of only the generic notice.
+    """
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test-deepseek")
+    script = tmp_path / "script.json"
+    script.write_text(
+        '{"provider": "mock", "model": "mock", "turns": [[{"type": "text", "text": "hi"}]]}\n',
+        encoding="utf-8",
+    )
+    seen: dict[str, Any] = {}
+
+    async def spy_headless(
+        ctx: Any,
+        task: Any,
+        *,
+        model: Any = None,
+        session_id: Any = None,
+        json_mode: Any = False,
+    ) -> int:
+        seen["providers"] = set(ctx.llm.providers)
+        seen["adapters"] = {p["id"] for p in ctx.llm.list_providers()}
+        return 0
+
+    monkeypatch.setattr("magimoire.cli._run_headless", spy_headless)
+    await main_async(["headless", "--script", str(script), "hi"])
+    err = capsys.readouterr().err
+    assert "deepseek" in err
+    assert "declare its models/api/baseURL" in err
+    # Silent legacy mock provider registration removed.
+    assert "mock" not in seen["providers"]
+    # The script adapter is still registered for the script's provider.
+    assert seen["adapters"] == {"mock"}
+
+
+@pytest.mark.asyncio
+async def test_script_mode_with_mock_registers_mock_and_notice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    """--script --mock registers the mock provider and prints the forced notice.
+
+    Covers the script-mode explicit-mock branch (no silent mock, loud notice).
+    """
+    script = tmp_path / "script.json"
+    script.write_text(
+        '{"provider": "mock", "model": "mock", "turns": [[{"type": "text", "text": "hi"}]]}\n',
+        encoding="utf-8",
+    )
+    seen: dict[str, Any] = {}
+
+    async def spy_headless(
+        ctx: Any,
+        task: Any,
+        *,
+        model: Any = None,
+        session_id: Any = None,
+        json_mode: Any = False,
+    ) -> int:
+        seen["providers"] = set(ctx.llm.providers)
+        seen["adapters"] = {p["id"] for p in ctx.llm.list_providers()}
+        return 0
+
+    monkeypatch.setattr("magimoire.cli._run_headless", spy_headless)
+    await main_async(["--mock", "headless", "--script", str(script), "hi"])
+    err = capsys.readouterr().err
+    assert "forced via --mock/MAGITECH_MOCK" in err
+    assert seen["providers"] == {"mock"}
+    assert seen["adapters"] == {"mock"}
