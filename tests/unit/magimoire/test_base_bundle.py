@@ -16,6 +16,7 @@ from magimoire.agent.registry import AgentRegistry
 from magimoire.approval.service import ApprovalService
 from magimoire.components.layers import LayerResolutionService
 from magimoire.components.service import ComponentService
+from magimoire.credentials.engine import ResolvedCredential
 from magimoire.fs.local import LocalFileSystem
 from magimoire.jobs.local import LocalJobRegistry
 from magimoire.llm.service import LLMService
@@ -125,6 +126,11 @@ EXPECTED_ROWS = [
     {
         "id": "credentials",
         "name": "magimoire.credentials.engine:CredentialService",
+        "config": {"persist": True},
+    },
+    {
+        "id": "tool-session-query",
+        "name": "magimoire.session_query.tools:apply",
         "config": {},
     },
     {
@@ -1079,3 +1085,41 @@ async def test_default_agent_model_unset_by_default(tmp_path: Path) -> None:
     # The kilo string must not be declared as the default anywhere in base.
     assert ctx.agentDefaultModel._provider == ""
     assert ctx.agentDefaultModel._model == ""
+
+
+@pytest.mark.asyncio
+async def test_session_query_mounted_in_default_profile(
+    tmp_path: Path,
+) -> None:
+    """Default boot mounts session_query tool and ctx.sessionQuery service."""
+    ctx = create_harness(storage_dir=tmp_path)
+    await ctx.flush()
+    assert ctx.get("sessionQuery", None, strict=False) is not None
+    tool_names = {d["name"] for d in ctx.tools.definitions()}
+    assert "session_query" in tool_names
+
+
+@pytest.mark.asyncio
+async def test_credentials_persist_across_default_boot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Default harness persists credentials to profile home (0600) across restarts."""
+    monkeypatch.setenv("MAGIMOIRE_HOME", str(tmp_path / "home"))
+    ctx1 = create_harness()
+    await ctx1.flush()
+    creds1 = ctx1.get("credentials", None, strict=False)
+    assert creds1 is not None
+    ref = creds1.credential_ref("TEST_KEY")
+    creds1.set(ref, "secret-value")
+    store = Path(str(tmp_path / "home")) / "credentials.yaml"
+    assert store.is_file()
+    assert (store.stat().st_mode & 0o777) == 0o600
+
+    # New harness with same home sees the stored credential.
+    ctx2 = create_harness()
+    await ctx2.flush()
+    creds2 = ctx2.get("credentials", None, strict=False)
+    assert creds2 is not None
+    assert creds2.resolve(ref) == ResolvedCredential(
+        value="secret-value", source="stored"
+    )

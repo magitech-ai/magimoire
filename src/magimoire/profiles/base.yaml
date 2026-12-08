@@ -50,6 +50,10 @@
   config: {}
 - id: credentials
   name: magimoire.credentials.engine:CredentialService
+  config:
+    persist: true
+- id: tool-session-query
+  name: magimoire.session_query.tools:apply
   config: {}
 - id: llm-conduit
   name: magimoire.llm.conduit.component:apply

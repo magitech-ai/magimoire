@@ -206,6 +206,7 @@ async def test_phase3_scripted_transcript_replay_and_resume(tmp_path: Path) -> N
         "pwsh",
         "read_file",
         "send_message",
+        "session_query",
         "subagent",
         "subagent_fork",
         "todo_write",
