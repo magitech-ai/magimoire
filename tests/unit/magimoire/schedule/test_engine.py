@@ -33,6 +33,23 @@ def test_service_duplicate_raises() -> None:
         pass
 
 
+def test_schedule_explicit_storage_dir_branch(tmp_path: Any) -> None:
+    """Explicit storage_dir config resolves schedules.json at that path."""
+    from animas import Context
+
+    ctx = Context()
+    store_dir = tmp_path / "sched_dir"
+    svc = ScheduleService(ctx, {"storage_dir": str(store_dir)})
+    svc.schedule_create(
+        {
+            "name": "explicit-dir-task",
+            "instruction": "ping",
+            "timing": {"kind": "after", "after_seconds": 1},
+        }
+    )
+    assert (store_dir / "schedules.json").is_file()
+
+
 def test_schedule_create() -> None:
     """schedule_create() creates a task."""
     from animas import Context
@@ -294,8 +311,7 @@ async def test_schedule_persistence_timing_and_execution_loop(tmp_path: Any) -> 
     from magimoire.llm.service import MockLlmAdapter, MockLLMProvider
     from magimoire.schedule.engine import _compute_next_run, _next_cron
 
-    ctx = create_harness(storage_dir=tmp_path / "sess")
-    await ctx.flush()
+    ctx = Context()
     store = tmp_path / "schedules.json"
     svc = ScheduleService(
         ctx,
@@ -568,7 +584,7 @@ async def test_schedule_persistence_timing_and_execution_loop(tmp_path: Any) -> 
     # Sync dispose in _deliver_task is also supported
     sync_ctx = create_harness(storage_dir=tmp_path / "sync_sched")
     await sync_ctx.flush()
-    sync_sched = ScheduleService(sync_ctx)
+    sync_sched = sync_ctx.schedule
     sync_sched.schedule_create(
         {
             "name": "sync-task",
@@ -595,10 +611,7 @@ async def test_schedule_persistence_timing_and_execution_loop(tmp_path: Any) -> 
     await ctx_agent.flush()
     ctx_agent.llm.register_provider("mock", MockLLMProvider())
     ctx_agent.llm.register_adapter(["mock"], MockLlmAdapter())
-    sched_agent = ScheduleService(
-        ctx_agent,
-        {"storage_dir": str(tmp_path / "agent_dir")},
-    )
+    sched_agent = ctx_agent.schedule
     sched_agent.schedule_create(
         {
             "name": "agent-due",
@@ -626,3 +639,116 @@ async def test_schedule_persistence_timing_and_execution_loop(tmp_path: Any) -> 
         }
     )
     assert (await no_agents.run_now("na"))["status"] == "error"
+
+
+@pytest.mark.asyncio
+async def test_schedule_live_in_default_profile(tmp_path: Any) -> None:
+    """Default-profile boot provides a live schedule service (ctx.schedule)."""
+    from magimoire import create_harness
+
+    ctx = create_harness(storage_dir=tmp_path)
+    await ctx.flush()
+    svc = ctx.get("schedule", None, strict=False)
+    assert svc is not None
+    assert isinstance(svc, ScheduleService)
+
+
+@pytest.mark.asyncio
+async def test_schedule_due_task_executes_via_background_loop(
+    tmp_path: Any,
+) -> None:
+    """A due task executes via the background init loop without manual run."""
+    import asyncio
+    from datetime import UTC, datetime
+
+    from magimoire import create_harness
+
+    ctx = create_harness(storage_dir=tmp_path)
+    await ctx.flush()
+    svc: ScheduleService = ctx.schedule  # type: ignore[attr-defined]
+
+    delivered: list[str] = []
+
+    async def _exec(task: Any, sid: str) -> None:
+        delivered.append(task["id"])
+
+    svc.set_executor(_exec)
+    svc.schedule_create(
+        {
+            "name": "auto-task",
+            "instruction": "ping",
+            "timing": {"kind": "after", "after_seconds": 1},
+        }
+    )
+    # Force the task to be due immediately so the background loop (auto-started
+    # at mount via animas init() on class components) picks it up. The loop was
+    # started with the default 1s poll interval, so wait past it.
+    svc._next_runs["auto-task"] = datetime(2020, 1, 1, tzinfo=UTC).isoformat()
+    await asyncio.sleep(1.2)
+    svc.stop()
+    assert "auto-task" in delivered
+
+
+@pytest.mark.asyncio
+async def test_schedule_persists_across_harness_restart(tmp_path: Any) -> None:
+    """Tasks created on one harness instance are visible on a new one."""
+    from magimoire import create_harness
+
+    ctx1 = create_harness(storage_dir=tmp_path)
+    await ctx1.flush()
+    svc1 = ctx1.schedule  # type: ignore[attr-defined]
+    svc1.schedule_create(
+        {
+            "name": "persist-task",
+            "instruction": "ping",
+            "timing": {"kind": "after", "after_seconds": 1},
+        }
+    )
+
+    ctx2 = create_harness(storage_dir=tmp_path)
+    await ctx2.flush()
+    svc2 = ctx2.schedule  # type: ignore[attr-defined]
+    assert svc2.schedule_view("persist-task") is not None
+    assert svc2.schedule_view("persist-task")["status"] == "active"
+
+
+def test_sdk_template_schedule_exactly_once() -> None:
+    """SDK template over base mounts schedule exactly once (no duplicate id)."""
+    from magimoire.profiles.launcher import TEMPLATES, compose_rows
+
+    sdk = TEMPLATES / "sdk" / "animas.patch.yaml"
+    rows = compose_rows(sdk)
+    schedule_rows = [
+        row for row in rows if isinstance(row, dict) and row.get("id") == "schedule"
+    ]
+    assert len(schedule_rows) == 1
+    by_id = {
+        row["id"]: row
+        for row in rows
+        if isinstance(row, dict) and isinstance(row.get("id"), str)
+    }
+    assert by_id["schedule"]["name"] == "magimoire.schedule.engine:ScheduleService"
+
+
+def test_web_template_schedule_exactly_once() -> None:
+    """Web template over base mounts schedule exactly once (no duplicate id)."""
+    from magimoire.profiles.launcher import TEMPLATES, compose_rows
+
+    web = TEMPLATES / "web" / "animas.patch.yaml"
+    rows = compose_rows(web)
+    schedule_rows = [
+        row for row in rows if isinstance(row, dict) and row.get("id") == "schedule"
+    ]
+    assert len(schedule_rows) == 1
+
+
+@pytest.mark.asyncio
+async def test_sdk_profile_boot_has_schedule(tmp_path: Any) -> None:
+    """SDK profile boots with schedule mounted from the base bundle."""
+    from magimoire import create_harness
+    from magimoire.profiles.launcher import TEMPLATES
+
+    sdk = TEMPLATES / "sdk" / "animas.patch.yaml"
+    app = create_harness(storage_dir=tmp_path / "app", profile=sdk)
+    await app.flush()
+    assert app.get("schedule", None, strict=False) is not None
