@@ -169,6 +169,53 @@ async def _auto_mount_configured_lanes(ctx: Context) -> None:
         )
 
 
+def _emit_provider_key_notices(ctx: Context) -> None:
+    """Print loud notices for providers whose API key is set but undeclared.
+
+    A non-LANE provider (any PROVIDER_DATA provider outside the built-in
+    LANES) is only usable once its models/api/baseURL are declared in a
+    profile or Settings. When such a provider's API key env var is present
+    but no route has been declared for it, an automatic mock fallback would
+    silently answer with the mock instead of the intended provider. Emit a
+    loud, explicit notice naming the missing configuration step so the user
+    is never surprised by mock answers.
+    """
+    from magimoire.llm.conduit.provider_data import LANES, PROVIDER_DATA
+
+    creds = ctx.get("credentials", None, strict=False)
+    registered = {str(item["id"]) for item in ctx.llm.list_providers()}
+    for provider, data in PROVIDER_DATA.items():
+        if provider in LANES:
+            # LANEs are auto-mounted when their key env var is present.
+            continue
+        env_names = data.get("env", [])
+        key_present = any(
+            (creds is not None and creds.resolve(env) is not None)
+            or bool(os.environ.get(env, "").strip())
+            for env in env_names
+        )
+        if key_present and provider not in registered:
+            print(
+                f"magi: provider '{provider}' has an API key configured but no "
+                f"route declared; declare its models/api/baseURL in your profile "
+                f"or Settings before it can answer.",
+                file=sys.stderr,
+            )
+
+
+_TRUE_STRINGS: frozenset[str] = frozenset({"1", "true", "yes", "on"})
+
+
+def _env_mock_forced() -> bool:
+    """Return True only when MAGITECH_MOCK is an explicit affirmative value.
+
+    Case-insensitive stripped value in {"1","true","yes","on"} -> True;
+    everything else (including "0", "false", "", unset) -> False.
+    """
+    raw = os.environ.get("MAGITECH_MOCK", "").strip().lower()
+    return raw in _TRUE_STRINGS
+
+
 async def _wait_stdio_server(server: Any) -> None:
     """Wait for an active stdio JSON-RPC server (SDK or ACP) until disconnect."""
     transport = getattr(server, "transport", None)
@@ -706,6 +753,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Model slug to use (e.g. 'openrouter/anthropic/claude-3.5-sonnet')",
     )
     parser.add_argument(
+        "--mock",
+        action="store_true",
+        default=False,
+        help="Force the offline mock LLM provider (for tests/demos).",
+    )
+    parser.add_argument(
         "--patch",
         action="append",
         default=[],
@@ -880,25 +933,49 @@ async def main_async(argv: list[str] | None = None) -> int:
             print(f"magi: invalid script: {exc}", file=sys.stderr)
             return 1
         # Title generation uses the legacy llm.call path, so keep a provider.
-        if not ctx.llm.providers:
+        explicit_mock = args.mock or _env_mock_forced()
+        _emit_provider_key_notices(ctx)
+        if explicit_mock:
+            # Explicit mock opt-in wins even if a provider is already mounted.
             from magimoire.llm.service import MockLLMProvider
 
             ctx.llm.register_provider("mock", MockLLMProvider())
+            print(
+                "magi: offline mock provider forced via --mock/MAGITECH_MOCK",
+                file=sys.stderr,
+            )
+        elif not ctx.llm.providers and not ctx.llm.list_providers():
+            print(
+                "magi: no LLM provider configured; using offline mock provider",
+                file=sys.stderr,
+            )
         ctx.llm.register_adapter(
             [script_spec.provider], ScriptedLlmAdapter(script_spec)
         )
     else:
         if not ctx.llm.list_providers():
             await _auto_mount_configured_lanes(ctx)
-        if not ctx.llm.providers and not ctx.llm.list_providers():
+        explicit_mock = args.mock or _env_mock_forced()
+        if explicit_mock:
+            # Explicit mock opt-in wins even after LANE auto-mount.
             from magimoire.llm.service import MockLlmAdapter, MockLLMProvider
 
             ctx.llm.register_provider("mock", MockLLMProvider())
             ctx.llm.register_adapter(["mock"], MockLlmAdapter())
             print(
+                "magi: offline mock provider forced via --mock/MAGITECH_MOCK",
+                file=sys.stderr,
+            )
+        elif not ctx.llm.providers and not ctx.llm.list_providers():
+            _emit_provider_key_notices(ctx)
+            print(
                 "magi: no LLM provider configured; using offline mock provider",
                 file=sys.stderr,
             )
+            from magimoire.llm.service import MockLlmAdapter, MockLLMProvider
+
+            ctx.llm.register_provider("mock", MockLLMProvider())
+            ctx.llm.register_adapter(["mock"], MockLlmAdapter())
 
     if cmd == "headless":
         effective_model = args.model
