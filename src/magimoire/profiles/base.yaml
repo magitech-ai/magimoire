@@ -219,9 +219,7 @@
   config: {}
 - id: agent-default-model
   name: magimoire.agent.default_model:AgentDefaultModel
-  config:
-    provider: kilo
-    model: kilo-auto/free
+  config: {}
 - id: user-questions
   name: magimoire.context.user_questions:UserQuestionService
   config: {}

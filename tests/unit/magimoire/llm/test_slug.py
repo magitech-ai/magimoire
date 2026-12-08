@@ -2,7 +2,11 @@
 
 import pytest
 
-from magimoire.llm.slug import parse_model_slug
+from magimoire.llm.slug import (
+    parse_model_slug,
+    resolve_default_route_sync,
+    resolve_route_async,
+)
 
 
 def test_parse_model_slug_with_provider_prefix() -> None:
@@ -105,3 +109,48 @@ async def test_route_resolution_helpers() -> None:
     assert await resolve_route_async(
         _MockCtx(["openai"], {"openai": [{"id": "m1"}]}), None
     ) == ("openai", "m1")
+
+
+async def test_default_resolution_no_longer_selects_kilo() -> None:
+    """Without a configured default, resolution never falls back to kilo.
+
+    Kilo is no longer the base-profile default. With providers registered,
+    resolution picks the first configured (non-mock) provider; with none
+    registered it falls back to mock (which carries its own notice), never
+    the dead ``kilo`` default.
+    """
+    from types import SimpleNamespace
+
+    class _MockCtx:
+        def __init__(
+            self,
+            providers: list[str],
+            default: tuple[str, str] | None = None,
+        ) -> None:
+            self._default = default
+
+            class _Llm:
+                def list_providers(_s) -> list[dict[str, str]]:
+                    return [{"id": p, "name": p} for p in providers]
+
+            self.llm = _Llm()
+
+        def get(self, name: str, default_val: object = None, **_kw: object) -> object:
+            if name == "agentDefaultModel" and self._default is not None:
+                p, m = self._default
+                return SimpleNamespace(get=lambda: {"provider": p, "model": m})
+            return default_val
+
+    # Real provider registered, no default -> first provider, not kilo.
+    assert resolve_default_route_sync(_MockCtx(["openai", "anthropic"]), None) == (
+        "openai",
+        "",
+    )
+    # No providers registered, no default -> mock (not kilo).
+    assert resolve_default_route_sync(_MockCtx([]), None) == ("mock", "mock")
+    assert await resolve_route_async(_MockCtx([]), None) == ("mock", "mock")
+    # A kilo default is still honored when kilo is explicitly registered as a
+    # provider (kilo remains selectable by users who choose it).
+    assert resolve_default_route_sync(
+        _MockCtx(["openai", "kilo"], default=("kilo", "kilo-auto/free")), None
+    ) == ("kilo", "kilo-auto/free")

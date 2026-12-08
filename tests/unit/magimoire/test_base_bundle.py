@@ -379,7 +379,7 @@ EXPECTED_ROWS = [
     {
         "id": "agent-default-model",
         "name": "magimoire.agent.default_model:AgentDefaultModel",
-        "config": {"provider": "kilo", "model": "kilo-auto/free"},
+        "config": {},
     },
     {
         "id": "user-questions",
@@ -1068,3 +1068,14 @@ def test_attachments_root_under_storage_dir(tmp_path: Path) -> None:
     ctx = create_harness(storage_dir=tmp_path)
     store = ctx.get("attachments", None, strict=False)
     assert store.root == (tmp_path / "attachments").resolve()
+
+
+@pytest.mark.asyncio
+async def test_default_agent_model_unset_by_default(tmp_path: Path) -> None:
+    """Default boot has no kilo default: agentDefaultModel.get() is None."""
+    ctx = create_harness(storage_dir=tmp_path)
+    await ctx.flush()
+    assert ctx.agentDefaultModel.get() is None
+    # The kilo string must not be declared as the default anywhere in base.
+    assert ctx.agentDefaultModel._provider == ""
+    assert ctx.agentDefaultModel._model == ""

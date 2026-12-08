@@ -1,4 +1,3 @@
 - id: acp-server
   name: magimoire.acp.server:apply
-  config:
-    model: kilo/kilo-auto/free
+  config: {}

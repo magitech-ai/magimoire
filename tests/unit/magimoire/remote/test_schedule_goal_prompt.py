@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 from magimoire import create_harness
+from magimoire.llm.service import MockLlmAdapter, MockLLMProvider
 from magimoire.remote.controllers import RemoteControllers
 from magimoire.session.events import EventType
 
@@ -315,7 +316,13 @@ async def test_session_prompt_carries_effort(
 
 @pytest.mark.asyncio
 async def test_session_prompt_admits_image_attachments(ctx: Any) -> None:
-    """Uploaded images are saved to the store and referenced durably."""
+    """Uploaded images are saved to the store and referenced durably.
+
+    A provider must be explicitly configured; the dead kilo default no longer
+    applies, so the test registers the mock provider and selects it.
+    """
+    ctx.llm.register_provider("mock", MockLLMProvider())
+    ctx.llm.register_adapter(["mock"], MockLlmAdapter())
     controllers = await _controllers(ctx)
     data = base64.b64encode(PNG_BYTES).decode()
     small = base64.b64encode(b"\x89PNG\r\n\x1a\n\x00\x00").decode()
@@ -324,6 +331,8 @@ async def test_session_prompt_admits_image_attachments(ctx: Any) -> None:
         {
             "sessionId": "s-img",
             "text": "what is in this image?",
+            "provider": "mock",
+            "model": "mock",
             "images": [
                 {"data": data, "mediaType": "image/png", "name": "shot.png"},
                 {"data": small, "mediaType": "image/png"},
