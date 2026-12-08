@@ -15,6 +15,7 @@ import re
 import sys
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
+from pathlib import Path
 from typing import Any, cast
 
 from magimoire.agent.cancellation import AbortSignal
@@ -244,6 +245,33 @@ def _require_string(params: Mapping[str, Any], key: str) -> str:
     return value
 
 
+_DIFF_FILE_RE = re.compile(r"^diff --git ")
+
+_DIFF_BINARY_PREFIX = "Binary files "
+_DIFF_NEW_FILE_PREFIX = "diff --git /dev/null b/"
+
+
+def _parse_diff_sections(text: str) -> list[list[str]]:
+    """Split newline-terminated ``git diff`` text into per-file sections.
+
+    Returns a list of line-lists, one per ``diff --git`` section, in the same
+    order git emits them. Paths are deliberately not parsed from headers (they
+    may be C-style quoted); callers match sections to numstat entries by order.
+    """
+    sections: list[list[str]] = []
+    current: list[str] | None = None
+    for line in text.split("\n"):
+        if line.startswith("diff --git "):
+            if current is not None:
+                sections.append(current)
+            current = [line]
+        elif current is not None:
+            current.append(line)
+    if current is not None:
+        sections.append(current)
+    return sections
+
+
 class RemoteControllers:
     """Typed host API over sessions, workspace, jobs, settings and terminals."""
 
@@ -275,6 +303,7 @@ class RemoteControllers:
             "workspace/changes": self.workspace_changes,
             "workspace/changes/close": self.workspace_changes_close,
             "workspace/changes/events": self.workspace_changes_events,
+            "workspace/diff": self.workspace_diff,
             "job/list": self.job_list,
             "job/get": self.job_get,
             "job/read": self.job_read,
@@ -979,6 +1008,293 @@ class RemoteControllers:
             raise ValueError("path must be a non-empty string")
         entries = await self.ctx.fs.list_dir(await self.ctx.fs.resolve(path))
         return {"path": path, "entries": list(entries)}
+
+    async def workspace_diff(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Return a real git diff (working tree vs HEAD) for the session workspace.
+
+        Source of truth is the working tree compared against HEAD in the
+        session workspace root. Untracked files are reported as full-file
+        additions; binary files are marked without dumping bytes. Output is
+        bounded by maxFiles/maxBytes with truncation flagged.
+        """
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        path_value = params.get("path")
+        if path_value is not None and (
+            not isinstance(path_value, str) or not path_value
+        ):
+            raise ValueError("path must be a non-empty string")
+        max_files = params.get("maxFiles", 50)
+        if (
+            isinstance(max_files, bool)
+            or not isinstance(max_files, int)
+            or not 1 <= max_files <= 200
+        ):
+            raise ValueError("maxFiles must be between 1 and 200")
+        max_bytes = params.get("maxBytes", 65536)
+        if (
+            isinstance(max_bytes, bool)
+            or not isinstance(max_bytes, int)
+            or not 1 <= max_bytes <= DEFAULT_WORKSPACE_MAX_BYTES
+        ):
+            raise ValueError("maxBytes must be a positive bounded integer")
+
+        session = self.ctx.sessions.read(session_id)
+        if session is None:
+            raise ValueError(f"session not found: {session_id}")
+        header = getattr(session, "header", {})
+        cwd = header.get("cwd") if isinstance(header, dict) else None
+        root = await self.ctx.fs.resolve(str(cwd or "."))
+        target = await self.ctx.fs.resolve(path_value or str(cwd or "."))
+        if not self.ctx.fs.contains(root, target):
+            raise ValueError("path lies outside the session workspace")
+        root_abs = str(self.ctx.fs.process_path(root))
+        target_abs = str(self.ctx.fs.process_path(target))
+
+        # Git pathspec relative to the repo root.
+        if target_abs == root_abs:
+            pathspec = ""
+        else:
+            pathspec = os.path.relpath(target_abs, root_abs).replace(os.sep, "/")
+
+        changes: list[dict[str, Any]] = []
+        truncated = False
+        reason: str | None = None
+
+        # Probe: is git available and is this a git repo?
+        probe_stdout, _probe_stderr, _probe_rc, probe_reason = await self._run_git(
+            root_abs, "rev-parse", "--is-inside-work-tree", timeout=10
+        )
+        if probe_reason is not None:
+            reason = probe_reason
+        elif probe_stdout.decode("utf-8", errors="replace").strip() != "true":
+            reason = "not a git repository"
+        else:
+            changes, truncated, diff_reason = await self._collect_diff(
+                root_abs, pathspec, max_files, max_bytes
+            )
+            if diff_reason is not None:
+                reason = diff_reason
+
+        return {
+            "sessionId": session_id,
+            "root": root_abs,
+            "reason": reason,
+            "truncated": truncated,
+            "changes": changes,
+        }
+
+    async def _run_git(
+        self, root_abs: str, *args: str, timeout: int = 30
+    ) -> tuple[bytes, bytes, int, str | None]:
+        """Run one git command in *root_abs*.
+
+        Returns ``(stdout, stderr, returncode, error_reason)``. On any
+        failure (spawn error, timeout, or non-zero exit) ``error_reason``
+        is non-empty and includes the error detail / stderr snippet.
+        """
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                "git",
+                "-C",
+                root_abs,
+                *args,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        except (OSError, TimeoutError) as exc:
+            return b"", str(exc).encode(), -1, f"git {' '.join(args)} failed: {exc}"
+        if proc.returncode != 0:
+            snippet = stderr.decode("utf-8", errors="replace").strip()[:200]
+            rc = proc.returncode if proc.returncode is not None else -1
+            return (
+                stdout,
+                stderr,
+                rc,
+                f"git failed (exit {rc}): {snippet}",
+            )
+        rc = proc.returncode if proc.returncode is not None else -1
+        return stdout, stderr, rc, None
+
+    async def _collect_diff(
+        self, root_abs: str, pathspec: str, max_files: int, max_bytes: int
+    ) -> tuple[list[dict[str, Any]], bool, str | None]:
+        """Collect per-file git diff entries, bounded by max_files/max_bytes.
+
+        Returns ``(changes, truncated, reason)``. On any git failure
+        ``reason`` is non-empty and ``changes`` is empty.
+
+        Paths come from ``git diff --numstat -z`` (verbatim, NUL-terminated).
+        Diff sections come from ``git diff --no-color`` (newline-terminated)
+        and are matched to numstat entries by output order — git emits both in
+        the same sorted order, so this avoids parsing C-style quoted paths
+        from diff headers.
+        """
+        changes: list[dict[str, Any]] = []
+        truncated = False
+        reason: str | None = None
+
+        # Line counts per file via numstat -z (also flags binary files).
+        numstat_args = ["diff", "--numstat", "-z", "HEAD"]
+        if pathspec:
+            numstat_args.extend(["--", pathspec])
+        ns_stdout, _ns_stderr, _ns_rc, ns_reason = await self._run_git(
+            root_abs, *numstat_args, timeout=30
+        )
+        head_reason: str | None = None
+        if ns_reason is not None:
+            # Unborn repo (no HEAD commit): no tracked changes, but
+            # untracked files may still be reported via ls-files below.
+            ns_stderr_text = _ns_stderr.decode("utf-8", errors="replace")
+            if "HEAD" in ns_stderr_text or "unknown revision" in ns_stderr_text:
+                head_reason = ns_reason
+                ns_reason = None
+            else:
+                return [], False, ns_reason
+
+        counts: dict[str, tuple[int, int, bool]] = {}
+        numstat_paths: list[str] = []
+        for record in ns_stdout.decode("utf-8", errors="replace").split("\0"):
+            if not record:
+                continue
+            parts = record.split("\t")
+            if len(parts) < 3:
+                continue
+            added_raw, removed_raw, path = parts[0], parts[1], parts[2]
+            is_binary = added_raw == "-" and removed_raw == "-"
+            added = 0 if is_binary else int(added_raw)
+            removed = 0 if is_binary else int(removed_raw)
+            counts[path] = (added, removed, is_binary)
+            numstat_paths.append(path)
+
+        # Unified diff text, split into per-file sections (newline-terminated).
+        diff_args = ["diff", "--no-color", "HEAD"]
+        if pathspec:
+            diff_args.extend(["--", pathspec])
+        diff_stdout, _diff_stderr, _diff_rc, diff_reason = await self._run_git(
+            root_abs, *diff_args, timeout=30
+        )
+        if diff_reason is not None:
+            diff_stderr_text = _diff_stderr.decode("utf-8", errors="replace")
+            if "HEAD" in diff_stderr_text or "unknown revision" in diff_stderr_text:
+                if head_reason is None:
+                    head_reason = diff_reason
+                diff_reason = None
+                sections: list[list[str]] = []
+            else:
+                return [], False, diff_reason
+        else:
+            sections = _parse_diff_sections(
+                diff_stdout.decode("utf-8", errors="replace")
+            )
+
+        # Capture the first HEAD-related error as the result reason.
+        reason = head_reason
+
+        seen_paths: set[str] = set()
+        total_bytes = 0
+
+        for i, section_lines in enumerate(sections):
+            # Match section to numstat path by output order.
+            path = numstat_paths[i] if i < len(numstat_paths) else f"__unmatched__{i}"
+            seen_paths.add(path)
+            if len(changes) >= max_files:
+                truncated = True
+                break
+            added, removed, is_binary = counts.get(path, (0, 0, False))
+            section_text = "\n".join(section_lines)
+            section_bytes = len(section_text.encode("utf-8"))
+            if total_bytes + section_bytes > max_bytes and changes:
+                truncated = True
+                break
+            changes.append(
+                {
+                    "path": path,
+                    "added": added,
+                    "removed": removed,
+                    "diff": "" if is_binary else section_text,
+                    "binary": is_binary,
+                    "untracked": False,
+                }
+            )
+            total_bytes += section_bytes
+
+        # Untracked files: report as full-file additions (NUL-terminated).
+        ls_args = ["ls-files", "-z", "--others", "--exclude-standard"]
+        if pathspec:
+            ls_args.extend(["--", pathspec])
+        ls_stdout, _ls_stderr, _ls_rc, ls_reason = await self._run_git(
+            root_abs, *ls_args, timeout=30
+        )
+        if ls_reason is not None:
+            return [], False, ls_reason
+
+        untracked = [
+            p for p in ls_stdout.decode("utf-8", errors="replace").split("\0") if p
+        ]
+
+        for path in untracked:
+            if len(changes) >= max_files:
+                truncated = True
+                break
+            if path in seen_paths:
+                continue
+            full = os.path.join(root_abs, path)
+            # Size guard before reading: never load a whole oversized file.
+            try:
+                file_size = os.path.getsize(full)
+            except OSError:
+                continue
+            remaining = max_bytes - total_bytes
+            if remaining <= 0:
+                truncated = True
+                break
+            if file_size > remaining:
+                truncated = True
+                break
+            try:
+                data = await asyncio.to_thread(Path(full).read_bytes)
+            except OSError:
+                continue
+            # Detect binary via a null-byte sample.
+            if b"\0" in data[:8192]:
+                changes.append(
+                    {
+                        "path": path,
+                        "added": 0,
+                        "removed": 0,
+                        "diff": "",
+                        "binary": True,
+                        "untracked": True,
+                    }
+                )
+                total_bytes += 0
+                continue
+            content = data.decode("utf-8", errors="replace")
+            lines = content.split("\n")
+            if lines and lines[-1] == "":
+                lines.pop()
+            diff_lines = [_DIFF_NEW_FILE_PREFIX + path, "new file mode 100644"]
+            diff_lines.extend("+" + line for line in lines)
+            section_text = "\n".join(diff_lines)
+            section_bytes = len(section_text.encode("utf-8"))
+            if total_bytes + section_bytes > max_bytes and changes:
+                truncated = True
+                break
+            changes.append(
+                {
+                    "path": path,
+                    "added": len(lines),
+                    "removed": 0,
+                    "diff": section_text,
+                    "binary": False,
+                    "untracked": True,
+                }
+            )
+            total_bytes += section_bytes
+
+        return changes, truncated, reason
 
     # jobs
     def _jobs(self) -> Any:
