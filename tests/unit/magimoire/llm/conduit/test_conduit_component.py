@@ -20,24 +20,21 @@ def _ctx() -> Context:
 
 
 def test_directory_entries_cover_every_catalog_provider() -> None:
-    """Verifies the directory offers the whole provider catalog."""
+    """Verifies the directory offers all backed catalog lanes."""
     entries = directory_entries({})
-    assert len(entries) == 43
+    assert len(entries) == 8
     providers = {entry["provider"] for entry in entries}
-    assert "deepseek" in providers
     assert "openrouter" in providers
+    assert "openai" in providers
+    assert "opencode" in providers
+    assert "amazon-bedrock" not in providers
     by_provider = {entry["provider"]: entry for entry in entries}
-    assert by_provider["deepseek"]["defaultBaseURL"] == "https://api.deepseek.com"
-    assert by_provider["deepseek"]["nativeAuth"] == {
-        "env": ["DEEPSEEK_API_KEY"],
+    assert by_provider["openai"]["defaultBaseURL"] == "https://api.openai.com/v1"
+    assert by_provider["openai"]["nativeAuth"] == {
+        "env": ["OPENAI_API_KEY"],
         "oauth": False,
     }
     assert by_provider["openrouter"]["declared"] is False
-    assert by_provider["deepseek"]["declared"] is True
-    assert by_provider["azure"]["baseURLEnv"] == [
-        "AZURE_OPENAI_BASE_URL",
-        "AZURE_OPENAI_RESOURCE_NAME",
-    ]
 
 
 def test_directory_entries_include_configured_routes() -> None:
@@ -67,7 +64,7 @@ def test_component_mounts_dormant_without_configuration() -> None:
     ctx = _ctx()
     apply(ctx)
     assert ctx.llm.list_providers() == []
-    assert len(ctx.llm.list_configurable_providers()) == 43
+    assert len(ctx.llm.list_configurable_providers()) == 8
 
 
 def test_component_registers_configured_routes() -> None:
@@ -106,7 +103,7 @@ def test_component_withdraws_a_dormant_mount_when_unmounted() -> None:
     """Verifies a dormant mount releases its directory entries."""
     ctx = _ctx()
     dispose = apply(ctx)
-    assert len(ctx.llm.list_configurable_providers()) == 43
+    assert len(ctx.llm.list_configurable_providers()) == 8
     dispose()
     assert ctx.llm.list_configurable_providers() == []
 

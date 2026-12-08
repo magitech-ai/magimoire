@@ -70,8 +70,8 @@ async def test_catalog_and_select_are_host_backed(ctx: Any) -> None:
 
 @pytest.mark.asyncio
 async def test_select_is_idempotent_and_locked_after_first_turn(ctx: Any) -> None:
-    controllers = RemoteControllers(ctx)
-    agent = await _live_agent(controllers, "s-preset-2")
+    handle = await ctx.agents.create({"sessionId": "s-preset-2"})
+    agent = handle["agent"]
     service = ctx.get("agentPresets")
     await service.select(agent, "minimal")
     before = len(

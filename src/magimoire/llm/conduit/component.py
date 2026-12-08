@@ -1,4 +1,4 @@
-"""Animas component entry point for the pi-ai provider."""
+"""Animas component entry point for the llm-conduit provider."""
 
 from __future__ import annotations
 
@@ -32,23 +32,21 @@ def directory_entries(
     profiles: Mapping[str, ResolvedProfile],
     settings_ns: str = SETTINGS_NS,
 ) -> list[LlmConfigurableProvider]:
-    """Build configurable-provider directory entries for every known provider."""
+    """Build configurable-provider directory entries for backed lanes and configured routes."""
     entries: dict[str, LlmConfigurableProvider] = {}
-    for provider, data in PROVIDER_DATA.items():
+    for provider in LANES:
+        data = PROVIDER_DATA.get(provider, {})
         entry: LlmConfigurableProvider = {
             "provider": provider,
             "displayName": provider,
             "settingsNs": settings_ns,
             "settingsPath": ["providers", provider],
-            "declared": provider not in LANES,
+            "declared": False,
             "nativeAuth": {"env": list(data.get("env", [])), "oauth": False},
         }
         default_base_url = data.get("defaultBaseURL")
         if default_base_url:
             entry["defaultBaseURL"] = default_base_url
-        base_url_env = data.get("baseURLEnv")
-        if base_url_env:
-            entry["baseURLEnv"] = list(base_url_env)
         entries[provider] = entry
     for provider, profile in profiles.items():
         static = PROVIDER_DATA.get(provider, {})
@@ -114,7 +112,7 @@ def apply(
     providers: Mapping[str, Any] | None = None,
     **kwargs: Any,
 ) -> Disposer:
-    """Mount the pi-ai multi-provider adapter onto ctx.llm.
+    """Mount the llm-conduit multi-provider adapter onto ctx.llm.
 
     The mount is reactive: whenever this fiber's config is updated through
     Animas's rc.13 native lifecycle (``Fiber.update`` -> ``internal/update``
@@ -157,7 +155,7 @@ def apply(
 
     llm = ctx.get("llm", None, strict=False)
     if llm is None:
-        raise RuntimeError("pi-ai provider requires the llm service")
+        raise RuntimeError("llm-conduit provider requires the llm service")
 
     directory_handle = llm.register_configurable_providers(directory_entries(resolved))
     registration = None
@@ -265,7 +263,7 @@ def apply(
             refresh()
         except Exception:  # observer must not crash the emitter
             logger.exception(
-                "pi-ai: config update conflicts with existing provider route"
+                "llm-conduit: config update conflicts with existing provider route"
             )
 
     config_update_listener = ctx.on(

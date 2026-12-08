@@ -14,6 +14,8 @@ from __future__ import annotations
 import codecs
 import os
 from dataclasses import dataclass
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as _pkg_version
 from typing import Any, Protocol, cast
 from urllib.parse import urljoin, urlparse
 
@@ -26,15 +28,20 @@ from magimoire.llm.error import HarnessError
 # Vocabulary
 # ---------------------------------------------------------------------------
 
+
+def _default_user_agent() -> str:
+    try:
+        return f"magimoire/{_pkg_version('magimoire')}"
+    except PackageNotFoundError:  # pragma: no cover - editable fallback
+        return "magimoire"
+
+
 MAX_URL_LENGTH = 2048
 DEFAULT_MAX_RESPONSE_BYTES = 5_000_000
 DEFAULT_MAX_BODY_CHARS = 100_000
 DEFAULT_TIMEOUT_MS = 30_000
 DEFAULT_MAX_REDIRECTS = 5
-DEFAULT_USER_AGENT = "magimoire/0.0.1"
-DEEPSEEK_MODEL_ROUTES = frozenset({"deepseek-official", "deepseek-account"})
-DEEPSEEK_ROUTE_SEARCH_PROVIDER = "deepseek-official"
-OTHER_ROUTE_SEARCH_PROVIDER = "deepseek-search-api"
+DEFAULT_USER_AGENT = _default_user_agent()
 REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 
 
@@ -343,7 +350,6 @@ class WebService(Service):
         self,
         providers: dict[str, Any],
         configured: str | None,
-        preferred: str | None,
     ) -> Any:
         if configured is not None:
             provider = providers.get(configured)
@@ -359,9 +365,6 @@ class WebService(Service):
                 )
             return provider
         usable = [p for p in providers.values() if p.available()]
-        chosen = next((p for p in usable if p.id == preferred), None)
-        if chosen is not None:
-            return chosen
         if not usable:
             raise WebError(
                 "no usable web provider is registered", "WEB_PROVIDER_UNAVAILABLE"
@@ -376,16 +379,12 @@ class WebService(Service):
 
     def select_search_provider(self, llm_provider: str | None) -> Any:
         """Resolve the search provider for one model route."""
-        preferred = (
-            DEEPSEEK_ROUTE_SEARCH_PROVIDER
-            if llm_provider in DEEPSEEK_MODEL_ROUTES
-            else OTHER_ROUTE_SEARCH_PROVIDER
-        )
-        return self._select(self._search_providers, self.search_provider, preferred)
+        del llm_provider
+        return self._select(self._search_providers, self.search_provider)
 
     def select_fetch_provider(self) -> Any:
         """Resolve the fetch provider."""
-        return self._select(self._fetch_providers, self.fetch_provider, None)
+        return self._select(self._fetch_providers, self.fetch_provider)
 
     async def _ready(self, select: Any, llm_provider: str | None) -> bool:
         try:
@@ -453,15 +452,12 @@ def apply(ctx: Context, config: dict[str, Any] | None = None) -> WebService:
 apply.inject = []  # type: ignore[attr-defined]
 
 __all__ = [
-    "DEEPSEEK_MODEL_ROUTES",
-    "DEEPSEEK_ROUTE_SEARCH_PROVIDER",
     "DEFAULT_MAX_BODY_CHARS",
     "DEFAULT_MAX_REDIRECTS",
     "DEFAULT_MAX_RESPONSE_BYTES",
     "DEFAULT_TIMEOUT_MS",
     "DEFAULT_USER_AGENT",
     "MAX_URL_LENGTH",
-    "OTHER_ROUTE_SEARCH_PROVIDER",
     "HttpFetchLimits",
     "HttpFetchProvider",
     "WebError",

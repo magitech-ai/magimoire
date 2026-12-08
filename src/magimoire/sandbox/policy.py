@@ -17,7 +17,7 @@ from magimoire.sandbox.types import (
     SandboxInvalidRootError,
 )
 
-POLICY_CONTEXT = "Current DSH file policy: {mode}. {detail}"
+POLICY_CONTEXT = "Current Magimoire file policy: {mode}. {detail}"
 
 
 def _execution_world_path(path: Any) -> bool:
@@ -210,13 +210,13 @@ class SandboxPolicyService(Service):
         mode = policy["mode"]
         detail = {
             "read-only": (
-                "Any available operation enforced by the DSH file sandbox cannot "
+                "Any available operation enforced by the Magimoire file sandbox cannot "
                 "modify files in the standing mode. Do not refuse a required "
                 "modification from this policy alone: try an available tool "
                 "normally and follow any denial and escalation guidance it returns."
             ),
             "workspace-write": (
-                "Any available operation enforced by the DSH file sandbox may "
+                "Any available operation enforced by the Magimoire file sandbox may "
                 "modify files under the session workspace: "
                 f"{json.dumps(policy['workspaceRoot'])}."
                 + (
@@ -230,7 +230,7 @@ class SandboxPolicyService(Service):
                 + " Some platform temporary areas may also be writable."
             ),
             "danger-full-access": (
-                "The DSH file sandbox does not restrict file modifications by "
+                "The Magimoire file sandbox does not restrict file modifications by "
                 "available operations."
             ),
         }[mode]

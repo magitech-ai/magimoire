@@ -1,4 +1,4 @@
-"""Adapter implementation for the pi-ai provider."""
+"""Adapter implementation for the llm-conduit provider."""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ __all__ = ["ConduitAdapter"]
 
 
 class ConduitAdapter(LlmAdapter):
-    """Multi-provider adapter built on the four pi-ai wire protocols."""
+    """Multi-provider adapter built on the four llm-conduit wire protocols."""
 
     def __init__(
         self,
@@ -54,7 +54,7 @@ class ConduitAdapter(LlmAdapter):
         profile = profiles.get(provider)
         if profile is None:
             raise LlmError(
-                f'pi-ai adapter does not own provider "{provider}"', "NO_ADAPTER"
+                f'llm-conduit adapter does not own provider "{provider}"', "NO_ADAPTER"
             )
         return profile
 
@@ -63,7 +63,7 @@ class ConduitAdapter(LlmAdapter):
         spec = profile.models.get(model)
         if spec is None:
             raise LlmError(
-                f'pi-ai provider "{provider}" has no configured model "{model}"',
+                f'llm-conduit provider "{provider}" has no configured model "{model}"',
                 "UNKNOWN_MODEL",
             )
         return spec
@@ -158,13 +158,13 @@ class ConduitAdapter(LlmAdapter):
         api_key = profile.resolve_api_key()
         if self._contains_image(options) and "image" not in spec.input:
             raise LlmError(
-                f'pi-ai model "{spec.id}" does not support image input',
+                f'llm-conduit model "{spec.id}" does not support image input',
                 "UNSUPPORTED_CONTENT",
             )
         streamer = STREAMERS.get(spec.api)
         if streamer is None:
             raise LlmError(
-                f'pi-ai provider "{provider}" uses unsupported api "{spec.api}"',
+                f'llm-conduit provider "{provider}" uses unsupported api "{spec.api}"',
                 "INVALID_CONFIG",
             )
         request_options = dict(options)

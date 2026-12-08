@@ -14,7 +14,6 @@ dependencies = [
 
 [project.scripts]
 magi = "magimoire.cli:main"
-magi-runtime = "magimoire.runtime.carrier:main"
 
 [tool.uv.sources]
 animas = { path = "../animas", editable = true }

@@ -1,6 +1,6 @@
 """Model discovery over vendored catalogs and live provider listing endpoints.
 
-Ports DeepSeek Harness's ``packages/llm/llm-pi-ai/src/discovery.ts``:
+Ports DeepSeek Harness's ``packages/llm/llm-llm-conduit/src/discovery.ts``:
 - Vendored catalog lanes answer from local metadata without network I/O.
 - Custom and non-catalog routes interrogate the provider's listing endpoint
   across the four supported wire protocols (``openai-completions``,
@@ -234,7 +234,7 @@ async def discover_models(
     base_url = request.get("baseURL") or ""
     if not base_url:
         raise LlmError(
-            f'pi-ai ships no catalog for provider "{provider or ""}", so its models '
+            f'llm-conduit ships no catalog for provider "{provider or ""}", so its models '
             "can only come from its endpoint; set a baseURL, or enter this "
             "provider's models by hand",
             DISCOVERY_FAILED_CODE,
@@ -243,7 +243,7 @@ async def discover_models(
     api = request.get("api") or "openai-completions"
     if api not in LISTABLE_PROTOCOLS:
         raise LlmError(
-            f'pi-ai protocol "{api}" has no model listing this build can read; enter '
+            f'llm-conduit protocol "{api}" has no model listing this build can read; enter '
             "this provider's models by hand",
             DISCOVERY_UNSUPPORTED_CODE,
         )

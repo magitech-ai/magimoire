@@ -1,5 +1,5 @@
 [project]
-name = "mth-profile-sdk"
+name = "magimoire-profile-sdk"
 version = "0.1.0"
 dependencies = []
 

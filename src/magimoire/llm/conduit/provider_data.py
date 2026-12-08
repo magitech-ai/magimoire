@@ -1,6 +1,6 @@
-"""Builtin provider catalog metadata for the pi-ai provider.
+"""Builtin provider catalog metadata for the llm-conduit provider.
 
-Generated from the installed pi-ai catalog reference. Credential values are
+Generated from the installed llm-conduit catalog reference. Credential values are
 never read here; only provider ids, env var names, and endpoint URLs live in
 this module.
 """

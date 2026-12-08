@@ -1,5 +1,5 @@
 [project]
-name = "mth-profile-headless"
+name = "magimoire-profile-headless"
 version = "0.1.0"
 dependencies = []
 

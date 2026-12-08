@@ -1041,10 +1041,41 @@ class RemoteControllers:
         return {"sessionId": session_id, "enabled": enabled, "available": True}
 
     async def recommendations_list(self, params: dict[str, Any]) -> dict[str, Any]:
-        """Derive UI recommendations from live capability flags, never from guesses."""
+        """Derive UI recommendations from live Action Cards and capability state."""
         self._require_owner(params)
         capabilities = await self.host_capabilities({})
-        items: list[dict[str, str]] = []
+        items: list[dict[str, Any]] = []
+
+        action_cards = self.ctx.get("actionCards", None, strict=False)
+        sessions = self.ctx.get("sessions", None, strict=False)
+        if action_cards is not None and sessions is not None:
+            requested_sid = params.get("sessionId")
+            candidate_ids = (
+                [requested_sid]
+                if isinstance(requested_sid, str) and requested_sid
+                else list(sessions.list_sessions())
+            )
+            for sid in candidate_ids:
+                session = sessions.read(sid)
+                if session is None:
+                    continue
+                view = action_cards.view(session)
+                decisions = view.get("decisions", {})
+                for card_id, proposal in view.get("proposals", {}).items():
+                    if card_id in decisions:
+                        continue
+                    items.append(
+                        {
+                            "id": f"action-card:{card_id}",
+                            "cardId": card_id,
+                            "sessionId": sid,
+                            "title": str(proposal.get("title") or card_id),
+                            "reason": str(proposal.get("brief") or ""),
+                            "action": str(proposal.get("action") or ""),
+                            "details": dict(proposal.get("details") or {}),
+                        }
+                    )
+
         if not capabilities.get("modelsConfigured"):
             items.append(
                 {
@@ -1052,24 +1083,6 @@ class RemoteControllers:
                     "title": "Configure a model provider",
                     "reason": "No model route is available yet.",
                     "action": "settings",
-                }
-            )
-        if capabilities.get("pluginManager"):
-            items.append(
-                {
-                    "id": "add-plugin",
-                    "title": "Add a plugin",
-                    "reason": "The plugin manager is mounted.",
-                    "action": "plugins",
-                }
-            )
-        if capabilities.get("automations"):
-            items.append(
-                {
-                    "id": "create-automation",
-                    "title": "Create an automation task",
-                    "reason": "The schedule service is mounted.",
-                    "action": "automations",
                 }
             )
         return {"recommendations": items}

@@ -4423,7 +4423,7 @@ class _V2ToV3Stage(_Stage):
                     "role": "system",
                     "source": {
                         "kind": "plugin",
-                        "plugin": "@deepseek-ai/dsh-system-prompt",
+                        "plugin": "@magitech/magimoire-system-prompt",
                     },
                     "content": (
                         [] if prompt == "" else [{"type": "text", "text": prompt}]
@@ -4552,7 +4552,7 @@ _RENAMED_PRODUCERS: dict[str, str] = {
     "tools-code-mode": "ptc-mode",
     "tools-ptc": "ptc-mode",
     "dsh-compaction-basic": "compact-basic",
-    "@deepseek-ai/dsh-system-prompt": "runtime-context",
+    "@magitech/magimoire-system-prompt": "runtime-context",
 }
 
 # First-party v3 plugin identities that intentionally keep their current kind.
@@ -4588,7 +4588,7 @@ _RELEASED_SAME_NAME_PRODUCERS: frozenset[str] = frozenset(
 
 
 def _producer_kind(plugin: str, role: Any) -> str:
-    if plugin == "@deepseek-ai/dsh-system-prompt" and role == "system":
+    if plugin == "@magitech/magimoire-system-prompt" and role == "system":
         return "system-prompt"
     renamed = _RENAMED_PRODUCERS.get(plugin)
     if renamed is not None:

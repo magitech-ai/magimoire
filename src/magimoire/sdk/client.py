@@ -361,7 +361,7 @@ def final_response(events: list[dict[str, Any]]) -> str:
 
 
 @dataclass(frozen=True)
-class DeepSeekHarnessConfig:
+class MagimoireConfig:
     """High-level run API configuration."""
 
     provider: str = "mock"
@@ -375,7 +375,7 @@ class DeepSeekHarnessConfig:
 class Session:
     """One SDK session with ordered runs."""
 
-    def __init__(self, harness: DeepSeekHarness, session_id: str) -> None:
+    def __init__(self, harness: Magimoire, session_id: str) -> None:
         self.harness = harness
         self.session_id = session_id
 
@@ -391,11 +391,11 @@ class Session:
         return await self.harness.client.set_working_directory(self.session_id, path)
 
 
-class DeepSeekHarness:
+class Magimoire:
     """High-level SDK facade over one runtime process."""
 
-    def __init__(self, config: DeepSeekHarnessConfig | None = None) -> None:
-        self.config = config or DeepSeekHarnessConfig()
+    def __init__(self, config: MagimoireConfig | None = None) -> None:
+        self.config = config or MagimoireConfig()
         self.client: HarnessClient | None = None
         self._started = False
 

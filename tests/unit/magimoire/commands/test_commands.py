@@ -49,8 +49,10 @@ def test_parse_and_resolve() -> None:
     assert parse_command(None) is None  # type: ignore[arg-type]
 
     descriptors = [
-        CommandDescriptor("goal", "g", definition_id="@deepseek-ai/dsh-command-goal"),
-        CommandDescriptor("plan", "p", definition_id="@deepseek-ai/dsh-plan-mode"),
+        CommandDescriptor(
+            "goal", "g", definition_id="@magitech/magimoire-command-goal"
+        ),
+        CommandDescriptor("plan", "p", definition_id="@magitech/magimoire-plan-mode"),
     ]
     assert resolve_command("goal", descriptors).name == "goal"
     assert resolve_command("unknown", descriptors) is None
@@ -222,7 +224,7 @@ def test_standalone_apply() -> None:
     assert isinstance(commands, CommandsService)
     apply_feedback(ctx)
     assert any(
-        descriptor.definition_id == "@deepseek-ai/dsh-command-feedback"
+        descriptor.definition_id == "@magitech/magimoire-command-feedback"
         for descriptor in commands.descriptors()
     )
 
@@ -289,7 +291,7 @@ async def test_feedback_apply_with_existing_service() -> None:
     ctx.provide("sessionFeedback", existing)
     apply_feedback(ctx)
     assert any(
-        descriptor.definition_id == "@deepseek-ai/dsh-command-feedback"
+        descriptor.definition_id == "@magitech/magimoire-command-feedback"
         for descriptor in commands.descriptors()
     )
 
