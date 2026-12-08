@@ -987,12 +987,13 @@ async def main_async(argv: list[str] | None = None) -> int:
                 from magimoire.llm.service import MockLlmAdapter, MockLLMProvider
 
                 ctx.llm.register_provider("mock", MockLLMProvider())
-                # Register the mock adapter directly (mirroring
-                # LLMService.__init__) rather than via register_adapter, whose
-                # _commit_routes notify can reload the llm fiber and reset
-                # _adapters before the stdio server resolves its first request.
-                reg = ctx.llm._prepare_routes(["mock"], MockLlmAdapter(), set())[0]
-                ctx.llm._adapters[reg.provider["id"]] = reg
+                # register_adapter runs _commit_routes synchronously inside
+                # ctx.effect, populating _adapters before this call returns.
+                # The llm/adapters-updated notify has no production listener,
+                # so it cannot reload the llm fiber and reset _adapters here.
+                # The elif guard (no providers/adapters) guarantees mock is not
+                # already registered, so duplicate-registration is impossible.
+                ctx.llm.register_adapter(["mock"], MockLlmAdapter())
 
         if cmd == "headless":
             effective_model = args.model
