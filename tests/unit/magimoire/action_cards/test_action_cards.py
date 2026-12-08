@@ -23,7 +23,6 @@ from magimoire.action_cards import (
     validate_action_cards_view,
 )
 from magimoire.remote.controllers import RemoteControllers
-from magimoire.schedule.engine import ScheduleService
 from magimoire.session.events import SessionEvent
 
 
@@ -350,10 +349,9 @@ async def test_action_cards_service_all_three_kinds_and_notices(tmp_path: Path) 
 
     pm = _FakePluginManager()
     wt = _FakeWorktrees()
-    sched = ScheduleService(ctx, {"store_path": str(tmp_path / "sched.json")})
+    sched = ctx.schedule  # schedule is mounted in the default profile
     ctx.provide("pluginManager", pm)
     ctx.provide("worktrees", wt)
-    ctx.provide("schedule", sched)
     await ctx.flush()
 
     handle = await ctx.agents.create({"sessionId": "ac-sess"})
@@ -665,9 +663,8 @@ async def test_action_cards_edge_cases_and_refusals(tmp_path: Path) -> None:
             {"details": {"name": "N", "instruction": "I", "timing": {"kind": "cron"}}},
             "create",
         )
-    )["status"] == "refused"
-    sched2 = ScheduleService(ctx, {"store_path": str(tmp_path / "sched2.json")})
-    ctx.provide("schedule", sched2)
+    )["status"] == "settled"
+    sched2 = ctx.schedule
     sched2.schedule_create(
         {
             "name": "Other",

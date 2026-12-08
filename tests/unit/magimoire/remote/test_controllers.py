@@ -469,7 +469,7 @@ async def test_capabilities_inventory_and_plugin_rpcs(
 
     caps = await controllers.call("host/capabilities", {})
     assert caps["liveshare"] is False
-    assert caps["automations"] is False
+    assert caps["automations"] is True
     assert caps["browser"] is False
     assert caps["agentTeam"] is False
     assert caps["subagents"] is True

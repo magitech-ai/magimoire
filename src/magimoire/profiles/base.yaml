@@ -240,6 +240,9 @@
   name: magimoire.attachments.service:apply
   config:
     root: ${MAGITECH_ATTACHMENTS_DIR}
+- id: schedule
+  name: magimoire.schedule.engine:ScheduleService
+  config: {}
 - id: spill-store
   name: magimoire.spill.local:LocalSpillStore
   config: {}

@@ -17,7 +17,6 @@ import pytest
 
 from magimoire import create_harness
 from magimoire.remote.controllers import RemoteControllers
-from magimoire.schedule.engine import ScheduleService
 from magimoire.session.events import EventType
 
 OWNER = {"principal": {"kind": "owner", "id": "web"}}
@@ -45,7 +44,7 @@ async def ctx(tmp_path: Path) -> Any:
 
 
 def _schedule_ctx(ctx: Any) -> Any:
-    ScheduleService(ctx)
+    """The default profile mounts schedule; just hand back the harness."""
     return ctx
 
 
@@ -60,11 +59,10 @@ async def _controllers(ctx: Any, **kwargs: Any) -> RemoteControllers:
 
 @pytest.mark.asyncio
 async def test_schedule_requires_service_and_owner(ctx: Any) -> None:
-    """Without the service the seam fails closed; without an owner it refuses."""
+    """Schedule is mounted in the default profile; ownership still gates calls."""
     controllers = await _controllers(ctx)
-    with pytest.raises(RuntimeError, match="schedule service is unavailable"):
-        await controllers.call("schedule/list", {**OWNER})
-    ScheduleService(ctx)
+    # The service is live by default: listing works for an owner.
+    assert await controllers.call("schedule/list", {**OWNER}) == {"tasks": []}
     with pytest.raises(PermissionError, match="owner"):
         await controllers.call("schedule/list", {"principal": {"kind": "guest"}})
 
