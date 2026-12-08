@@ -5,10 +5,10 @@ Ports dsh's ``@deepseek-ai/dsh-agent-default-model`` at
 transport-independent default provider/model that entry points consult when
 creating an agent without an explicit selection.
 
-The shipped base row names the keyless Kilo free router
-(``provider: kilo``, ``model: kilo-auto/free``) so a fresh installation can
-execute turns without credentials. A deployment may override both fields; an
-explicit ``agentOptions`` selection is never overwritten.
+No default provider/model is shipped in the base profile: model selection
+requires an explicit selection or a configured route. A deployment may set both
+fields via the ``agent-default-model`` base row; an explicit
+``agentOptions`` selection is never overwritten.
 """
 
 from __future__ import annotations

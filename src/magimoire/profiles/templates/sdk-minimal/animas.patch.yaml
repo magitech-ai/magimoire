@@ -182,11 +182,6 @@
 - id: agent
   name: magimoire.agent.registry:AgentRegistry
   config: {}
-- id: agent-default-model
-  name: magimoire.agent.default_model:AgentDefaultModel
-  config:
-    provider: kilo
-    model: kilo-auto/free
 - id: user-questions
   name: magimoire.context.user_questions:UserQuestionService
   config: {}

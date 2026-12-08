@@ -394,3 +394,50 @@ async def test_acp_config_validation_branches(tmp_path: Path) -> None:
 
     ctx2.llm.list_models = _fail_list  # type: ignore[method-assign]
     await server2.dispatch("session/new", {"cwd": str(tmp_path / "opts")})
+
+    # Empty config model + agentDefaultModel set hits the default-sel branch;
+    # resolve_model_info raising there degrades gracefully.
+    async def _bad_info(_p: str, _m: str) -> dict[str, Any]:
+        raise RuntimeError("info unavailable")
+
+    ctx3, server3, _ = await _server(tmp_path / "fallback")
+    server3.config = {"provider": "mock"}
+    ctx3.agentDefaultModel.set("mock", "mock")
+    ctx3.llm.resolve_model_info = _bad_info
+    created3 = await server3.dispatch(
+        "session/new", {"cwd": str(tmp_path / "fallback")}
+    )
+    session_id3 = created3["sessionId"]
+    assert server3._models.get(session_id3) == "mock"
+
+    ctx3.llm.resolve_model_info = _bad_info  # ctx3 is local to this test
+
+
+@pytest.mark.asyncio
+async def test_acp_template_no_kilo_default(tmp_path: Path) -> None:
+    """ACP template no longer declares kilo as the default model.
+
+    session/new over the acp profile template must not store the dead
+    ``kilo/kilo-auto/free`` string verbatim as the session model.
+    """
+    from magimoire.profiles.launcher import TEMPLATES
+
+    acp_template = TEMPLATES / "acp" / "animas.patch.yaml"
+    raw = acp_template.read_text(encoding="utf-8")
+    assert "kilo" not in raw
+
+    ctx = create_harness(storage_dir=tmp_path / "acp")
+    await ctx.flush()
+    ctx.llm.register_provider("mock", MockLLMProvider())
+    ctx.llm.register_adapter(["mock"], MockLlmAdapter())
+    writer = _Writer()
+    transport = JsonRpcLineTransport(asyncio.StreamReader(), writer)
+    server = AcpServer(ctx, transport, {})
+    created = await server.dispatch("session/new", {"cwd": str(tmp_path / "acp")})
+    session_id = created["sessionId"]
+    # No kilo model string is stored verbatim as the session model.
+    assert server._models.get(session_id) not in (
+        "kilo/kilo-auto/free",
+        "kilo-auto/free",
+        "kilo",
+    )
