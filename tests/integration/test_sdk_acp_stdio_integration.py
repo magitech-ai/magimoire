@@ -19,8 +19,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
-
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -111,7 +109,7 @@ def test_sdk_profile_stdio_initialize_and_echo(tmp_path: Path) -> None:
     assert init_resp["jsonrpc"] == "2.0"
     assert init_resp["id"] == 1
     assert "result" in init_resp, f"initialize failed: {init_resp}"
-    assert init_resp["result"]["serverInfo"]["name"] == "deepseek-harness-sdk-runtime"
+    assert init_resp["result"]["serverInfo"]["name"] == "magi-sdk-runtime"
 
     # If session/prompt was also sent, check its response
     if len(frames) >= 2:
