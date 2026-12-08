@@ -396,9 +396,17 @@ def resolve_route_models(
             )
 
     if not resolved:
+        # Only non-catalog lanes reach here: a vendored lane always resolves
+        # at least its own models, so an empty resolution means the operator
+        # must declare models explicitly.
+        parts = ['declare the route\'s "models" list']
+        if route_api is None:
+            parts.append('each model needs "api"')
+        if route_base_url is None:
+            parts.append('each model needs "baseURL"')
         raise LlmError(
-            f'llm-conduit provider "{provider}" resolves no models; declare them in the'
-            " route's models list",
+            f'llm-conduit provider "{provider}" resolves no models; '
+            f"{'; '.join(parts)}.",
             "INVALID_CONFIG",
         )
     return resolved
