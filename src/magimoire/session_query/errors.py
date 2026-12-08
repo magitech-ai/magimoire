@@ -70,7 +70,7 @@ class SessionQueryError(Exception):
         self.code = code
         self.cause = cause
 
-    def __repr__(self) -> str:  # pragma: no cover
+    def __repr__(self) -> str:
         return f"SessionQueryError(code={self.code!r}, message={super().__str__()!r})"
 
 

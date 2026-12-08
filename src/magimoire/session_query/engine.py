@@ -109,24 +109,18 @@ class SessionQueryEngine:
 
     def _resolve_sessions(self) -> Any:
         """The session service (ctx.sessions), resolved on each use."""
-        if self._sessions is None:  # pragma: no cover
-            self._sessions = self.ctx.get(
-                "sessions", None, strict=False
-            )  # pragma: no cover
-        return self._sessions  # pragma: no cover
+        if self._sessions is None:
+            self._sessions = self.ctx.get("sessions", None, strict=False)
+        return self._sessions
 
     def _resolve_persistence(self) -> Any:
         """The persistence backend (sessionPersistence), resolved on each use."""
-        if self._persistence is None:  # pragma: no cover
-            service = self.ctx.get(
-                "sessionPersistence", None, strict=False
-            )  # pragma: no cover
-            self._persistence = (  # pragma: no cover
-                getattr(service, "backend", None)
-                if service is not None
-                else None  # pragma: no cover
-            )  # pragma: no cover
-        return self._persistence  # pragma: no cover
+        if self._persistence is None:
+            service = self.ctx.get("sessionPersistence", None, strict=False)
+            self._persistence = (
+                getattr(service, "backend", None) if service is not None else None
+            )
+        return self._persistence
 
     # ------------------------------------------------------------------
     # SessionRecord / header helpers
@@ -139,7 +133,7 @@ class SessionQueryEngine:
         persisted: bool,
         format_status: Literal["current", "migration-required"] | None = None,
     ) -> SessionRecord:
-        return SessionRecord(  # pragma: no cover
+        return SessionRecord(
             header=copy.deepcopy(header),
             live=live,
             persisted=persisted,
@@ -156,7 +150,7 @@ class SessionQueryEngine:
         exec: SessionSearchExecContext | None = None,
     ) -> SessionSearchPage:
         """Cross-session full-text search - abstract seam."""
-        raise NotImplementedError(  # pragma: no cover - abstract seam
+        raise NotImplementedError(  # pragma: no cover - abstract seam: owned by a mounted search backend
             "searchSessions requires a mounted search backend "
             "(e.g. session-query-sqlite)"
         )
@@ -167,7 +161,7 @@ class SessionQueryEngine:
         exec: SessionSearchExecContext | None = None,
     ) -> SessionEventSearchPage:
         """Within-session full-text search - abstract seam."""
-        raise NotImplementedError(  # pragma: no cover - abstract seam
+        raise NotImplementedError(  # pragma: no cover - abstract seam: owned by a mounted search backend
             "searchEvents requires a mounted search backend (e.g. session-query-sqlite)"
         )
 
@@ -181,50 +175,45 @@ class SessionQueryEngine:
         if sessions_svc is None:
             return []
 
-        ids: set[str] = set()  # pragma: no cover
-        live_sessions: dict[str, Any] = {}  # pragma: no cover
-        try:  # pragma: no cover
-            store = sessions_svc.store  # pragma: no cover
-            for session in store.list():  # pragma: no cover
-                ids.add(session.session_id)  # pragma: no cover
-                live_sessions[session.session_id] = session  # pragma: no cover
-        except Exception:  # pragma: no cover - best-effort store listing # noqa: BLE001
-            store = None  # pragma: no cover
-        # pragma: no cover
-        persistence = self._resolve_persistence()  # pragma: no cover
-        if persistence is not None:  # pragma: no cover
-            try:  # pragma: no cover
-                for snapshot in persistence.list():  # pragma: no cover
-                    sid = snapshot.header.get("id")  # pragma: no cover
-                    if sid:  # pragma: no cover
-                        ids.add(sid)  # pragma: no cover
-            except Exception as exc:  # noqa: BLE001 - persistence listing best-effort # pragma: no cover
-                logger.warning(  # pragma: no cover
+        ids: set[str] = set()
+        live_sessions: dict[str, Any] = {}
+        try:
+            store = sessions_svc.store
+            for session in store.list():
+                ids.add(session.session_id)
+                live_sessions[session.session_id] = session
+        except Exception:  # noqa: BLE001
+            store = None
+        persistence = self._resolve_persistence()
+        if persistence is not None:
+            try:
+                for snapshot in persistence.list():
+                    sid = snapshot.header.get("id")
+                    if sid:
+                        ids.add(sid)
+            except Exception as exc:  # noqa: BLE001 - persistence listing best-effort
+                logger.warning(
                     "session query: persistence listing failed: %s",
-                    exc,  # pragma: no cover
-                )  # pragma: no cover
-        # pragma: no cover
-        records: list[SessionRecord] = []  # pragma: no cover
-        for sid in ids:  # pragma: no cover
-            live = sid in live_sessions  # pragma: no cover
-            header = self._header_for(
-                sid, live_sessions.get(sid), persistence
-            )  # pragma: no cover
-            if header is None:  # pragma: no cover
-                continue  # pragma: no cover
-            records.append(  # pragma: no cover
-                self._session_record(  # pragma: no cover
-                    header=header,  # pragma: no cover
-                    live=live,  # pragma: no cover
-                    persisted=(sid in ids) and (not live),  # pragma: no cover
-                )  # pragma: no cover
-            )  # pragma: no cover
-        # pragma: no cover
-        records.sort(  # pragma: no cover
+                    exc,
+                )
+        records: list[SessionRecord] = []
+        for sid in ids:
+            live = sid in live_sessions
+            header = self._header_for(sid, live_sessions.get(sid), persistence)
+            if header is None:
+                continue
+            records.append(
+                self._session_record(
+                    header=header,
+                    live=live,
+                    persisted=(sid in ids) and (not live),
+                )
+            )
+        records.sort(
             key=lambda r: r["header"].get("createdAt", 0),
-            reverse=True,  # pragma: no cover
-        )  # pragma: no cover
-        return records  # pragma: no cover
+            reverse=True,
+        )
+        return records
 
     def _header_for(
         self,
@@ -233,58 +222,51 @@ class SessionQueryEngine:
         persistence: Any,
     ) -> SessionHeader | None:
         """Get the live-preferred header for one session id."""
-        if live_session is not None:  # pragma: no cover
-            header = live_session.header  # pragma: no cover
-            return cast(SessionHeader, copy.deepcopy(dict(header)))  # pragma: no cover
-        if persistence is not None:  # pragma: no cover
-            try:  # pragma: no cover
-                handle = persistence.open(sid, "read")  # pragma: no cover
-                header = handle.header  # pragma: no cover
-                handle.close()  # pragma: no cover
-                return cast(
-                    SessionHeader, copy.deepcopy(dict(header))
-                )  # pragma: no cover
-            except Exception:  # pragma: no cover - persistence read failure # noqa: BLE001
-                return None  # pragma: no cover
-        return None  # pragma: no cover
+        if live_session is not None:
+            header = live_session.header
+            return cast(SessionHeader, copy.deepcopy(dict(header)))
+        if persistence is not None:
+            try:
+                handle = persistence.open(sid, "read")
+                header = handle.header
+                handle.close()
+                return cast(SessionHeader, copy.deepcopy(dict(header)))
+            except Exception:  # noqa: BLE001
+                return None
+        return None
 
     async def readSession(self, session_id: str) -> SessionLogSnapshot:
         """Read and replay-validate one complete logical session log."""
-        sessions_svc = self._resolve_sessions()  # pragma: no cover
-        if sessions_svc is None:  # pragma: no cover
-            raise session_not_found(session_id)  # pragma: no cover
-        # pragma: no cover
-        session = sessions_svc.get(session_id)  # pragma: no cover
-        if session is None:  # pragma: no cover
-            # Try persistence  # pragma: no cover
-            persistence = self._resolve_persistence()  # pragma: no cover
-            if persistence is None:  # pragma: no cover
-                raise session_not_found(session_id)  # pragma: no cover
-            try:  # pragma: no cover
-                handle = persistence.open(session_id, "read")  # pragma: no cover
-                _, events = handle.read()  # pragma: no cover
-                header = handle.header  # pragma: no cover
-                inherited = handle.inherited_event_count  # pragma: no cover
-                handle.close()  # pragma: no cover
-            except Exception as exc:  # pragma: no cover
-                raise session_not_found(session_id) from exc  # pragma: no cover
-        else:  # pragma: no cover
-            events = list(session.events)  # pragma: no cover
-            header = cast(
-                SessionHeader, copy.deepcopy(dict(session.header))
-            )  # pragma: no cover
-            inherited = session.inherited_event_count  # pragma: no cover
-        # pragma: no cover
-        # Replay-validate through the surface fold  # pragma: no cover
-        try:  # pragma: no cover
-            fold_surface(events)  # pragma: no cover
-        except SurfaceError as exc:  # pragma: no cover
-            raise SessionQueryError(  # pragma: no cover
-                "SESSION_QUERY_INVALID_SURFACE",  # pragma: no cover
-                f"session {session_id} surface validation failed: {exc}",  # pragma: no cover
-            ) from exc  # pragma: no cover
-        # pragma: no cover
-        return SessionLogSnapshot(  # pragma: no cover
+        sessions_svc = self._resolve_sessions()
+        if sessions_svc is None:
+            raise session_not_found(session_id)
+        session = sessions_svc.get(session_id)
+        if session is None:
+            # Try persistence
+            persistence = self._resolve_persistence()
+            if persistence is None:
+                raise session_not_found(session_id)
+            try:
+                handle = persistence.open(session_id, "read")
+                _, events = handle.read()
+                header = handle.header
+                inherited = handle.inherited_event_count
+                handle.close()
+            except Exception as exc:
+                raise session_not_found(session_id) from exc
+        else:
+            events = list(session.events)
+            header = cast(SessionHeader, copy.deepcopy(dict(session.header)))
+            inherited = session.inherited_event_count
+        # Replay-validate through the surface fold
+        try:
+            fold_surface(events)
+        except SurfaceError as exc:
+            raise SessionQueryError(
+                "SESSION_QUERY_INVALID_SURFACE",
+                f"session {session_id} surface validation failed: {exc}",
+            ) from exc
+        return SessionLogSnapshot(
             session=header,
             inheritedEventCount=inherited,
             events=copy.deepcopy(events),
@@ -304,23 +286,19 @@ class SessionQueryEngine:
         self, session_id: str, signal: Any = None
     ) -> SessionTitleSnapshot | None:
         """Fold the latest log-backed title from one session."""
-        snapshot = await self.readSession(session_id)  # pragma: no cover
-        events = snapshot["events"]  # pragma: no cover
-        title = cast(
-            SessionTitleSnapshot | None, fold_session_title(events)
-        )  # pragma: no cover
-        return title  # pragma: no cover
+        snapshot = await self.readSession(session_id)
+        events = snapshot["events"]
+        title = cast(SessionTitleSnapshot | None, fold_session_title(events))
+        return title
 
     async def readTitleSnapshot(
         self, session_id: str, signal: Any = None
     ) -> SessionTitleObservation:
         """Fold the latest title and return its source header from one observation."""
-        snapshot = await self.readSession(session_id)  # pragma: no cover
-        events = snapshot["events"]  # pragma: no cover
-        title = cast(
-            SessionTitleSnapshot | None, fold_session_title(events)
-        )  # pragma: no cover
-        return SessionTitleObservation(  # pragma: no cover
+        snapshot = await self.readSession(session_id)
+        events = snapshot["events"]
+        title = cast(SessionTitleSnapshot | None, fold_session_title(events))
+        return SessionTitleObservation(
             session=snapshot["session"],
             title=title,
         )
@@ -334,20 +312,20 @@ class SessionQueryEngine:
         results: list[SessionTitleObservationResult] = []
         seen: set[str] = set()
         for sid in session_ids:
-            if sid in seen:  # pragma: no cover
-                continue  # pragma: no cover
-            seen.add(sid)  # pragma: no cover
-            try:  # pragma: no cover
-                obs = await self.readTitleSnapshot(sid, signal)  # pragma: no cover
-                results.append(  # pragma: no cover
-                    SessionTitleObservationResult(  # pragma: no cover
-                        sessionId=sid,  # pragma: no cover
-                        status="fulfilled",  # pragma: no cover
-                        value=obs,  # pragma: no cover
-                    )  # pragma: no cover
-                )  # pragma: no cover
-            except SessionQueryError as exc:  # pragma: no cover
-                results.append(  # pragma: no cover
+            if sid in seen:
+                continue
+            seen.add(sid)
+            try:
+                obs = await self.readTitleSnapshot(sid, signal)
+                results.append(
+                    SessionTitleObservationResult(
+                        sessionId=sid,
+                        status="fulfilled",
+                        value=obs,
+                    )
+                )
+            except SessionQueryError as exc:
+                results.append(
                     SessionTitleObservationResult(
                         sessionId=sid,
                         status="rejected",
@@ -358,20 +336,20 @@ class SessionQueryEngine:
 
     async def listEvents(self, session_id: str) -> list[Any]:
         """List lightweight raw-log event records for one session."""
-        snapshot = await self.readSession(session_id)  # pragma: no cover
-        events = snapshot["events"]  # pragma: no cover
-        records: list[Any] = []  # pragma: no cover
-        for event in events:  # pragma: no cover
-            records.append(  # pragma: no cover
-                {  # pragma: no cover
-                    "sessionId": session_id,  # pragma: no cover
-                    "seq": event.seq,  # pragma: no cover
-                    "type": event.type,  # pragma: no cover
-                    "time": int(event.timestamp * 1000),  # pragma: no cover
-                    "surface": "current",  # pragma: no cover
-                }  # pragma: no cover
-            )  # pragma: no cover
-        return records  # pragma: no cover
+        snapshot = await self.readSession(session_id)
+        events = snapshot["events"]
+        records: list[Any] = []
+        for event in events:
+            records.append(
+                {
+                    "sessionId": session_id,
+                    "seq": event.seq,
+                    "type": event.type,
+                    "time": int(event.timestamp * 1000),
+                    "surface": "current",
+                }
+            )
+        return records
 
     async def filterEvents(
         self,
@@ -379,65 +357,52 @@ class SessionQueryEngine:
         filters: list[Any],
     ) -> list[SessionEventSearchDocument]:
         """Scan first-party semantic event documents with provider-independent filters."""
-        snapshot = await self.readSession(session_id)  # pragma: no cover
-        events = snapshot["events"]  # pragma: no cover
-        # pragma: no cover
-        # Build documents with surface classification from the fold  # pragma: no cover
-        try:  # pragma: no cover
-            fold = fold_surface(events)  # pragma: no cover
-        except SurfaceError as exc:  # pragma: no cover
-            raise SessionQueryError(  # pragma: no cover
-                "SESSION_QUERY_INVALID_SURFACE",  # pragma: no cover
-                f"session {session_id} surface validation failed: {exc}",  # pragma: no cover
-            ) from exc  # pragma: no cover
-        # pragma: no cover
-        surface_nodes = set(fold.nodes)  # pragma: no cover
-        documents: list[SessionEventSearchDocument] = []  # pragma: no cover
-        for event in events:  # pragma: no cover
-            surface: Literal["current", "shadowed", "log-only"] = (  # pragma: no cover
-                "current"
-                if event.seq in surface_nodes
-                else "shadowed"  # pragma: no cover
-            )  # pragma: no cover
-            text = extract_semantic_text(event)  # pragma: no cover
-            documents.append(  # pragma: no cover
-                SessionEventSearchDocument(  # pragma: no cover
-                    sessionId=session_id,  # pragma: no cover
-                    seq=event.seq,  # pragma: no cover
-                    type=event.type,  # pragma: no cover
-                    time=int(event.timestamp * 1000),  # pragma: no cover
-                    surface=surface,  # pragma: no cover
-                    text=text,  # pragma: no cover
-                )  # pragma: no cover
-            )  # pragma: no cover
-        # pragma: no cover
-        predicate = compile_event_filter(filters)  # pragma: no cover
-        return [  # pragma: no cover
-            doc for doc in documents if predicate(cast(dict[str, Any], doc))
-        ]
+        snapshot = await self.readSession(session_id)
+        events = snapshot["events"]
+        # Build documents with surface classification from the fold
+        try:
+            fold = fold_surface(events)
+        except SurfaceError as exc:
+            raise SessionQueryError(
+                "SESSION_QUERY_INVALID_SURFACE",
+                f"session {session_id} surface validation failed: {exc}",
+            ) from exc
+        surface_nodes = set(fold.nodes)
+        documents: list[SessionEventSearchDocument] = []
+        for event in events:
+            surface: Literal["current", "shadowed", "log-only"] = (
+                "current" if event.seq in surface_nodes else "shadowed"
+            )
+            text = extract_semantic_text(event)
+            documents.append(
+                SessionEventSearchDocument(
+                    sessionId=session_id,
+                    seq=event.seq,
+                    type=event.type,
+                    time=int(event.timestamp * 1000),
+                    surface=surface,
+                    text=text,
+                )
+            )
+        predicate = compile_event_filter(filters)
+        return [doc for doc in documents if predicate(cast(dict[str, Any], doc))]
 
     async def readSurface(self, session_id: str) -> SessionSurfaceSnapshot:
         """Read one session's complete current model surface."""
-        snapshot = await self.readSession(session_id)  # pragma: no cover
-        events = snapshot["events"]  # pragma: no cover
-        # pragma: no cover
-        try:  # pragma: no cover
-            fold = fold_surface(events)  # pragma: no cover
-        except SurfaceError as exc:  # pragma: no cover
-            raise SessionQueryError(  # pragma: no cover
-                "SESSION_QUERY_INVALID_SURFACE",  # pragma: no cover
-                f"session {session_id} surface validation failed: {exc}",  # pragma: no cover
-            ) from exc  # pragma: no cover
-        # pragma: no cover
-        surface_events: list[dict[str, Any]] = []  # pragma: no cover
-        for seq in fold.nodes:  # pragma: no cover
-            surface_events.append(
-                cast(dict[str, Any], copy.deepcopy(events[seq]))
-            )  # pragma: no cover
-        # pragma: no cover
-        captured = fold.nodes[-1] if fold.nodes else None  # pragma: no cover
-        # pragma: no cover
-        return SessionSurfaceSnapshot(  # pragma: no cover
+        snapshot = await self.readSession(session_id)
+        events = snapshot["events"]
+        try:
+            fold = fold_surface(events)
+        except SurfaceError as exc:
+            raise SessionQueryError(
+                "SESSION_QUERY_INVALID_SURFACE",
+                f"session {session_id} surface validation failed: {exc}",
+            ) from exc
+        surface_events: list[dict[str, Any]] = []
+        for seq in fold.nodes:
+            surface_events.append(cast(dict[str, Any], copy.deepcopy(events[seq])))
+        captured = fold.nodes[-1] if fold.nodes else None
+        return SessionSurfaceSnapshot(
             session=snapshot["session"],
             inheritedEventCount=snapshot["inheritedEventCount"],
             capturedThroughSeq=captured,
@@ -448,91 +413,77 @@ class SessionQueryEngine:
         self, session_id: str, signal: Any = None
     ) -> SessionLineageTrace:
         """Trace known ancestry and descendants from one corpus observation."""
-        sessions_svc = self._resolve_sessions()  # pragma: no cover
-        if sessions_svc is None:  # pragma: no cover
-            raise session_not_found(session_id)  # pragma: no cover
+        sessions_svc = self._resolve_sessions()
+        if sessions_svc is None:
+            raise session_not_found(session_id)
 
-        # pragma: no cover
-        def get_record(sid: str) -> SessionRecord | None:  # pragma: no cover - closure
-            session = sessions_svc.get(sid)  # pragma: no cover
-            if session is None:  # pragma: no cover
-                persistence = self._resolve_persistence()  # pragma: no cover
-                if persistence is None:  # pragma: no cover
-                    return None  # pragma: no cover
-                try:  # pragma: no cover
-                    handle = persistence.open(sid, "read")  # pragma: no cover
-                    header = handle.header  # pragma: no cover
-                    handle.close()  # pragma: no cover
-                    return self._session_record(  # pragma: no cover
-                        header=cast(
-                            SessionHeader, copy.deepcopy(dict(header))
-                        ),  # pragma: no cover
-                        live=False,  # pragma: no cover
-                        persisted=True,  # pragma: no cover
-                    )  # pragma: no cover
-                except Exception:  # pragma: no cover - persistence read failure # noqa: BLE001
-                    return None  # pragma: no cover
-            return self._session_record(  # pragma: no cover
-                header=cast(
-                    SessionHeader, copy.deepcopy(dict(session.header))
-                ),  # pragma: no cover
-                live=True,  # pragma: no cover
-                persisted=False,  # pragma: no cover
-            )  # pragma: no cover
+        def get_record(sid: str) -> SessionRecord | None:
+            session = sessions_svc.get(sid)
+            if session is None:
+                persistence = self._resolve_persistence()
+                if persistence is None:
+                    return None
+                try:
+                    handle = persistence.open(sid, "read")
+                    header = handle.header
+                    handle.close()
+                    return self._session_record(
+                        header=cast(SessionHeader, copy.deepcopy(dict(header))),
+                        live=False,
+                        persisted=True,
+                    )
+                except Exception:  # noqa: BLE001
+                    return None
+            return self._session_record(
+                header=cast(SessionHeader, copy.deepcopy(dict(session.header))),
+                live=True,
+                persisted=False,
+            )
 
-        # pragma: no cover
-        def get_parent_id(sid: str) -> str | None:  # pragma: no cover - closure
-            record = get_record(sid)  # pragma: no cover
-            if record is None:  # pragma: no cover
-                return None  # pragma: no cover
-            header = record["header"]  # pragma: no cover
-            return header.get("parentSession")  # pragma: no cover
+        def get_parent_id(sid: str) -> str | None:
+            record = get_record(sid)
+            assert record is not None
+            header = record["header"]
+            return header.get("parentSession")
 
-        # pragma: no cover
-        def get_children(sid: str) -> list[SessionRecord]:  # pragma: no cover - closure
-            # Find all sessions whose parentSession == sid  # pragma: no cover
-            children: list[SessionRecord] = []  # pragma: no cover
-            sessions_svc2 = self._resolve_sessions()  # pragma: no cover
-            if sessions_svc2 is not None:  # pragma: no cover
-                try:  # pragma: no cover
-                    for session in sessions_svc2.store.list():  # pragma: no cover
-                        header = session.header  # pragma: no cover
-                        if header.get("parentSession") == sid:  # pragma: no cover
-                            children.append(  # pragma: no cover
-                                self._session_record(  # pragma: no cover
+        def get_children(sid: str) -> list[SessionRecord]:
+            # Find all sessions whose parentSession == sid
+            children: list[SessionRecord] = []
+            sessions_svc2 = self._resolve_sessions()
+            try:
+                for session in sessions_svc2.store.list():
+                    header = session.header
+                    if header.get("parentSession") == sid:
+                        children.append(
+                            self._session_record(
+                                header=cast(SessionHeader, copy.deepcopy(dict(header))),
+                                live=True,
+                                persisted=False,
+                            )
+                        )
+            except Exception:  # noqa: BLE001, S110
+                pass
+            # Also check persistence
+            persistence = self._resolve_persistence()
+            if persistence is not None:
+                try:
+                    for snap in persistence.list():
+                        header = snap.header
+                        if header.get("parentSession") == sid:
+                            children.append(
+                                self._session_record(
                                     header=cast(
                                         SessionHeader, copy.deepcopy(dict(header))
-                                    ),  # pragma: no cover
-                                    live=True,  # pragma: no cover
-                                    persisted=False,  # pragma: no cover
-                                )  # pragma: no cover
-                            )  # pragma: no cover
-                except Exception:  # pragma: no cover - store listing best-effort # noqa: BLE001, S110
-                    pass  # pragma: no cover
-            # Also check persistence  # pragma: no cover
-            persistence = self._resolve_persistence()  # pragma: no cover
-            if persistence is not None:  # pragma: no cover
-                try:  # pragma: no cover
-                    for snap in persistence.list():  # pragma: no cover
-                        header = snap.header  # pragma: no cover
-                        if header.get("parentSession") == sid:  # pragma: no cover
-                            children.append(  # pragma: no cover
-                                self._session_record(  # pragma: no cover
-                                    header=cast(
-                                        SessionHeader, copy.deepcopy(dict(header))
-                                    ),  # pragma: no cover
-                                    live=False,  # pragma: no cover
-                                    persisted=True,  # pragma: no cover
-                                )  # pragma: no cover
-                            )  # pragma: no cover
-                except Exception:  # pragma: no cover - persistence listing best-effort # noqa: BLE001, S110
-                    pass  # pragma: no cover
-            return children  # pragma: no cover
+                                    ),
+                                    live=False,
+                                    persisted=True,
+                                )
+                            )
+                except Exception:  # noqa: BLE001, S110
+                    pass
+            return children
 
-        # pragma: no cover
-        return trace_session(
-            session_id, get_record, get_parent_id, get_children
-        )  # pragma: no cover
+        return trace_session(session_id, get_record, get_parent_id, get_children)
 
     async def traceEvent(
         self,
@@ -540,43 +491,35 @@ class SessionQueryEngine:
         signal: Any = None,
     ) -> SessionEventTraceObservation:
         """Trace one event's direct positional replacements and cited source events."""
-        session_id = request["sessionId"]  # pragma: no cover
-        seq = request["seq"]  # pragma: no cover
-        # pragma: no cover
-        sessions_svc = self._resolve_sessions()  # pragma: no cover
-        if sessions_svc is None:  # pragma: no cover
-            raise session_not_found(session_id)  # pragma: no cover
-        # pragma: no cover
-        session = sessions_svc.get(session_id)  # pragma: no cover
-        if session is None:  # pragma: no cover
-            persistence = self._resolve_persistence()  # pragma: no cover
-            if persistence is None:  # pragma: no cover
-                raise session_not_found(session_id)  # pragma: no cover
-            try:  # pragma: no cover
-                handle = persistence.open(session_id, "read")  # pragma: no cover
-                _, events = handle.read()  # pragma: no cover
-                header = handle.header  # pragma: no cover
-                handle.close()  # pragma: no cover
-            except Exception as exc:  # pragma: no cover
-                raise session_not_found(session_id) from exc  # pragma: no cover
-        else:  # pragma: no cover
-            events = list(session.events)  # pragma: no cover
-            header = cast(
-                SessionHeader, copy.deepcopy(dict(session.header))
-            )  # pragma: no cover
+        session_id = request["sessionId"]
+        seq = request["seq"]
+        sessions_svc = self._resolve_sessions()
+        if sessions_svc is None:
+            raise session_not_found(session_id)
+        session = sessions_svc.get(session_id)
+        if session is None:
+            persistence = self._resolve_persistence()
+            if persistence is None:
+                raise session_not_found(session_id)
+            try:
+                handle = persistence.open(session_id, "read")
+                _, events = handle.read()
+                header = handle.header
+                handle.close()
+            except Exception as exc:
+                raise session_not_found(session_id) from exc
+        else:
+            events = list(session.events)
+            header = cast(SessionHeader, copy.deepcopy(dict(session.header)))
 
-        # pragma: no cover
-        def get_record(sid: str) -> SessionRecord | None:  # pragma: no cover - closure
-            if sid != session_id:  # pragma: no cover
-                return None  # pragma: no cover
-            return self._session_record(  # pragma: no cover
-                header=header,  # pragma: no cover
-                live=sessions_svc.get(session_id) is not None,  # pragma: no cover
-                persisted=False,  # pragma: no cover
-            )  # pragma: no cover
+        def get_record(sid: str) -> SessionRecord | None:
+            return self._session_record(
+                header=header,
+                live=sessions_svc.get(session_id) is not None,
+                persisted=False,
+            )
 
-        # pragma: no cover
-        return trace_event(session_id, seq, events, get_record)  # pragma: no cover
+        return trace_event(session_id, seq, events, get_record)
 
     async def readEvent(
         self,
@@ -584,51 +527,41 @@ class SessionQueryEngine:
         signal: Any = None,
     ) -> SessionWindow:
         """Read one full event plus a bounded raw-log context window."""
-        session_id = request["sessionId"]  # pragma: no cover
-        seq = request["seq"]  # pragma: no cover
-        before = request.get("before") or 0  # pragma: no cover
-        after = request.get("after") or 0  # pragma: no cover
-        # pragma: no cover
-        max_window = self.config.get("readWindowMax", 50)  # pragma: no cover
-        if before > max_window or after > max_window:  # pragma: no cover
-            raise invalid_window(  # pragma: no cover
-                f"readWindowMax={max_window}: before={before}, after={after}"  # pragma: no cover
-            )  # pragma: no cover
-        # pragma: no cover
-        sessions_svc = self._resolve_sessions()  # pragma: no cover
-        if sessions_svc is None:  # pragma: no cover
-            raise session_not_found(session_id)  # pragma: no cover
-        # pragma: no cover
-        session = sessions_svc.get(session_id)  # pragma: no cover
-        if session is None:  # pragma: no cover
-            persistence = self._resolve_persistence()  # pragma: no cover
-            if persistence is None:  # pragma: no cover
-                raise session_not_found(session_id)  # pragma: no cover
-            try:  # pragma: no cover
-                handle = persistence.open(session_id, "read")  # pragma: no cover
-                _, events = handle.read()  # pragma: no cover
-                header = handle.header  # pragma: no cover
-                inherited = handle.inherited_event_count  # pragma: no cover
-                handle.close()  # pragma: no cover
-            except Exception as exc:  # pragma: no cover
-                raise session_not_found(session_id) from exc  # pragma: no cover
-        else:  # pragma: no cover
-            events = list(session.events)  # pragma: no cover
-            header = cast(
-                SessionHeader, copy.deepcopy(dict(session.header))
-            )  # pragma: no cover
-            inherited = session.inherited_event_count  # pragma: no cover
-        # pragma: no cover
-        if seq < 0 or seq >= len(events):  # pragma: no cover
-            raise event_not_found(session_id, seq)  # pragma: no cover
-        # pragma: no cover
-        start_seq = max(0, seq - before)  # pragma: no cover
-        end_seq = min(len(events) - 1, seq + after)  # pragma: no cover
-        window_events = copy.deepcopy(
-            events[start_seq : end_seq + 1]
-        )  # pragma: no cover
-        # pragma: no cover
-        return SessionWindow(  # pragma: no cover
+        session_id = request["sessionId"]
+        seq = request["seq"]
+        before = request.get("before") or 0
+        after = request.get("after") or 0
+        max_window = self.config.get("readWindowMax", 50)
+        if before > max_window or after > max_window:
+            raise invalid_window(
+                f"readWindowMax={max_window}: before={before}, after={after}"
+            )
+        sessions_svc = self._resolve_sessions()
+        if sessions_svc is None:
+            raise session_not_found(session_id)
+        session = sessions_svc.get(session_id)
+        if session is None:
+            persistence = self._resolve_persistence()
+            if persistence is None:
+                raise session_not_found(session_id)
+            try:
+                handle = persistence.open(session_id, "read")
+                _, events = handle.read()
+                header = handle.header
+                inherited = handle.inherited_event_count
+                handle.close()
+            except Exception as exc:
+                raise session_not_found(session_id) from exc
+        else:
+            events = list(session.events)
+            header = cast(SessionHeader, copy.deepcopy(dict(session.header)))
+            inherited = session.inherited_event_count
+        if seq < 0 or seq >= len(events):
+            raise event_not_found(session_id, seq)
+        start_seq = max(0, seq - before)
+        end_seq = min(len(events) - 1, seq + after)
+        window_events = copy.deepcopy(events[start_seq : end_seq + 1])
+        return SessionWindow(
             session=header,
             inheritedEventCount=inherited,
             target=copy.deepcopy(events[seq]),
@@ -647,15 +580,13 @@ class SessionQueryEngine:
         options: SessionObservationOptions | None = None,
     ) -> SessionObservation:
         """Observe one exact live or prepared Session without persistence preflight."""
-        sessions_svc = self._resolve_sessions()  # pragma: no cover
-        if sessions_svc is None:  # pragma: no cover
-            raise session_not_found(session_id)  # pragma: no cover
-        # pragma: no cover
-        session = sessions_svc.get(session_id)  # pragma: no cover
-        if session is None:  # pragma: no cover
-            raise session_not_found(session_id)  # pragma: no cover
-        # pragma: no cover
-        return SessionObservation(  # pragma: no cover
+        sessions_svc = self._resolve_sessions()
+        if sessions_svc is None:
+            raise session_not_found(session_id)
+        session = sessions_svc.get(session_id)
+        if session is None:
+            raise session_not_found(session_id)
+        return SessionObservation(
             sessionId=session_id,
             release=lambda: None,
         )
@@ -667,12 +598,10 @@ class SessionQueryEngine:
         signal: Any = None,
     ) -> Any:
         """Inspect domain-owned state without attaching or resuming a cold Session."""
-        sessions_svc = self._resolve_sessions()  # pragma: no cover
-        if sessions_svc is None:  # pragma: no cover
-            raise session_not_found(session_id)  # pragma: no cover
-        # pragma: no cover
-        session = sessions_svc.get(session_id)  # pragma: no cover
-        if session is None:  # pragma: no cover
-            raise session_not_found(session_id)  # pragma: no cover
-        # pragma: no cover
-        return read(session)  # pragma: no cover
+        sessions_svc = self._resolve_sessions()
+        if sessions_svc is None:
+            raise session_not_found(session_id)
+        session = sessions_svc.get(session_id)
+        if session is None:
+            raise session_not_found(session_id)
+        return read(session)

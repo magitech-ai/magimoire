@@ -180,3 +180,119 @@ def test_trace_event_no_replacements() -> None:
     assert trace["replacedEventSeqs"] == []
     assert trace["sourceEventSeqs"] == []
     assert trace["derivedEventSeqs"] == []
+
+
+def _trace_event(seq: int, surface_op=None, source_event_seqs=None) -> SessionEvent:
+    return SessionEvent(
+        id=f"s1:{seq}",
+        session_id="s1",
+        type="user/message",
+        timestamp=1000.0 + seq,
+        payload={"message": {"content": [{"type": "text", "text": f"evt-{seq}"}]}},
+        seq=seq,
+        surface_op=surface_op,
+        source_event_seqs=source_event_seqs,
+    )
+
+
+def test_trace_session_cycle() -> None:
+    """An ancestry cycle raises invalid_lineage."""
+    records = {
+        "s1": _make_session_record("s1", "s2"),
+        "s2": _make_session_record("s2", "s1"),
+    }
+
+    def get_record(sid: str):
+        return records.get(sid)
+
+    def get_parent_id(sid: str):
+        rec = records.get(sid)
+        return rec["header"]["parentSession"] if rec else None
+
+    def get_children(sid: str):
+        return []
+
+    try:
+        trace_session("s1", get_record, get_parent_id, get_children)
+        assert False, "Should have raised invalid_lineage"
+    except SessionQueryError:
+        pass
+
+
+def test_trace_event_replacement_chain() -> None:
+    """A target replaced by a replacer that is itself replaced traces the chain."""
+    events = [
+        _trace_event(0, surface_op="append"),
+        _trace_event(1, surface_op={"op": "replace", "startSeq": 0, "endSeq": 0}),
+        _trace_event(2, surface_op={"op": "replace", "startSeq": 1, "endSeq": 1}),
+    ]
+
+    def get_record(sid: str):
+        return {"header": {"id": "s1"}, "live": True, "persisted": False}
+
+    trace = trace_event("s1", 0, events, get_record)
+    assert trace["replacedBy"] == 1
+    assert trace["replacementChain"] == [2]
+    assert trace["replacedEventSeqs"] == [0, 1]
+
+
+def test_trace_event_source_and_derived() -> None:
+    """Source events cited by the target, and later events citing it, are traced."""
+    events = [
+        _trace_event(0),
+        _trace_event(1, source_event_seqs=[0]),
+        _trace_event(2, source_event_seqs=[0]),
+    ]
+
+    def get_record(sid: str):
+        return {"header": {"id": "s1"}, "live": True, "persisted": False}
+
+    trace = trace_event("s1", 0, events, get_record)
+    assert trace["sourceEventSeqs"] == []
+    assert trace["derivedEventSeqs"] == [1, 2]
+
+
+def test_trace_event_replace_with_non_int_bounds() -> None:
+    """A replace op with non-integer bounds is skipped during chain collection."""
+    events = [
+        _trace_event(0, surface_op="append"),
+        _trace_event(
+            1,
+            surface_op={
+                "op": "replace",
+                "startSeq": "not-an-int",
+                "endSeq": "also-not-an-int",
+            },
+        ),
+    ]
+
+    def get_record(sid: str):
+        return {"header": {"id": "s1"}, "live": True, "persisted": False}
+
+    trace = trace_event("s1", 0, events, get_record)
+    # Non-int bounds are not registered, so nothing replaces seq 0.
+    assert trace["replacedBy"] is None
+    assert trace["replacedEventSeqs"] == []
+
+
+def test_trace_event_no_session_header() -> None:
+    """When get_record returns no header, the observation omits ``session``."""
+    events = [_trace_event(0)]
+
+    def get_record(sid: str):
+        return None
+
+    trace = trace_event("s1", 0, events, get_record)
+    assert trace["target"]["seq"] == 0
+    assert "session" not in trace
+
+
+def test_trace_event_target_cites_sources() -> None:
+    """The target's cited source event seqs are reported."""
+    events = [_trace_event(0, source_event_seqs=[7, 9])]
+
+    def get_record(sid: str):
+        return {"header": {"id": "s1"}, "live": True, "persisted": False}
+
+    trace = trace_event("s1", 0, events, get_record)
+    assert trace["sourceEventSeqs"] == [7, 9]
