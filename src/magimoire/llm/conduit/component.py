@@ -32,21 +32,29 @@ def directory_entries(
     profiles: Mapping[str, ResolvedProfile],
     settings_ns: str = SETTINGS_NS,
 ) -> list[LlmConfigurableProvider]:
-    """Build configurable-provider directory entries for backed lanes and configured routes."""
+    """Build configurable-provider directory entries for every known provider.
+
+    Catalog-backed LANES are offered ready to configure (``declared=False``);
+    every other ``PROVIDER_DATA`` provider is offered as a declared entry the
+    caller configures with explicit models/api/baseURL (``declared=True``).
+    Configured routes below overwrite their directory entry with live facts.
+    """
     entries: dict[str, LlmConfigurableProvider] = {}
-    for provider in LANES:
-        data = PROVIDER_DATA.get(provider, {})
+    for provider, data in PROVIDER_DATA.items():
         entry: LlmConfigurableProvider = {
             "provider": provider,
             "displayName": provider,
             "settingsNs": settings_ns,
             "settingsPath": ["providers", provider],
-            "declared": False,
+            "declared": provider not in LANES,
             "nativeAuth": {"env": list(data.get("env", [])), "oauth": False},
         }
         default_base_url = data.get("defaultBaseURL")
         if default_base_url:
             entry["defaultBaseURL"] = default_base_url
+        base_url_env = data.get("baseURLEnv")
+        if base_url_env:
+            entry["baseURLEnv"] = list(base_url_env)
         entries[provider] = entry
     for provider, profile in profiles.items():
         static = PROVIDER_DATA.get(provider, {})
