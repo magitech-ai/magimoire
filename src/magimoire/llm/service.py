@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import inspect
+import os
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol, cast, overload
@@ -581,6 +582,17 @@ class LLMService(Service):
         provider = (config or {}).get("provider")
         if provider is not None:
             self.register_provider("default", provider)
+
+        if os.environ.get("MAGITECH_MOCK", "").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }:
+            registrations = self._prepare_routes(["mock"], MockLlmAdapter(), set())
+            if registrations:
+                reg = registrations[0]
+                self._adapters[reg.provider["id"]] = reg
 
     # ------------------------------------------------------------------
     # Legacy Phase 2 provider API (retained during incremental migration)

@@ -57,8 +57,14 @@ def acp_parser() -> argparse.ArgumentParser:
 
 
 def parse_acp_args(argv: list[str]) -> AcpStartup:
-    """Parse one invocation; ``--help`` raises SystemExit before startup."""
-    options = acp_parser().parse_args(argv)
+    """Parse one invocation; ``--help`` raises SystemExit before startup.
+
+    Uses :meth:`ArgumentParser.parse_known_args` so the global CLI flags that
+    select the profile (``--profile``, ``--storage``, ...) are tolerated
+    instead of rejected: only the ACP-specific flags (``--persona``,
+    ``--stdin-eof-timeout``) are consumed, the rest are left unrecognized.
+    """
+    options, _unrecognized = acp_parser().parse_known_args(argv)
     try:
         timeout = float(options.stdin_eof_timeout)
     except (TypeError, ValueError) as exc:
