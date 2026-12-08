@@ -1833,7 +1833,7 @@ async def test_cli_real_provider_resolution_auto_lanes_and_repl_fixes(
             return [{"provider": provider, "id": "real-m1", "name": "Real M1"}]
 
     ctx.llm.register_adapter(["openai"], _RealAdapter())
-    assert _resolve_headless_route(ctx, None) == ("openai", "mock")
+    assert _resolve_headless_route(ctx, None) == ("openai", "")
     assert await _resolve_cli_route(ctx, None) == ("openai", "real-m1")
     assert await _resolve_cli_route(ctx, "real-m1") == ("openai", "real-m1")
     assert await _resolve_cli_route(ctx, "openai/other") == ("openai", "other")
