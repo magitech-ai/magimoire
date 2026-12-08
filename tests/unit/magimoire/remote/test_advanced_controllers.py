@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -438,3 +439,570 @@ async def test_event_log_validation_and_aborted_append(tmp_path: Path) -> None:
         feed, {"kind": "present", "absolutePath": "x", "version": 1}
     )
     assert feed["frames"] == []
+
+
+def _init_git_repo(path: Path) -> None:
+    """Initialize a bare-bones git repo at *path* with a default identity."""
+    path.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init"], cwd=str(path), check=True, capture_output=True)
+    subprocess.run(
+        ["git", "config", "user.email", "test@magitech.ai"],
+        cwd=str(path),
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "config", "user.name", "Test"],
+        cwd=str(path),
+        check=True,
+        capture_output=True,
+    )
+
+
+def _commit(path: Path, message: str = "commit") -> None:
+    subprocess.run(["git", "add", "-A"], cwd=str(path), check=True, capture_output=True)
+    subprocess.run(
+        ["git", "commit", "-m", message], cwd=str(path), check=True, capture_output=True
+    )
+
+
+async def _make_diff_session(
+    controllers: RemoteControllers, workspace: Path, session_id: str = "diff"
+) -> None:
+    await controllers.call("session/create", {"sessionId": session_id})
+    session = controllers.ctx.sessions.read(session_id)
+    assert session is not None
+    session.header["cwd"] = str(workspace)
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_tracked_changes(
+    controllers: RemoteControllers, tmp_path: Path
+) -> None:
+    """Real git diff of a tracked file: added/removed lines and unified text."""
+    workspace = tmp_path / "workspace"
+    _init_git_repo(workspace)
+    target = workspace / "hello.txt"
+    target.write_text("line1\nline2\nline3\n", encoding="utf-8")
+    _commit(workspace, "initial")
+    target.write_text("line1\nline2 MODIFIED\nline3\nline4\n", encoding="utf-8")
+
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+    result = await controllers.call("workspace/diff", {**owner, "sessionId": "diff"})
+
+    assert result["sessionId"] == "diff"
+    assert result["root"] == str(workspace)
+    assert result["reason"] is None
+    assert result["truncated"] is False
+    changes = result["changes"]
+    assert len(changes) == 1
+    entry = changes[0]
+    assert entry["path"] == "hello.txt"
+    assert entry["untracked"] is False
+    assert entry["binary"] is False
+    assert entry["added"] >= 1
+    assert entry["removed"] >= 1
+    assert isinstance(entry["diff"], str)
+    assert "MODIFIED" in entry["diff"]
+    assert "@@" in entry["diff"]
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_untracked_file(
+    controllers: RemoteControllers, tmp_path: Path
+) -> None:
+    """Untracked files are reported as full-file additions."""
+    workspace = tmp_path / "workspace"
+    _init_git_repo(workspace)
+    (workspace / "tracked.txt").write_text("stable\n", encoding="utf-8")
+    _commit(workspace, "initial")
+    (workspace / "untracked.txt").write_text("new file content\n", encoding="utf-8")
+
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+    result = await controllers.call("workspace/diff", {**owner, "sessionId": "diff"})
+
+    changes = {c["path"]: c for c in result["changes"]}
+    assert "untracked.txt" in changes
+    entry = changes["untracked.txt"]
+    assert entry["untracked"] is True
+    assert entry["binary"] is False
+    assert entry["added"] == 1
+    assert entry["removed"] == 0
+    assert "+new file content" in entry["diff"]
+    # Tracked-but-unchanged file should not appear.
+    assert "tracked.txt" not in changes
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_binary_file_marked(
+    controllers: RemoteControllers, tmp_path: Path
+) -> None:
+    """A committed binary file with no working-tree change yields no entries."""
+    workspace = tmp_path / "workspace"
+    _init_git_repo(workspace)
+    (workspace / "image.bin").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x01\x02")
+    _commit(workspace, "initial")
+
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+    result = await controllers.call("workspace/diff", {**owner, "sessionId": "diff"})
+
+    assert result["changes"] == []
+    assert result["reason"] is None
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_binary_untracked_marked(
+    controllers: RemoteControllers, tmp_path: Path
+) -> None:
+    """An untracked binary file is marked binary, no bytes dumped."""
+    workspace = tmp_path / "workspace"
+    _init_git_repo(workspace)
+    (workspace / "image.bin").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x01\x02")
+
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+    result = await controllers.call("workspace/diff", {**owner, "sessionId": "diff"})
+
+    changes = {c["path"]: c for c in result["changes"]}
+    assert "image.bin" in changes
+    entry = changes["image.bin"]
+    assert entry["untracked"] is True
+    assert entry["binary"] is True
+    assert entry["diff"] == ""
+    assert entry["added"] == 0
+    assert entry["removed"] == 0
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_outside_workspace_rejected(
+    controllers: RemoteControllers, tmp_path: Path
+) -> None:
+    """A path outside the session workspace is refused."""
+    workspace = tmp_path / "workspace"
+    _init_git_repo(workspace)
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+    with pytest.raises(ValueError, match="outside the session workspace"):
+        await controllers.call(
+            "workspace/diff", {**owner, "sessionId": "diff", "path": "/etc"}
+        )
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_missing_session(
+    controllers: RemoteControllers, tmp_path: Path
+) -> None:
+    """Unknown sessionId raises, consistent with workspace.changes."""
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+    with pytest.raises(ValueError, match="session not found"):
+        await controllers.call("workspace/diff", {**owner, "sessionId": "missing"})
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_no_owner(
+    controllers: RemoteControllers, tmp_path: Path
+) -> None:
+    """An explicit owner principal is required."""
+    workspace = tmp_path / "workspace"
+    _init_git_repo(workspace)
+    await _make_diff_session(controllers, workspace)
+    with pytest.raises(PermissionError, match="owner principal"):
+        await controllers.call("workspace/diff", {"sessionId": "diff"})
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_no_git_repo(
+    controllers: RemoteControllers, tmp_path: Path
+) -> None:
+    """A non-git workspace returns empty changes with a clear reason."""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    # Do not git init.
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+    result = await controllers.call("workspace/diff", {**owner, "sessionId": "diff"})
+
+    assert result["reason"] is not None
+    assert "git" in result["reason"].lower() or "repository" in result["reason"].lower()
+    assert result["changes"] == []
+    assert result["truncated"] is False
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_path_filter(
+    controllers: RemoteControllers, tmp_path: Path
+) -> None:
+    """The path param confines the diff to that path."""
+    workspace = tmp_path / "workspace"
+    _init_git_repo(workspace)
+    (workspace / "a.txt").write_text("a\n", encoding="utf-8")
+    (workspace / "b.txt").write_text("b\n", encoding="utf-8")
+    _commit(workspace, "initial")
+    (workspace / "a.txt").write_text("a MODIFIED\n", encoding="utf-8")
+
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+    result = await controllers.call(
+        "workspace/diff",
+        {**owner, "sessionId": "diff", "path": str(workspace / "a.txt")},
+    )
+
+    changes = {c["path"]: c for c in result["changes"]}
+    assert set(changes) == {"a.txt"}
+    assert changes["a.txt"]["removed"] >= 1
+    assert "MODIFIED" in changes["a.txt"]["diff"]
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_max_files_bounds(
+    controllers: RemoteControllers, tmp_path: Path
+) -> None:
+    """maxFiles bounds the number of changes; truncation is flagged."""
+    workspace = tmp_path / "workspace"
+    _init_git_repo(workspace)
+    for i in range(5):
+        (workspace / f"file{i}.txt").write_text(f"content {i}\n", encoding="utf-8")
+    _commit(workspace, "initial")
+    for i in range(5):
+        (workspace / f"file{i}.txt").write_text(
+            f"content {i} modified\n", encoding="utf-8"
+        )
+
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+    result = await controllers.call(
+        "workspace/diff", {**owner, "sessionId": "diff", "maxFiles": 2}
+    )
+
+    assert result["truncated"] is True
+    assert len(result["changes"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_validation(
+    controllers: RemoteControllers, tmp_path: Path
+) -> None:
+    """Invalid params are rejected like workspace.changes."""
+    workspace = tmp_path / "workspace"
+    _init_git_repo(workspace)
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+    with pytest.raises(ValueError, match="path"):
+        await controllers.call(
+            "workspace/diff", {**owner, "sessionId": "diff", "path": ""}
+        )
+    with pytest.raises(ValueError, match="maxFiles"):
+        await controllers.call(
+            "workspace/diff", {**owner, "sessionId": "diff", "maxFiles": 0}
+        )
+    with pytest.raises(ValueError, match="maxFiles"):
+        await controllers.call(
+            "workspace/diff", {**owner, "sessionId": "diff", "maxFiles": 999}
+        )
+    with pytest.raises(ValueError, match="maxBytes"):
+        await controllers.call(
+            "workspace/diff", {**owner, "sessionId": "diff", "maxBytes": 0}
+        )
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_tracked_binary_modification(
+    controllers: RemoteControllers, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A tracked binary file modification is flagged binary, no bytes dumped."""
+    workspace = tmp_path / "workspace"
+    _init_git_repo(workspace)
+    (workspace / "image.bin").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x01\x02")
+    _commit(workspace, "initial")
+    # Modify the binary file in the working tree.
+    (workspace / "image.bin").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x01\x02\x03")
+
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+    result = await controllers.call("workspace/diff", {**owner, "sessionId": "diff"})
+
+    changes = {c["path"]: c for c in result["changes"]}
+    assert "image.bin" in changes
+    entry = changes["image.bin"]
+    assert entry["binary"] is True
+    assert entry["diff"] == ""
+    assert entry["added"] == 0
+    assert entry["removed"] == 0
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_git_unavailable(
+    controllers: RemoteControllers, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When git cannot be spawned, empty changes with a reason, no crash."""
+    import asyncio as _asyncio
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+
+    async def _boom(*args: Any, **kwargs: Any) -> _asyncio.subprocess.Process:
+        raise OSError("git not found")
+
+    monkeypatch.setattr(_asyncio, "create_subprocess_exec", _boom)
+    result = await controllers.call("workspace/diff", {**owner, "sessionId": "diff"})
+
+    assert result["reason"] is not None
+    assert "git" in result["reason"].lower()
+    assert result["changes"] == []
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_max_bytes_truncation(
+    controllers: RemoteControllers, tmp_path: Path
+) -> None:
+    """maxBytes truncates diff output and flags truncation."""
+    workspace = tmp_path / "workspace"
+    _init_git_repo(workspace)
+    (workspace / "a.txt").write_text("x\n" * 500, encoding="utf-8")
+    (workspace / "b.txt").write_text("z\n" * 500, encoding="utf-8")
+    _commit(workspace, "initial")
+    (workspace / "a.txt").write_text("y\n" * 500, encoding="utf-8")
+    (workspace / "b.txt").write_text("w\n" * 500, encoding="utf-8")
+
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+    # Small byte budget: first file fits, second does not.
+    result = await controllers.call(
+        "workspace/diff",
+        {**owner, "sessionId": "diff", "maxBytes": 200},
+    )
+
+    assert result["truncated"] is True
+    assert len(result["changes"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_max_files_untracked_truncation(
+    controllers: RemoteControllers, tmp_path: Path
+) -> None:
+    """maxFiles truncates untracked files and flags truncation."""
+    workspace = tmp_path / "workspace"
+    _init_git_repo(workspace)
+    for i in range(5):
+        (workspace / f"untracked{i}.txt").write_text(f"u{i}\n", encoding="utf-8")
+
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+    result = await controllers.call(
+        "workspace/diff", {**owner, "sessionId": "diff", "maxFiles": 2}
+    )
+
+    assert result["truncated"] is True
+    assert len(result["changes"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_untracked_no_trailing_newline(
+    controllers: RemoteControllers, tmp_path: Path
+) -> None:
+    """Untracked file without trailing newline is still reported."""
+    workspace = tmp_path / "workspace"
+    _init_git_repo(workspace)
+    (workspace / "nonewline.txt").write_text("no trailing newline", encoding="utf-8")
+
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+    result = await controllers.call("workspace/diff", {**owner, "sessionId": "diff"})
+
+    changes = {c["path"]: c for c in result["changes"]}
+    assert "nonewline.txt" in changes
+    entry = changes["nonewline.txt"]
+    assert entry["added"] == 1
+    assert "+no trailing newline" in entry["diff"]
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_untracked_maxbytes_truncation(
+    controllers: RemoteControllers, tmp_path: Path
+) -> None:
+    """maxBytes truncates untracked files and flags truncation."""
+    workspace = tmp_path / "workspace"
+    _init_git_repo(workspace)
+    for i in range(5):
+        (workspace / f"u{i}.txt").write_text("content " * 100, encoding="utf-8")
+
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+    result = await controllers.call(
+        "workspace/diff",
+        {**owner, "sessionId": "diff", "maxFiles": 100, "maxBytes": 100},
+    )
+
+    assert result["truncated"] is True
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_untracked_read_error(
+    controllers: RemoteControllers, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An untracked file that cannot be read is skipped."""
+    from pathlib import Path as _Path
+
+    workspace = tmp_path / "workspace"
+    _init_git_repo(workspace)
+    (workspace / "unreadable.txt").write_text("secret\n", encoding="utf-8")
+
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+
+    real_read_bytes = _Path.read_bytes
+
+    def _boom(self: _Path) -> bytes:
+        if self.name == "unreadable.txt":
+            raise OSError("cannot read")
+        return real_read_bytes(self)
+
+    monkeypatch.setattr(_Path, "read_bytes", _boom)
+    result = await controllers.call("workspace/diff", {**owner, "sessionId": "diff"})
+
+    changes = {c["path"]: c for c in result["changes"]}
+    assert "unreadable.txt" not in changes
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_probe_false(
+    controllers: RemoteControllers, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """git rev-parse exits 0 but reports not-inside-work-tree."""
+    import asyncio as _asyncio
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+
+    class _FalseProc:
+        returncode = 0
+
+        async def communicate(self) -> tuple[bytes, bytes]:
+            return b"false\n", b""
+
+    async def _fake_exec(*args: Any, **kwargs: Any) -> _FalseProc:
+        if args[0] == "git" and "--is-inside-work-tree" in args:
+            return _FalseProc()
+        raise AssertionError(f"unexpected git call: {args}")
+
+    monkeypatch.setattr(_asyncio, "create_subprocess_exec", _fake_exec)
+    result = await controllers.call("workspace/diff", {**owner, "sessionId": "diff"})
+
+    assert result["reason"] == "not a git repository"
+    assert result["changes"] == []
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_numstat_malformed(
+    controllers: RemoteControllers, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Malformed numstat output is skipped without crashing."""
+    import asyncio as _asyncio
+
+    workspace = tmp_path / "workspace"
+    _init_git_repo(workspace)
+    (workspace / "tracked.txt").write_text("content\n", encoding="utf-8")
+    _commit(workspace, "initial")
+    (workspace / "tracked.txt").write_text("modified\n", encoding="utf-8")
+
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+
+    class _Proc:
+        def __init__(self, out: bytes) -> None:
+            self.returncode = 0
+            self._out = out
+
+        async def communicate(self) -> tuple[bytes, bytes]:
+            return self._out, b""
+
+    call_count = [0]
+
+    async def _fake_exec(*args: Any, **kwargs: Any) -> _Proc:
+        call_count[0] += 1
+        if "--numstat" in args:
+            # One well-formed line, one malformed line (only 2 tab parts).
+            return _Proc(b"1\t1\ttracked.txt\nbad\tline\n")
+        if "rev-parse" in args:
+            return _Proc(b"true\n")
+        if "diff" in args and "--no-color" in args:
+            return _Proc(
+                b"diff --git c/tracked.txt w/tracked.txt\n--- c/tracked.txt\n+++ w/tracked.txt\n@@ -1 +1 @@\n-content\n+modified\n"
+            )
+        if "ls-files" in args:
+            return _Proc(b"")
+        raise AssertionError(f"unexpected call: {args}")
+
+    monkeypatch.setattr(_asyncio, "create_subprocess_exec", _fake_exec)
+    result = await controllers.call("workspace/diff", {**owner, "sessionId": "diff"})
+
+    changes = {c["path"]: c for c in result["changes"]}
+    assert "tracked.txt" in changes
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_untracked_seen_paths(
+    controllers: RemoteControllers, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An untracked path already seen from tracked diff is skipped."""
+    import asyncio as _asyncio
+
+    workspace = tmp_path / "workspace"
+    _init_git_repo(workspace)
+    (workspace / "tracked.txt").write_text("content\n", encoding="utf-8")
+    _commit(workspace, "initial")
+    (workspace / "tracked.txt").write_text("modified\n", encoding="utf-8")
+
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+
+    class _Proc:
+        def __init__(self, out: bytes) -> None:
+            self.returncode = 0
+            self._out = out
+
+        async def communicate(self) -> tuple[bytes, bytes]:
+            return self._out, b""
+
+    async def _fake_exec(*args: Any, **kwargs: Any) -> _Proc:
+        if "--numstat" in args:
+            return _Proc(b"1\t1\ttracked.txt\n")
+        if "rev-parse" in args:
+            return _Proc(b"true\n")
+        if "diff" in args and "--no-color" in args:
+            return _Proc(
+                b"diff --git c/tracked.txt w/tracked.txt\n--- c/tracked.txt\n+++ w/tracked.txt\n@@ -1 +1 @@\n-content\n+modified\n"
+            )
+        if "ls-files" in args:
+            # Return a path already seen from tracked changes → line 1216 continue.
+            return _Proc(b"tracked.txt\n")
+        raise AssertionError(f"unexpected call: {args}")
+
+    monkeypatch.setattr(_asyncio, "create_subprocess_exec", _fake_exec)
+    result = await controllers.call("workspace/diff", {**owner, "sessionId": "diff"})
+
+    changes = result["changes"]
+    # tracked.txt appears once (from tracked diff), not duplicated as untracked.
+    assert len(changes) == 1
+    assert changes[0]["path"] == "tracked.txt"
+    assert changes[0]["untracked"] is False
+
+
+def test_workspace_diff_handler_registered() -> None:
+    """Counterfactual: on the base commit ``workspace/diff`` is unknown.
+
+    On base, ``RemoteControllers(...).handlers`` has no ``workspace/diff`` key,
+    so a call raised ``ValueError: unknown remote method: workspace/diff``.
+    The method is now registered on the instance ``handlers`` map.
+    """
+    from magimoire.remote.controllers import RemoteControllers
+
+    controllers = RemoteControllers(SimpleNamespace())  # type: ignore[arg-type]
+    assert "workspace/diff" in controllers.handlers

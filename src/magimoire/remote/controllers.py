@@ -15,6 +15,7 @@ import re
 import sys
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
+from pathlib import Path
 from typing import Any, cast
 
 from magimoire.agent.cancellation import AbortSignal
@@ -244,6 +245,48 @@ def _require_string(params: Mapping[str, Any], key: str) -> str:
     return value
 
 
+_DIFF_FILE_RE = re.compile(r"^diff --git \S+/(.*) \S+/(.*)$")
+
+_DIFF_BINARY_PREFIX = "Binary files "
+_DIFF_NEW_FILE_PREFIX = "diff --git /dev/null b/"
+
+
+def _parse_diff_sections(text: str) -> list[dict[str, Any]]:
+    """Split a unified ``git diff`` text into per-file sections.
+
+    Returns a list of dicts with keys ``path``, ``diff_lines``, ``added``,
+    ``removed`` and ``binary``. Binary files are flagged but carry no
+    ``+``/``-`` line content (git omits it).
+    """
+    sections: list[dict[str, Any]] = []
+    current: dict[str, Any] | None = None
+    for line in text.split("\n"):
+        m = _DIFF_FILE_RE.match(line)
+        if m:
+            if current is not None:
+                sections.append(current)
+            current = {
+                "path": m.group(2),
+                "diff_lines": [line],
+                "added": 0,
+                "removed": 0,
+                "binary": False,
+            }
+            continue
+        if line.startswith(_DIFF_BINARY_PREFIX) and current is not None:
+            current["binary"] = True
+            continue
+        if current is not None:
+            current["diff_lines"].append(line)
+            if line.startswith("+") and not line.startswith("+++"):
+                current["added"] += 1
+            elif line.startswith("-") and not line.startswith("---"):
+                current["removed"] += 1
+    if current is not None:
+        sections.append(current)
+    return sections
+
+
 class RemoteControllers:
     """Typed host API over sessions, workspace, jobs, settings and terminals."""
 
@@ -275,6 +318,7 @@ class RemoteControllers:
             "workspace/changes": self.workspace_changes,
             "workspace/changes/close": self.workspace_changes_close,
             "workspace/changes/events": self.workspace_changes_events,
+            "workspace/diff": self.workspace_diff,
             "job/list": self.job_list,
             "job/get": self.job_get,
             "job/read": self.job_read,
@@ -979,6 +1023,240 @@ class RemoteControllers:
             raise ValueError("path must be a non-empty string")
         entries = await self.ctx.fs.list_dir(await self.ctx.fs.resolve(path))
         return {"path": path, "entries": list(entries)}
+
+    async def workspace_diff(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Return a real git diff (working tree vs HEAD) for the session workspace.
+
+        Source of truth is the working tree compared against HEAD in the
+        session workspace root. Untracked files are reported as full-file
+        additions; binary files are marked without dumping bytes. Output is
+        bounded by maxFiles/maxBytes with truncation flagged.
+        """
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        path_value = params.get("path")
+        if path_value is not None and (
+            not isinstance(path_value, str) or not path_value
+        ):
+            raise ValueError("path must be a non-empty string")
+        max_files = params.get("maxFiles", 50)
+        if (
+            isinstance(max_files, bool)
+            or not isinstance(max_files, int)
+            or not 1 <= max_files <= 200
+        ):
+            raise ValueError("maxFiles must be between 1 and 200")
+        max_bytes = params.get("maxBytes", 65536)
+        if (
+            isinstance(max_bytes, bool)
+            or not isinstance(max_bytes, int)
+            or not 1 <= max_bytes <= DEFAULT_WORKSPACE_MAX_BYTES
+        ):
+            raise ValueError("maxBytes must be a positive bounded integer")
+
+        session = self.ctx.sessions.read(session_id)
+        if session is None:
+            raise ValueError(f"session not found: {session_id}")
+        header = getattr(session, "header", {})
+        cwd = header.get("cwd") if isinstance(header, dict) else None
+        root = await self.ctx.fs.resolve(str(cwd or "."))
+        target = await self.ctx.fs.resolve(path_value or str(cwd or "."))
+        if not self.ctx.fs.contains(root, target):
+            raise ValueError("path lies outside the session workspace")
+        root_abs = str(self.ctx.fs.process_path(root))
+        target_abs = str(self.ctx.fs.process_path(target))
+
+        # Git pathspec relative to the repo root.
+        if target_abs == root_abs:
+            pathspec = ""
+        else:
+            pathspec = os.path.relpath(target_abs, root_abs).replace(os.sep, "/")
+
+        changes: list[dict[str, Any]] = []
+        truncated = False
+        reason: str | None = None
+
+        # Probe: is git available and is this a git repo?
+        try:
+            probe = await asyncio.create_subprocess_exec(
+                "git",
+                "-C",
+                root_abs,
+                "rev-parse",
+                "--is-inside-work-tree",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, _stderr = await asyncio.wait_for(probe.communicate(), timeout=10)
+        except (OSError, TimeoutError):
+            probe = None
+            stdout = b""
+
+        if probe is None or probe.returncode != 0:
+            reason = "git unavailable or not a git repository"
+        elif stdout.decode("utf-8", errors="replace").strip() != "true":
+            reason = "not a git repository"
+        else:
+            changes, truncated = await self._collect_diff(
+                root_abs, pathspec, max_files, max_bytes
+            )
+
+        return {
+            "sessionId": session_id,
+            "root": root_abs,
+            "reason": reason,
+            "truncated": truncated,
+            "changes": changes,
+        }
+
+    async def _collect_diff(
+        self, root_abs: str, pathspec: str, max_files: int, max_bytes: int
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """Collect per-file git diff entries, bounded by max_files/max_bytes."""
+        # Line counts per file via numstat (also flags binary files).
+        numstat_args = ["git", "-C", root_abs, "diff", "--numstat", "HEAD"]
+        if pathspec:
+            numstat_args.extend(["--", pathspec])
+        ns_proc = await asyncio.create_subprocess_exec(
+            *numstat_args,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        ns_stdout, _ns_stderr = await asyncio.wait_for(
+            ns_proc.communicate(), timeout=30
+        )
+        numstat_text = ns_stdout.decode("utf-8", errors="replace")
+
+        counts: dict[str, tuple[int, int, bool]] = {}
+        for line in numstat_text.split("\n"):
+            if not line:
+                continue
+            parts = line.split("\t")
+            if len(parts) < 3:
+                continue
+            added_raw, removed_raw, path = parts[0], parts[1], parts[2]
+            is_binary = added_raw == "-" and removed_raw == "-"
+            added = 0 if is_binary else int(added_raw)
+            removed = 0 if is_binary else int(removed_raw)
+            counts[path] = (added, removed, is_binary)
+
+        # Unified diff text, split into per-file sections.
+        diff_args = ["git", "-C", root_abs, "diff", "--no-color", "HEAD"]
+        if pathspec:
+            diff_args.extend(["--", pathspec])
+        diff_proc = await asyncio.create_subprocess_exec(
+            *diff_args,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        diff_stdout, _diff_stderr = await asyncio.wait_for(
+            diff_proc.communicate(), timeout=30
+        )
+        sections = _parse_diff_sections(diff_stdout.decode("utf-8", errors="replace"))
+
+        changes: list[dict[str, Any]] = []
+        seen_paths: set[str] = set()
+        total_bytes = 0
+        truncated = False
+
+        for section in sections:
+            path = section["path"]
+            seen_paths.add(path)
+            if len(changes) >= max_files:
+                truncated = True
+                break
+            added, removed, is_binary = counts.get(path, (0, 0, False))
+            section_text = "\n".join(section["diff_lines"])
+            section_bytes = len(section_text.encode("utf-8"))
+            if total_bytes + section_bytes > max_bytes and changes:
+                truncated = True
+                break
+            changes.append(
+                {
+                    "path": path,
+                    "added": added,
+                    "removed": removed,
+                    "diff": "" if is_binary else section_text,
+                    "binary": is_binary,
+                    "untracked": False,
+                }
+            )
+            total_bytes += section_bytes
+
+        # Untracked files: report as full-file additions.
+        ls_args = [
+            "git",
+            "-C",
+            root_abs,
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+        ]
+        if pathspec:
+            ls_args.extend(["--", pathspec])
+        ls_proc = await asyncio.create_subprocess_exec(
+            *ls_args,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        ls_stdout, _ls_stderr = await asyncio.wait_for(
+            ls_proc.communicate(), timeout=30
+        )
+        untracked = [
+            line
+            for line in ls_stdout.decode("utf-8", errors="replace").split("\n")
+            if line
+        ]
+
+        for path in untracked:
+            if len(changes) >= max_files:
+                truncated = True
+                break
+            if path in seen_paths:
+                continue
+            full = os.path.join(root_abs, path)
+            # Read bytes once off the blocking thread pool, then classify.
+            try:
+                data = await asyncio.to_thread(Path(full).read_bytes)
+            except OSError:
+                continue
+            # Detect binary via a null-byte sample.
+            if b"\0" in data[:8192]:
+                changes.append(
+                    {
+                        "path": path,
+                        "added": 0,
+                        "removed": 0,
+                        "diff": "",
+                        "binary": True,
+                        "untracked": True,
+                    }
+                )
+                continue
+            content = data.decode("utf-8", errors="replace")
+            lines = content.split("\n")
+            if lines and lines[-1] == "":
+                lines.pop()
+            diff_lines = [_DIFF_NEW_FILE_PREFIX + path, "new file mode 100644"]
+            diff_lines.extend("+" + line for line in lines)
+            section_text = "\n".join(diff_lines)
+            section_bytes = len(section_text.encode("utf-8"))
+            if total_bytes + section_bytes > max_bytes and changes:
+                truncated = True
+                break
+            changes.append(
+                {
+                    "path": path,
+                    "added": len(lines),
+                    "removed": 0,
+                    "diff": section_text,
+                    "binary": False,
+                    "untracked": True,
+                }
+            )
+            total_bytes += section_bytes
+
+        return changes, truncated
 
     # jobs
     def _jobs(self) -> Any:
