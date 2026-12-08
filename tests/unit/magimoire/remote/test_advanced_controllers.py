@@ -928,13 +928,18 @@ async def test_workspace_diff_numstat_malformed(
     async def _fake_exec(*args: Any, **kwargs: Any) -> _Proc:
         call_count[0] += 1
         if "--numstat" in args:
-            # One well-formed line, one malformed line (only 2 tab parts).
-            return _Proc(b"1\t1\ttracked.txt\nbad\tline\n")
+            # NUL-terminated records: one well-formed, one malformed.
+            return _Proc(b"1\t1\ttracked.txt\0bad\tline\0")
         if "rev-parse" in args:
             return _Proc(b"true\n")
         if "diff" in args and "--no-color" in args:
             return _Proc(
-                b"diff --git c/tracked.txt w/tracked.txt\n--- c/tracked.txt\n+++ w/tracked.txt\n@@ -1 +1 @@\n-content\n+modified\n"
+                b"diff --git a/tracked.txt b/tracked.txt\n"
+                b"--- a/tracked.txt\n"
+                b"+++ b/tracked.txt\n"
+                b"@@ -1 +1 @@\n"
+                b"-content\n"
+                b"+modified\n"
             )
         if "ls-files" in args:
             return _Proc(b"")
@@ -973,16 +978,21 @@ async def test_workspace_diff_untracked_seen_paths(
 
     async def _fake_exec(*args: Any, **kwargs: Any) -> _Proc:
         if "--numstat" in args:
-            return _Proc(b"1\t1\ttracked.txt\n")
+            return _Proc(b"1\t1\ttracked.txt\0")
         if "rev-parse" in args:
             return _Proc(b"true\n")
         if "diff" in args and "--no-color" in args:
             return _Proc(
-                b"diff --git c/tracked.txt w/tracked.txt\n--- c/tracked.txt\n+++ w/tracked.txt\n@@ -1 +1 @@\n-content\n+modified\n"
+                b"diff --git a/tracked.txt b/tracked.txt\n"
+                b"--- a/tracked.txt\n"
+                b"+++ b/tracked.txt\n"
+                b"@@ -1 +1 @@\n"
+                b"-content\n"
+                b"+modified\n"
             )
         if "ls-files" in args:
-            # Return a path already seen from tracked changes → line 1216 continue.
-            return _Proc(b"tracked.txt\n")
+            # Return a path already seen from tracked changes → continue.
+            return _Proc(b"tracked.txt\0")
         raise AssertionError(f"unexpected call: {args}")
 
     monkeypatch.setattr(_asyncio, "create_subprocess_exec", _fake_exec)
@@ -993,6 +1003,357 @@ async def test_workspace_diff_untracked_seen_paths(
     assert len(changes) == 1
     assert changes[0]["path"] == "tracked.txt"
     assert changes[0]["untracked"] is False
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_special_char_filenames(
+    controllers: RemoteControllers, tmp_path: Path
+) -> None:
+    """F1: Non-ASCII and tab-in-name filenames are reported verbatim."""
+    workspace = tmp_path / "workspace"
+    _init_git_repo(workspace)
+    # Non-ASCII filename (tracked, then modified)
+    (workspace / "résumé.txt").write_text("café\n", encoding="utf-8")
+    _commit(workspace, "initial")
+    (workspace / "résumé.txt").write_text("café MODIFIED\n", encoding="utf-8")
+    # Tab-in-name filename (untracked, created after commit)
+    (workspace / "file\twith\ttab.txt").write_text("tabbed\n", encoding="utf-8")
+
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+    result = await controllers.call("workspace/diff", {**owner, "sessionId": "diff"})
+
+    assert result["reason"] is None
+    changes = {c["path"]: c for c in result["changes"]}
+    # Non-ASCII modified file should appear with verbatim path.
+    assert "résumé.txt" in changes
+    assert changes["résumé.txt"]["untracked"] is False
+    assert changes["résumé.txt"]["binary"] is False
+    assert changes["résumé.txt"]["removed"] >= 1
+    assert "MODIFIED" in changes["résumé.txt"]["diff"]
+    # Tab-in-name untracked file should appear verbatim.
+    assert "file\twith\ttab.txt" in changes
+    assert changes["file\twith\ttab.txt"]["untracked"] is True
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_git_timeout(
+    controllers: RemoteControllers, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """F2: git subprocess timeout returns reason, changes [], no exception."""
+    import asyncio as _asyncio
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+
+    async def _timeout(*args: Any, **kwargs: Any) -> None:
+        raise TimeoutError("git timed out")
+
+    monkeypatch.setattr(_asyncio, "create_subprocess_exec", _timeout)
+    result = await controllers.call("workspace/diff", {**owner, "sessionId": "diff"})
+
+    assert result["reason"] is not None
+    assert "timed out" in result["reason"]
+    assert result["changes"] == []
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_git_oserror(
+    controllers: RemoteControllers, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """F2: git subprocess OSError returns reason, changes [], no exception."""
+    import asyncio as _asyncio
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+
+    async def _boom(*args: Any, **kwargs: Any) -> None:
+        raise OSError("git binary not found")
+
+    monkeypatch.setattr(_asyncio, "create_subprocess_exec", _boom)
+    result = await controllers.call("workspace/diff", {**owner, "sessionId": "diff"})
+
+    assert result["reason"] is not None
+    assert "git binary not found" in result["reason"]
+    assert result["changes"] == []
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_unborn_head_reason(
+    controllers: RemoteControllers, tmp_path: Path
+) -> None:
+    """F3: Unborn HEAD (no commits) returns non-empty reason, empty changes."""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    # No git init → not a repo at all → rev-parse fails.
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+    result = await controllers.call("workspace/diff", {**owner, "sessionId": "diff"})
+
+    assert result["reason"] is not None
+    assert result["changes"] == []
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_unborn_head_with_untracked(
+    controllers: RemoteControllers, tmp_path: Path
+) -> None:
+    """F3: Unborn HEAD with untracked file reports file + reason."""
+    workspace = tmp_path / "workspace"
+    _init_git_repo(workspace)
+    # No commits → unborn HEAD. Untracked file present.
+    (workspace / "orphan.txt").write_text("orphan\n", encoding="utf-8")
+
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+    result = await controllers.call("workspace/diff", {**owner, "sessionId": "diff"})
+
+    # Untracked file is still reported even though tracked diff is unavailable.
+    changes = {c["path"]: c for c in result["changes"]}
+    assert "orphan.txt" in changes
+    assert changes["orphan.txt"]["untracked"] is True
+    # Reason explains why tracked diff is missing.
+    assert result["reason"] is not None
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_probe_nonzero_rc(
+    controllers: RemoteControllers, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """probe rev-parse returns non-zero exit → reason, no exception."""
+    import asyncio as _asyncio
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+
+    class _Proc:
+        returncode = 128
+
+        async def communicate(self) -> tuple[bytes, bytes]:
+            return b"", b"fatal: not a git repository"
+
+    async def _fake_exec(*args: Any, **kwargs: Any) -> _Proc:
+        return _Proc()
+
+    monkeypatch.setattr(_asyncio, "create_subprocess_exec", _fake_exec)
+    result = await controllers.call("workspace/diff", {**owner, "sessionId": "diff"})
+
+    assert result["reason"] is not None
+    assert "git failed" in result["reason"]
+    assert result["changes"] == []
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_numstat_nonhead_error(
+    controllers: RemoteControllers, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """numstat fails with non-HEAD error → reason, changes []."""
+    import asyncio as _asyncio
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+
+    class _Proc:
+        def __init__(self, out: bytes, rc: int, stderr: bytes = b"") -> None:
+            self.returncode = rc
+            self._out = out
+            self._stderr = stderr
+
+        async def communicate(self) -> tuple[bytes, bytes]:
+            return self._out, self._stderr
+
+    call_order = [0]
+
+    async def _fake_exec(*args: Any, **kwargs: Any) -> _Proc:
+        call_order[0] += 1
+        if "rev-parse" in args:
+            return _Proc(b"true\n", 0)
+        if "--numstat" in args:
+            return _Proc(b"", 1)  # non-HEAD error
+        raise AssertionError(f"unexpected call: {args}")
+
+    monkeypatch.setattr(_asyncio, "create_subprocess_exec", _fake_exec)
+    result = await controllers.call("workspace/diff", {**owner, "sessionId": "diff"})
+
+    assert result["reason"] is not None
+    assert result["changes"] == []
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_diff_nonhead_error(
+    controllers: RemoteControllers, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """diff fails with non-HEAD error → reason, changes []."""
+    import asyncio as _asyncio
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+
+    class _Proc:
+        def __init__(self, out: bytes, rc: int, stderr: bytes = b"") -> None:
+            self.returncode = rc
+            self._out = out
+            self._stderr = stderr
+
+        async def communicate(self) -> tuple[bytes, bytes]:
+            return self._out, self._stderr
+
+    async def _fake_exec(*args: Any, **kwargs: Any) -> _Proc:
+        if "rev-parse" in args:
+            return _Proc(b"true\n", 0)
+        if "--numstat" in args:
+            return _Proc(b"", 0)  # success, no changes
+        if "--no-color" in args:
+            return _Proc(b"", 1)  # non-HEAD error
+        raise AssertionError(f"unexpected call: {args}")
+
+    monkeypatch.setattr(_asyncio, "create_subprocess_exec", _fake_exec)
+    result = await controllers.call("workspace/diff", {**owner, "sessionId": "diff"})
+
+    assert result["reason"] is not None
+    assert result["changes"] == []
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_diff_head_error(
+    controllers: RemoteControllers, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """diff fails with HEAD error while numstat succeeds → reason from diff."""
+    import asyncio as _asyncio
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+
+    class _Proc:
+        def __init__(self, out: bytes, rc: int, stderr: bytes = b"") -> None:
+            self.returncode = rc
+            self._out = out
+            self._stderr = stderr
+
+        async def communicate(self) -> tuple[bytes, bytes]:
+            return self._out, self._stderr
+
+    async def _fake_exec(*args: Any, **kwargs: Any) -> _Proc:
+        if "rev-parse" in args:
+            return _Proc(b"true\n", 0)
+        if "--numstat" in args:
+            return _Proc(b"", 0)  # HEAD exists, no changes
+        if "--no-color" in args:
+            # diff fails with HEAD-related stderr
+            return _Proc(
+                b"", 128, stderr=b"fatal: ambiguous argument 'HEAD': unknown revision\n"
+            )
+        if "ls-files" in args:
+            return _Proc(b"", 0)  # no untracked files
+        raise AssertionError(f"unexpected call: {args}")
+
+    monkeypatch.setattr(_asyncio, "create_subprocess_exec", _fake_exec)
+    result = await controllers.call("workspace/diff", {**owner, "sessionId": "diff"})
+
+    assert result["reason"] is not None
+    assert result["changes"] == []
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_ls_files_error(
+    controllers: RemoteControllers, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ls-files fails → reason, changes []."""
+    import asyncio as _asyncio
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+
+    class _Proc:
+        def __init__(self, out: bytes, rc: int, stderr: bytes = b"") -> None:
+            self.returncode = rc
+            self._out = out
+            self._stderr = stderr
+
+        async def communicate(self) -> tuple[bytes, bytes]:
+            return self._out, self._stderr
+
+    async def _fake_exec(*args: Any, **kwargs: Any) -> _Proc:
+        if "rev-parse" in args:
+            return _Proc(b"true\n", 0)
+        if "--numstat" in args:
+            return _Proc(b"", 0)  # success, no changes
+        if "--no-color" in args:
+            return _Proc(b"", 0)  # success, no sections
+        if "ls-files" in args:
+            return _Proc(b"", 1)  # error
+        raise AssertionError(f"unexpected call: {args}")
+
+    monkeypatch.setattr(_asyncio, "create_subprocess_exec", _fake_exec)
+    result = await controllers.call("workspace/diff", {**owner, "sessionId": "diff"})
+
+    assert result["reason"] is not None
+    assert result["changes"] == []
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_untracked_stat_error(
+    controllers: RemoteControllers, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """os.path.getsize raises OSError on untracked file → skipped, no crash."""
+    import os as _os
+
+    workspace = tmp_path / "workspace"
+    _init_git_repo(workspace)
+    (workspace / "ghost.txt").write_text("ghost\n", encoding="utf-8")
+
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+
+    real_getsize = _os.path.getsize
+
+    def _boom(path: str) -> int:
+        if "ghost" in str(path):
+            raise OSError("no such file")
+        return real_getsize(path)
+
+    monkeypatch.setattr(_os.path, "getsize", _boom)
+    result = await controllers.call("workspace/diff", {**owner, "sessionId": "diff"})
+
+    changes = {c["path"]: c for c in result["changes"]}
+    assert "ghost.txt" not in changes
+
+
+@pytest.mark.asyncio
+async def test_workspace_diff_untracked_remaining_zero(
+    controllers: RemoteControllers, tmp_path: Path
+) -> None:
+    """remaining <= 0 before untracked files → truncated, no crash."""
+    workspace = tmp_path / "workspace"
+    _init_git_repo(workspace)
+    (workspace / "tracked.txt").write_text("x\n" * 1000, encoding="utf-8")
+    _commit(workspace, "initial")
+    (workspace / "tracked.txt").write_text("y\n" * 1000, encoding="utf-8")
+    (workspace / "orphan.txt").write_text("orphan\n", encoding="utf-8")
+
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+    # Tiny maxBytes: tracked diff consumes all budget.
+    result = await controllers.call(
+        "workspace/diff",
+        {**owner, "sessionId": "diff", "maxFiles": 100, "maxBytes": 10},
+    )
+
+    assert result["truncated"] is True
 
 
 def test_workspace_diff_handler_registered() -> None:
