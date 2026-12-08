@@ -734,6 +734,9 @@ async def test_main_async_mock_fallback_runs_before_dispatch(
         seen["providers"] = set(ctx.llm.providers)
 
     monkeypatch.setattr("magimoire.cli.run_repl", spy_repl)
+    # Isolate from the real home dir's stored credentials so the mock
+    # fallback is exercised, not a stored provider.
+    monkeypatch.setenv("MAGITECH_CREDENTIALS_PATH", str(tmp_path / "credentials.yaml"))
 
     await main_async(["--storage", str(tmp_path)])
     assert seen["providers"] == {"mock"}
@@ -1973,6 +1976,9 @@ async def test_non_lane_key_set_undeclared_emits_loud_notice(
     step (declare in profile or Settings).
     """
     monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test-deepseek")
+    # Isolate from the real home dir's stored credentials so the test
+    # exercises the no-provider path, not a stored provider.
+    monkeypatch.setenv("MAGITECH_CREDENTIALS_PATH", str(tmp_path / "credentials.yaml"))
     seen: dict[str, Any] = {}
 
     async def spy_repl(ctx: Any, model: Any = None) -> None:
@@ -2039,6 +2045,8 @@ async def test_explicit_mock_opt_in_registers_mock(
 
     monkeypatch.setattr("magimoire.cli.run_repl", spy_repl)
     monkeypatch.delenv("MAGITECH_MOCK", raising=False)
+    # Isolate from the real home dir's stored credentials.
+    monkeypatch.setenv("MAGITECH_CREDENTIALS_PATH", str(tmp_path / "credentials.yaml"))
 
     await main_async(["--storage", str(tmp_path), "--mock"])
     err = capsys.readouterr().err

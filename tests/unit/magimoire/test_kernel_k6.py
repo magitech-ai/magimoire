@@ -257,6 +257,10 @@ async def test_cli_commands_end_to_end_on_row_boot(
     prints it, ``component list`` reports the empty component set, and
     the repl lists the stored session before exiting.
     """
+    # Isolate from the real home dir's stored credentials so the mock
+    # fallback is exercised, not a stored provider.
+    monkeypatch.setenv("MAGITECH_CREDENTIALS_PATH", str(tmp_path / "credentials.yaml"))
+
     await main_async(["--storage", str(tmp_path), "headless", "Calculate 2+2"])
     headless_out = capsys.readouterr().out
     assert "Default mock response" in headless_out
@@ -303,8 +307,10 @@ async def test_check_bundle_entries_fails_before_flush_on_loop_path() -> None:
         check_bundle_entries(ctx)
     await ctx.flush()
     entries = list(loader.entries())
-    assert len(entries) == 82
-    assert {"credentials", "llm-conduit"} <= {entry.id for entry in entries}
+    assert len(entries) == 83
+    assert {"credentials", "llm-conduit", "tool-session-query"} <= {
+        entry.id for entry in entries
+    }
     check_bundle_entries(ctx)
 
 
@@ -320,11 +326,15 @@ def test_check_bundle_entries_sync_path_settles_at_load() -> None:
     loader = LoaderService(ctx, {"filename": _base_bundle_path()})
     loader.load(_base_bundle_path())
     entries = list(loader.entries())
-    assert len(entries) == 82
-    assert {"credentials", "llm-conduit"} <= {entry.id for entry in entries}
+    assert len(entries) == 83
+    assert {
+        "credentials",
+        "llm-conduit",
+        "tool-session-query",
+    } <= {entry.id for entry in entries}
     enabled = [entry for entry in entries if not entry.disabled]
     disabled = [entry for entry in entries if entry.disabled]
-    assert len(enabled) == 81
+    assert len(enabled) == 82
     assert len(disabled) == 1
     assert all(
         entry.fiber is not None and entry.fiber.state is FiberState.ACTIVE
