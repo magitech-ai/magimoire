@@ -354,3 +354,135 @@ def test_mcp_client_connector_lifecycle() -> None:
     detach2()
     svc.mount_client({"serverName": "srv2"}, session_id="s1")
     assert len(events) == 2
+
+
+@pytest.mark.asyncio
+async def test_apply_mounts_mcp_client_service(tmp_path: Path) -> None:
+    """apply(ctx) registers McpClientService on ctx so session/new can use it."""
+    from magimoire import create_harness
+    from magimoire.mcp.client import McpClientService, apply
+
+    ctx = create_harness(storage_dir=tmp_path)
+    await ctx.flush()
+    apply(ctx)
+    svc = ctx.get("mcpClient", None, strict=False)
+    assert isinstance(svc, McpClientService)
+
+
+@pytest.mark.asyncio
+async def test_mount_servers_awaits_async_connector(tmp_path: Path) -> None:
+    """mount_servers awaits an async mount_client result returned by the registrar."""
+    from magimoire import create_harness
+
+    ctx = create_harness(storage_dir=tmp_path)
+    await ctx.flush()
+
+    class _AsyncRegistrar:
+        def __init__(self) -> None:
+            self.mounted: list[str] = []
+
+        async def mount_client(
+            self, config: dict[str, Any], session_id: str
+        ) -> dict[str, Any]:
+            self.mounted.append(config["serverName"])
+            return dict(config)
+
+    registrar = _AsyncRegistrar()
+
+    result = await mount_servers(
+        ctx,
+        [{"name": "one", "command": "/usr/bin/one"}],
+        str(tmp_path),
+        on_mount=registrar,
+        session_id="s1",
+    )
+
+    assert registrar.mounted == ["one"]
+    assert result[0]["serverName"] == "one"
+    assert result[0]["command"] == "/usr/bin/one"
+
+
+@pytest.mark.asyncio
+async def test_session_close_disposes_mcp_clients(tmp_path: Path) -> None:
+    """session/close calls _dispose_mcp, invoking each connector's disposer."""
+    from magimoire import create_harness
+    from magimoire.mcp.client import McpClientService
+
+    ctx = create_harness(storage_dir=tmp_path)
+    await ctx.flush()
+    ctx.llm.register_provider("mock", MockLLMProvider())
+    ctx.llm.register_adapter(["mock"], MockLlmAdapter())
+    transport = JsonRpcLineTransport(asyncio.StreamReader(), _Writer())  # type: ignore[arg-type]
+    server = AcpServer(ctx, transport, {"provider": "mock", "model": "mock"})
+
+    client_svc = McpClientService(ctx)
+    ctx.provide("mcpClient", client_svc)
+
+    disposed: list[str] = []
+
+    def connector(cfg: dict[str, Any], sid: str) -> Any:
+        disposed.append(cfg["serverName"])
+        return lambda: disposed.append(f"dispose:{cfg['serverName']}")
+
+    client_svc.set_connector(connector)
+
+    created = await server.dispatch(
+        "session/new",
+        {
+            "cwd": str(tmp_path),
+            "mcpServers": [{"name": "one", "command": "/usr/bin/one"}],
+        },
+    )
+    session_id = created["sessionId"]
+    assert disposed == ["one"]
+
+    await server.dispatch("session/close", {"sessionId": session_id})
+    assert disposed == ["one", "dispose:one"]
+
+
+@pytest.mark.asyncio
+async def test_session_new_resume_failure_disposes_mcp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """session/resume failure calls _dispose_mcp then propagates the error."""
+    from magimoire import create_harness
+    from magimoire.mcp.client import McpClientService
+
+    ctx = create_harness(storage_dir=tmp_path)
+    await ctx.flush()
+    ctx.llm.register_provider("mock", MockLLMProvider())
+    ctx.llm.register_adapter(["mock"], MockLlmAdapter())
+    transport = JsonRpcLineTransport(asyncio.StreamReader(), _Writer())  # type: ignore[arg-type]
+    server = AcpServer(ctx, transport, {"provider": "mock", "model": "mock"})
+
+    client_svc = McpClientService(ctx)
+    ctx.provide("mcpClient", client_svc)
+
+    disposed: list[str] = []
+
+    def connector(cfg: dict[str, Any], sid: str) -> Any:
+        disposed.append(cfg["serverName"])
+        return lambda: disposed.append(f"dispose:{cfg['serverName']}")
+
+    client_svc.set_connector(connector)
+
+    agents = ctx.get("agents", None, strict=False)
+
+    async def _fail_resume(*_a: Any, **_k: Any) -> Any:
+        raise RuntimeError("resume failed")
+
+    monkeypatch.setattr(agents, "resume", _fail_resume)
+
+    session_id = "resume-failure-sid"
+
+    with pytest.raises(RuntimeError, match="resume failed"):
+        await server.dispatch(
+            "session/resume",
+            {
+                "sessionId": session_id,
+                "mcpServers": [{"name": "one", "command": "/usr/bin/one"}],
+            },
+        )
+
+    # _dispose_mcp ran (connector disposer invoked) and the error propagated.
+    assert disposed == ["one", "dispose:one"]
