@@ -589,10 +589,8 @@ class LLMService(Service):
             "yes",
             "on",
         }:
-            registrations = self._prepare_routes(["mock"], MockLlmAdapter(), set())
-            if registrations:
-                reg = registrations[0]
-                self._adapters[reg.provider["id"]] = reg
+            reg = self._prepare_routes(["mock"], MockLlmAdapter(), set())[0]
+            self._adapters[reg.provider["id"]] = reg
 
     # ------------------------------------------------------------------
     # Legacy Phase 2 provider API (retained during incremental migration)

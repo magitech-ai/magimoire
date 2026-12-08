@@ -967,11 +967,13 @@ async def main_async(argv: list[str] | None = None) -> int:
             explicit_mock = args.mock or _env_mock_forced()
             if explicit_mock:
                 # Explicit mock opt-in wins even after LANE auto-mount.
-                from magimoire.llm.service import MockLlmAdapter, MockLLMProvider
+                from magimoire.llm.service import MockLLMProvider
 
                 ctx.llm.register_provider("mock", MockLLMProvider())
-                if "mock" not in {p["id"] for p in ctx.llm.list_providers()}:
-                    ctx.llm.register_adapter(["mock"], MockLlmAdapter())
+                # The mock adapter is registered by LLMService.__init__ when
+                # MAGITECH_MOCK is set (which the CLI publishes for --mock) and
+                # re-registered across llm fiber reloads, so no cli-side
+                # adapter registration is needed here.
                 print(
                     "magi: offline mock provider forced via --mock/MAGITECH_MOCK",
                     file=sys.stderr,
@@ -985,8 +987,12 @@ async def main_async(argv: list[str] | None = None) -> int:
                 from magimoire.llm.service import MockLlmAdapter, MockLLMProvider
 
                 ctx.llm.register_provider("mock", MockLLMProvider())
-                if "mock" not in {p["id"] for p in ctx.llm.list_providers()}:
-                    ctx.llm.register_adapter(["mock"], MockLlmAdapter())
+                # Register the mock adapter directly (mirroring
+                # LLMService.__init__) rather than via register_adapter, whose
+                # _commit_routes notify can reload the llm fiber and reset
+                # _adapters before the stdio server resolves its first request.
+                reg = ctx.llm._prepare_routes(["mock"], MockLlmAdapter(), set())[0]
+                ctx.llm._adapters[reg.provider["id"]] = reg
 
         if cmd == "headless":
             effective_model = args.model

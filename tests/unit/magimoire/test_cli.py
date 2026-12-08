@@ -2080,6 +2080,68 @@ async def test_explicit_mock_opt_in_registers_mock(
 
 
 @pytest.mark.asyncio
+async def test_explicit_mock_registers_mock_adapter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    """--mock registers the mock provider AND adapter and a mock call resolves.
+
+    The adapter is registered by LLMService.__init__ when MAGITECH_MOCK is
+    published by the CLI and survives llm fiber reloads, so the stdio server
+    can resolve mock calls.
+    """
+    seen: dict[str, Any] = {}
+
+    async def spy_repl(ctx: Any, model: Any = None) -> None:
+        seen["providers"] = set(ctx.llm.providers)
+        seen["adapters"] = {p["id"] for p in ctx.llm.list_providers()}
+        seen["ctx"] = ctx
+
+    monkeypatch.setattr("magimoire.cli.run_repl", spy_repl)
+    monkeypatch.delenv("MAGITECH_MOCK", raising=False)
+    monkeypatch.setenv("MAGITECH_CREDENTIALS_PATH", str(tmp_path / "credentials.yaml"))
+
+    await main_async(["--storage", str(tmp_path), "--mock"])
+    err = capsys.readouterr().err
+    assert "forced via --mock/MAGITECH_MOCK" in err
+    assert seen["providers"] == {"mock"}
+    assert seen["adapters"] == {"mock"}
+    assert "mock" in seen["ctx"].llm._adapters
+    await seen["ctx"].llm.resolve_call_config({"provider": "mock", "model": "mock"})
+
+
+@pytest.mark.asyncio
+async def test_fallback_no_provider_registers_mock_adapter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    """No-provider fallback registers the mock adapter and a mock call resolves.
+
+    With no --mock and no affirmative MAGITECH_MOCK, LLMService.__init__ does
+    not register the mock adapter, so the CLI registers it directly (wipe-safe,
+    bypassing register_adapter's _commit_routes notify which would reload the
+    llm fiber and reset _adapters).
+    """
+    seen: dict[str, Any] = {}
+
+    async def spy_repl(ctx: Any, model: Any = None) -> None:
+        seen["providers"] = set(ctx.llm.providers)
+        seen["adapters"] = {p["id"] for p in ctx.llm.list_providers()}
+        seen["ctx"] = ctx
+
+    monkeypatch.setattr("magimoire.cli.run_repl", spy_repl)
+    monkeypatch.delenv("MAGITECH_MOCK", raising=False)
+    monkeypatch.setenv("MAGITECH_CREDENTIALS_PATH", str(tmp_path / "credentials.yaml"))
+
+    await main_async(["--storage", str(tmp_path)])
+    err = capsys.readouterr().err
+    assert "forced via --mock/MAGITECH_MOCK" not in err
+    assert "no LLM provider configured" in err
+    assert seen["providers"] == {"mock"}
+    assert seen["adapters"] == {"mock"}
+    assert "mock" in seen["ctx"].llm._adapters
+    await seen["ctx"].llm.resolve_call_config({"provider": "mock", "model": "mock"})
+
+
+@pytest.mark.asyncio
 async def test_lane_key_with_explicit_mock_wins(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
 ) -> None:
