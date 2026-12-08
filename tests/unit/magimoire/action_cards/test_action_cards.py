@@ -734,3 +734,20 @@ async def test_action_cards_edge_cases_and_refusals(tmp_path: Path) -> None:
         )
     )["messages"] == []
     await ctx.root.fiber.dispose()
+
+
+@pytest.mark.asyncio
+async def test_create_automation_refused_without_schedule_service() -> None:
+    """CreateAutomationActionCardKind.execute refuses when schedule is not mounted."""
+    from animas import Context
+
+    ca = CreateAutomationActionCardKind()
+    bare_ctx = Context()
+    assert bare_ctx.get("schedule", None, strict=False) is None
+    res = await ca.execute(
+        bare_ctx,
+        None,
+        {"details": {"name": "N", "instruction": "I", "timing": {"kind": "cron"}}},
+        "create",
+    )
+    assert res == {"status": "refused", "reason": "schedule service is unavailable"}
