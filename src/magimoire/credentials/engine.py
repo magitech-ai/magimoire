@@ -150,13 +150,33 @@ class CredentialService(Service):
         self._load_local_store()
 
     def _resolve_store_path(self) -> Path | None:
+        """Resolve the local credential store path.
+
+        Precedence (highest first):
+
+        1. ``store_path`` explicit config
+        2. ``MAGITECH_CREDENTIALS_PATH`` environment variable
+        3. Explicit ``persist`` config (truthy -> home path, falsy -> None)
+        4. ``MAGIMOIRE_HOME`` environment variable (when persist not set)
+        5. None -> in-memory only
+
+        An explicit ``persist: false`` therefore disables persistence even when
+        ``MAGIMOIRE_HOME`` is set; only an explicit ``persist: true`` or a bare
+        ``MAGIMOIRE_HOME`` (with persist unset) enables the home-dir store.
+        """
         explicit = self.cfg.get("store_path")
         if explicit:
             return Path(str(explicit))
         env_path = os.environ.get("MAGITECH_CREDENTIALS_PATH")
         if env_path:
             return Path(env_path)
-        if self.cfg.get("persist") or os.environ.get("MAGIMOIRE_HOME"):
+        # An explicit persist flag overrides MAGIMOIRE_HOME: persist:false
+        # disables persistence even when MAGIMOIRE_HOME is set.
+        persist = self.cfg.get("persist")
+        if persist is not None:
+            return default_home_dir() / "credentials.yaml" if persist else None
+        # No explicit persist setting: fall back to MAGIMOIRE_HOME.
+        if os.environ.get("MAGIMOIRE_HOME"):
             return default_home_dir() / "credentials.yaml"
         return None
 

@@ -1103,15 +1103,23 @@ async def test_session_query_mounted_in_default_profile(
 async def test_credentials_persist_across_default_boot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Default harness persists credentials to profile home (0600) across restarts."""
-    monkeypatch.setenv("MAGIMOIRE_HOME", str(tmp_path / "home"))
+    """Default harness persists credentials to profile home (0600) across restarts.
+
+    MAGIMOIRE_HOME is unset and HOME is pointed at tmp_path, so
+    default_home_dir() resolves under tmp without MAGIMOIRE_HOME. The base
+    profile's persist:true config is therefore what makes the store write to
+    disk and survive restarts.
+    """
+    monkeypatch.delenv("MAGIMOIRE_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     ctx1 = create_harness()
     await ctx1.flush()
     creds1 = ctx1.get("credentials", None, strict=False)
     assert creds1 is not None
     ref = creds1.credential_ref("TEST_KEY")
     creds1.set(ref, "secret-value")
-    store = Path(str(tmp_path / "home")) / "credentials.yaml"
+    home = Path(str(tmp_path / "home"))
+    store = home / ".magimoire" / "credentials.yaml"
     assert store.is_file()
     assert (store.stat().st_mode & 0o777) == 0o600
 
@@ -1123,3 +1131,76 @@ async def test_credentials_persist_across_default_boot(
     assert creds2.resolve(ref) == ResolvedCredential(
         value="secret-value", source="stored"
     )
+
+
+def test_credentials_persist_false_overrides_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Explicit persist:false wins over MAGIMOIRE_HOME (in-memory only).
+
+    MAGIMOIRE_HOME is set, but persist:false explicitly disables persistence,
+    so _resolve_store_path() returns None and no credentials file is written.
+    """
+    from animas import Context
+
+    from magimoire.credentials.engine import CredentialService
+
+    monkeypatch.setenv("MAGIMOIRE_HOME", str(tmp_path / "home"))
+    ctx = Context()
+    creds = CredentialService(ctx, {"persist": False})
+    # _resolve_store_path returns None -> in-memory store, no file written.
+    assert creds._resolve_store_path() is None
+    ref = creds.credential_ref("TEST_KEY")
+    creds.set(ref, "secret-value")
+    store = Path(str(tmp_path / "home")) / ".magimoire" / "credentials.yaml"
+    assert not store.is_file()
+
+
+def test_credentials_no_persist_config_no_home_is_in_memory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No persist config and no MAGIMOIRE_HOME -> in-memory only.
+
+    default_home_dir() resolves to ~/.magimoire (real home), but since
+    persist is unset and MAGIMOIRE_HOME is unset, _resolve_store_path()
+    returns None and nothing is written to disk.
+    """
+    from animas import Context
+
+    from magimoire.credentials.engine import CredentialService
+
+    monkeypatch.delenv("MAGIMOIRE_HOME", raising=False)
+    # Point HOME at tmp_path so default_home_dir() resolves under tmp.
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    ctx = Context()
+    creds = CredentialService(ctx, {})
+    # _resolve_store_path returns None -> in-memory store, no file written.
+    assert creds._resolve_store_path() is None
+    ref = creds.credential_ref("TEST_KEY")
+    creds.set(ref, "secret-value")
+    store = Path(str(tmp_path / "home")) / ".magimoire" / "credentials.yaml"
+    assert not store.is_file()
+
+
+def test_credentials_no_persist_config_with_home_is_durable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No persist config but MAGIMOIRE_HOME set -> home-dir store is used.
+
+    MAGIMOIRE_HOME is set and persist is unset, so _resolve_store_path()
+    falls back to MAGIMOIRE_HOME and the store is written to disk.
+    """
+    from animas import Context
+
+    from magimoire.credentials.engine import CredentialService
+
+    monkeypatch.setenv("MAGIMOIRE_HOME", str(tmp_path / "home"))
+    ctx = Context()
+    creds = CredentialService(ctx, {})
+    # _resolve_store_path returns the home dir store path.
+    assert creds._resolve_store_path() == Path(tmp_path / "home" / "credentials.yaml")
+    ref = creds.credential_ref("TEST_KEY")
+    creds.set(ref, "secret-value")
+    store = Path(tmp_path / "home") / "credentials.yaml"
+    assert store.is_file()
+    assert (store.stat().st_mode & 0o777) == 0o600
