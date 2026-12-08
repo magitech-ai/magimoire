@@ -1356,6 +1356,59 @@ async def test_workspace_diff_untracked_remaining_zero(
     assert result["truncated"] is True
 
 
+@pytest.mark.asyncio
+async def test_workspace_diff_untracked_section_bytes_truncation(
+    controllers: RemoteControllers, tmp_path: Path
+) -> None:
+    """Untracked file section_bytes exceeds remaining budget → lines 1283-1284.
+
+    Arithmetic:
+      - Tracked change added first (total_bytes = tracked_section_bytes).
+      - maxBytes = tracked_section_bytes + untracked_file_size
+      - remaining = file_size (> 0, passes line 1250 guard)
+      - file_size <= remaining (passes line 1253 guard)
+      - But section_bytes includes git diff headers (> file_size), so
+        total_bytes + section_bytes > maxBytes → truncated=True, break.
+    """
+    workspace = tmp_path / "workspace"
+    _init_git_repo(workspace)
+    (workspace / "tracked.txt").write_text("line1\nline2\nline3\n", encoding="utf-8")
+    _commit(workspace, "initial")
+    (workspace / "tracked.txt").write_text(
+        "line1\nline2 MODIFIED\nline3\nline4\n", encoding="utf-8"
+    )
+    (workspace / "untracked.txt").write_text("hello\n", encoding="utf-8")
+
+    await _make_diff_session(controllers, workspace)
+    owner = {"principal": {"kind": "owner", "id": "probe"}}
+
+    # First call: observe the tracked section size with a generous budget.
+    generous = await controllers.call(
+        "workspace/diff", {**owner, "sessionId": "diff", "maxBytes": 1000000}
+    )
+    assert generous["truncated"] is False
+    tracked_section = generous["changes"][0]
+    tracked_bytes = len(tracked_section["diff"].encode("utf-8"))
+    assert tracked_bytes > 0
+
+    # Set maxBytes so remaining == file_size (passes size guard) but
+    # section_bytes (> file_size due to headers) exceeds the budget.
+    untracked_file_size = len(b"hello\n")
+    max_bytes = tracked_bytes + untracked_file_size
+
+    result = await controllers.call(
+        "workspace/diff",
+        {**owner, "sessionId": "diff", "maxFiles": 100, "maxBytes": max_bytes},
+    )
+
+    assert result["truncated"] is True
+    changes = {c["path"]: c for c in result["changes"]}
+    # Tracked change already added before the break.
+    assert "tracked.txt" in changes
+    # Untracked file absent: break at lines 1283-1284 before append.
+    assert "untracked.txt" not in changes
+
+
 def test_workspace_diff_handler_registered() -> None:
     """Counterfactual: on the base commit ``workspace/diff`` is unknown.
 
