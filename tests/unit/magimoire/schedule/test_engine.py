@@ -663,13 +663,12 @@ async def test_schedule_due_task_executes_via_background_loop(
             "timing": {"kind": "after", "after_seconds": 1},
         }
     )
-    # Force the task to be due immediately so the loop picks it up,
-    # and poll fast so the background loop ticks within the test window.
+    # Force the task to be due immediately so the background loop (auto-started
+    # at mount via animas init() on class components) picks it up. The loop was
+    # started with the default 1s poll interval, so wait past it.
     svc._next_runs["auto-task"] = datetime(2020, 1, 1, tzinfo=UTC).isoformat()
-    svc.cfg["poll_interval_seconds"] = 0.01
-    stop_cb = await svc.init()
-    await asyncio.sleep(0.05)
-    stop_cb()
+    await asyncio.sleep(1.2)
+    svc.stop()
     assert "auto-task" in delivered
 
 

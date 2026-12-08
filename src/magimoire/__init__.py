@@ -186,7 +186,9 @@ def create_harness(
     # make the store memory-only -- always populate it here.
     if "MAGITECH_ATTACHMENTS_DIR" not in env:
         attachments_root = (
-            base_path / "attachments" if base_path is not None else default_attachments_dir()
+            base_path / "attachments"
+            if base_path is not None
+            else default_attachments_dir()
         )
         env["MAGITECH_ATTACHMENTS_DIR"] = str(attachments_root)
 
