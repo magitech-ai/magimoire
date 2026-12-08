@@ -36,9 +36,6 @@
 - id: system-prompt
   name: magimoire.system_prompt.service:SystemPromptService
   config: {}
-- id: mcp-client
-  name: magimoire.mcp.client:apply
-  config: {}
 - id: tools
   name: magimoire.tools.service:ToolService
   config: {}
