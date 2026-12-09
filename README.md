@@ -32,7 +32,7 @@ SDK, and ACP surfaces. Magimoire is the runtime substrate — not the micro-kern
 ([`magirunes`](https://github.com/magitech-ai/magirunes)), and not the Web or
 Desktop UI ([`magiplace`](https://github.com/magitech-ai/magiplace)).
 
-**Status:** `0.3.0`, pre-1.0. Breaking changes remain possible before 1.0 and
+**Status:** `0.4.0`, pre-1.0. Breaking changes remain possible before 1.0 and
 are documented in per-release
 [upgrade guides](docs/upgrade-guide/v0.3.0/cli-and-components/guide.md); see the
 [Security Policy](https://github.com/magitech-ai/.github/blob/main/SECURITY.md)
@@ -273,7 +273,7 @@ Documentation lives in this repository (there is no separate docs site):
 - [Architecture](docs/architecture.md) and [Cross-repo contracts](docs/cross-repo-contracts.md) — composition, guard ownership, and stack boundaries.
 - [Subsystems](docs/subsystems/README.md) — per-service reference pages.
 - [CLI help](docs/cli-help.md), [Tool catalog](docs/tool-catalog.md), and [Config catalog](docs/config-catalog.md) — shipped launcher, tool, and configuration reference.
-- [Architecture Decision Records](docs/adr/) and [Release notes](docs/release-notes/v0.3.0.md) — design rationale and release history.
+- [Architecture Decision Records](docs/adr/) and [Release notes](docs/release-notes/v0.4.0.md) — design rationale and release history.
 
 ## Development
 
