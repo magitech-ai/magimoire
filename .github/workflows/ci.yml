@@ -21,8 +21,6 @@ jobs:
       python-version: "3.12"
       checkout-path: "magimoire"
       working-directory: "magimoire"
-      pre-commands: |
-        git clone --depth 1 https://github.com/magitech-ai/animas.git animas
       lint-commands: |
         uv run python scripts/check_parity_ledger.py
         uv run ruff check src tests scripts

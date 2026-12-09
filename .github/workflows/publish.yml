@@ -22,9 +22,6 @@ jobs:
           version: "0.13.10"
       - name: Install Python
         run: uv python install 3.12
-      - name: Prepare sibling checkouts
-        run: |
-          git clone --depth 1 https://github.com/magitech-ai/animas.git ../animas
       - name: Build distributions
         run: uv build
       - name: Publish with OIDC
