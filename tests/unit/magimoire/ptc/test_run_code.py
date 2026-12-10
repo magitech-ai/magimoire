@@ -170,6 +170,199 @@ async def test_run_code_nested_cap_unknown_tool_spill_and_apply() -> None:
     assert registered == ["run_code"]
 
 
+class _PolicyService:
+    def __init__(self, mode: str = "read-only") -> None:
+        self.mode = mode
+        self.resolved_with: list[Any] = []
+
+    def resolve(self, session: Any = None) -> dict[str, Any]:
+        self.resolved_with.append(session)
+        return {"mode": self.mode, "workspaceRoot": "/workspace"}
+
+
+class _Approver:
+    def __init__(self, status: str = "allowed-once") -> None:
+        self.status = status
+        self.payloads: list[dict[str, Any]] = []
+
+    async def request(self, payload: dict[str, Any]) -> dict[str, Any]:
+        self.payloads.append(payload)
+        return {"status": self.status}
+
+
+class _EscalationCtx(_Ctx):
+    def __init__(
+        self,
+        tools: Any,
+        *,
+        mode: str = "read-only",
+        approver: _Approver | None = None,
+        with_policy: bool = True,
+    ) -> None:
+        super().__init__(tools)
+        self.policy_service = _PolicyService(mode) if with_policy else None
+        self.approver_obj = approver or _Approver()
+
+    def get(self, key: str, *_a: Any, **_k: Any) -> Any:
+        if key == "sandboxPolicy":
+            return self.policy_service
+        if key == "approval":
+            return self.approver_obj
+        return super().get(key, *_a, **_k)
+
+
+class _FakeRuntime:
+    def __init__(self) -> None:
+        self.runs: list[dict[str, Any]] = []
+
+    async def run(self, code: str, args: Any = None, **kwargs: Any) -> Any:
+        self.runs.append({"code": code, "args": args, **kwargs})
+        return SimpleNamespace(
+            progress=[],
+            stop_reason="done",
+            error=None,
+            error_code=None,
+            value={"ok": True},
+            confinement={"enforcement": "full"},
+            spill=None,
+        )
+
+
+@pytest.mark.asyncio
+async def test_run_code_escalation_schema_and_approval() -> None:
+    from magimoire.sandbox.escalation import SANDBOX_ESCALATION_REJECTED
+
+    tools = _Tools()
+    plain = tool_definition(_Ctx(tools), _FakeRuntime())
+    plain_props = plain["parameters"]["properties"]
+    assert "sandbox_permissions" not in plain_props
+    assert "justification" not in plain_props
+    assert plain_props["timeoutMs"]["type"] == "number"
+
+    approver = _Approver()
+    ctx = _EscalationCtx(tools, approver=approver)
+    runtime = _FakeRuntime()
+    tool = tool_definition(ctx, runtime)
+    props = tool["parameters"]["properties"]
+    assert props["sandbox_permissions"]["enum"] == [
+        "workspace-write",
+        "danger-full-access",
+    ]
+    assert props["justification"]["type"] == "string"
+    assert "one execution only" in tool["description"]
+
+    session = SimpleNamespace(append=lambda *_a: None)
+    agent = SimpleNamespace(session=session)
+    result = await tool["execute"](
+        {
+            "code": "return 1;",
+            "sandbox_permissions": "workspace-write",
+            "justification": "Create the file the user asked for",
+            "timeoutMs": 1234,
+        },
+        {"agent": agent, "session": session, "callId": "call-9"},
+    )
+    assert result["result"] == {"ok": True}
+    (run,) = runtime.runs
+    assert run["sandbox_policy"] == {
+        "mode": "workspace-write",
+        "workspaceRoot": "/workspace",
+    }
+    assert run["timeout_ms"] == 1234
+    (payload,) = approver.payloads
+    assert payload["toolName"] == "run_code"
+    assert payload["callId"] == "call-9"
+    assert payload["agent"] is agent
+    assert payload["reason"] == (
+        "escalate sandbox to workspace-write: Create the file the user asked for"
+    )
+    assert ctx.policy_service.resolved_with == [session]
+
+    # A non-dict exec view has no agent to route approval through: fail closed.
+    from magimoire.sandbox.escalation import (
+        SANDBOX_ESCALATION_UNAVAILABLE,
+        SandboxEscalationError,
+    )
+
+    with pytest.raises(SandboxEscalationError) as excinfo:
+        await tool["execute"](
+            {
+                "code": "return 2;",
+                "sandbox_permissions": "workspace-write",
+                "justification": "Because the user asked",
+            },
+            None,
+        )
+    assert excinfo.value.code == SANDBOX_ESCALATION_UNAVAILABLE
+    assert ctx.policy_service.resolved_with[-1] is None
+
+    rejected = _Approver(status="rejected")
+    denied_tool = tool_definition(
+        _EscalationCtx(tools, approver=rejected), _FakeRuntime()
+    )
+    with pytest.raises(Exception) as excinfo:
+        await denied_tool["execute"](
+            {
+                "code": "return 1;",
+                "sandbox_permissions": "danger-full-access",
+                "justification": "Needs full access",
+            },
+            {"agent": agent, "session": session},
+        )
+    assert excinfo.value.code == SANDBOX_ESCALATION_REJECTED
+
+
+@pytest.mark.asyncio
+async def test_run_code_escalation_validation() -> None:
+    from magimoire.sandbox.escalation import (
+        SANDBOX_ESCALATION_INVALID_ARGUMENT,
+        SandboxEscalationError,
+    )
+
+    tools = _Tools()
+    runtime = _FakeRuntime()
+    tool = tool_definition(_EscalationCtx(tools), runtime)
+    exec_view = {"agent": SimpleNamespace(session=SimpleNamespace())}
+
+    with pytest.raises(SandboxEscalationError) as excinfo:
+        await tool["execute"](
+            {"code": "return 1;", "sandbox_permissions": "workspace-write"}, exec_view
+        )
+    assert excinfo.value.code == SANDBOX_ESCALATION_INVALID_ARGUMENT
+    with pytest.raises(SandboxEscalationError):
+        await tool["execute"](
+            {"code": "return 1;", "justification": "because"}, exec_view
+        )
+    with pytest.raises(ValueError, match="invalid sandbox_permissions"):
+        await tool["execute"](
+            {
+                "code": "return 1;",
+                "sandbox_permissions": "read-only",
+                "justification": "because",
+            },
+            exec_view,
+        )
+    assert runtime.runs == []
+
+    bare = tool_definition(_EscalationCtx(tools, with_policy=False), _FakeRuntime())
+    with pytest.raises(ValueError, match="not available for this PTC runtime"):
+        await bare["execute"](
+            {
+                "code": "return 1;",
+                "sandbox_permissions": "workspace-write",
+                "justification": "because",
+            },
+            exec_view,
+        )
+
+    for bad_timeout in (0, -5, "1200", True):
+        with pytest.raises(ValueError, match="invalid timeoutMs"):
+            await tool["execute"](
+                {"code": "return 1;", "timeoutMs": bad_timeout}, exec_view
+            )
+    assert runtime.runs == []
+
+
 def asyncio_sleep_result(value: dict[str, Any]) -> Any:
     import asyncio
 

@@ -8,10 +8,16 @@ reached from inside the program through the injected ``tools`` namespace.
 from __future__ import annotations
 
 import json
+import math
 import uuid
 from typing import Any
 
 from magimoire.ptc.runtime import PtcRuntime
+from magimoire.sandbox.escalation import (
+    ESCALATION_TARGETS,
+    approve_escalation,
+    validate_escalation_args,
+)
 from magimoire.session.events import ToolCallData
 from magimoire.tools.contracts import ToolDefinition
 
@@ -50,8 +56,53 @@ def tool_definition(
         if not isinstance(code, str) or not code.strip():
             raise ValueError("code must be a non-empty string")
         agent = exec_view.get("agent") if isinstance(exec_view, dict) else None
-        session = exec_view.get("session") or getattr(agent, "session", None)
+        session = (
+            exec_view.get("session") if isinstance(exec_view, dict) else None
+        ) or getattr(agent, "session", None)
         signal = exec_view.get("signal") if isinstance(exec_view, dict) else None
+        timeout_ms = arguments.get("timeoutMs")
+        if timeout_ms is not None and (
+            isinstance(timeout_ms, bool)
+            or not isinstance(timeout_ms, (int, float))
+            or not math.isfinite(timeout_ms)
+            or timeout_ms <= 0
+        ):
+            raise ValueError("invalid timeoutMs: expected a positive finite number")
+        requested = arguments.get("sandbox_permissions")
+        justification = arguments.get("justification")
+        sandbox_policy: dict[str, Any] | None = None
+        if requested is not None or justification is not None:
+            policy_service = ctx.get("sandboxPolicy", None, strict=False)
+            if policy_service is None:
+                raise ValueError(
+                    "sandbox_permissions and justification are not available "
+                    "for this PTC runtime"
+                )
+            validate_escalation_args(requested, justification)
+            if requested not in ESCALATION_TARGETS:
+                raise ValueError(
+                    f"invalid sandbox_permissions {requested!r}: expected one of "
+                    + ", ".join(ESCALATION_TARGETS)
+                )
+            standing = policy_service.resolve(session)
+            approved_mode = await approve_escalation(
+                {
+                    "requestedMode": requested,
+                    "justification": justification,
+                    "effectiveMode": standing["mode"],
+                    "subject": "program",
+                },
+                {
+                    "approver": ctx.get("approval", None, strict=False),
+                    "agent": agent,
+                    "callId": exec_view.get("callId")
+                    if isinstance(exec_view, dict)
+                    else None,
+                    "toolName": "run_code",
+                    "signal": signal,
+                },
+            )
+            sandbox_policy = {**standing, "mode": approved_mode}
         tools_svc = ctx.get("tools", None, strict=False)
         names = (
             sorted(
@@ -95,6 +146,8 @@ def tool_definition(
             signal=signal,
             invoke=_invoke,
             tools=injected_tools if injected_tools is not None else names,
+            timeout_ms=int(timeout_ms) if timeout_ms is not None else None,
+            sandbox_policy=sandbox_policy,
         )
         logs, truncated = _logs(outcome.progress)
         if session is not None:
@@ -122,18 +175,48 @@ def tool_definition(
             envelope["spill"] = outcome.spill
         return envelope
 
+    properties: dict[str, Any] = {
+        "code": {"type": "string"},
+        "args": {"type": "object"},
+        "timeoutMs": {
+            "type": "number",
+            "description": (
+                "Positive elapsed-time budget in milliseconds, including nested "
+                "tool and approval waits."
+            ),
+        },
+    }
+    description = (
+        "Execute a JavaScript program that reaches other tools through the "
+        "injected `tools` namespace; only run_code may be called directly."
+    )
+    if ctx.get("sandboxPolicy", None, strict=False) is not None:
+        properties["sandbox_permissions"] = {
+            "type": "string",
+            "enum": list(ESCALATION_TARGETS),
+            "description": (
+                "Wider sandbox mode for this complete program execution; "
+                "requires justification and approval."
+            ),
+        }
+        properties["justification"] = {
+            "type": "string",
+            "description": (
+                "Reason this complete program needs wider access, shown to the "
+                "user for approval."
+            ),
+        }
+        description += (
+            " A sandbox escalation approves this complete program for one "
+            "execution only. Request wider access only after evidence of a "
+            "denial; programs are never replayed automatically."
+        )
     return ToolDefinition(
         name="run_code",
-        description=(
-            "Execute a JavaScript program that reaches other tools through the "
-            "injected `tools` namespace; only run_code may be called directly."
-        ),
+        description=description,
         parameters={
             "type": "object",
-            "properties": {
-                "code": {"type": "string"},
-                "args": {"type": "object"},
-            },
+            "properties": properties,
             "required": ["code"],
         },
         output={

@@ -285,6 +285,40 @@ async def test_default_policy_without_policy_service() -> None:
 
 
 @pytest.mark.asyncio
+async def test_spawn_sandbox_policy_and_timeout_override() -> None:
+    ctx = _Ctx()
+    runtime = PtcRuntime(ctx=ctx, worker=WORKER, timeout_ms=5000)
+    child = await runtime._spawn(
+        WORKER,
+        None,
+        sandbox_policy={"mode": "workspace-write", "workspaceRoot": "/ws"},
+        timeout_ms=250,
+    )
+    assert ctx.sandbox.calls[0]["policy"] == {
+        "mode": "workspace-write",
+        "workspaceRoot": "/ws",
+    }
+    assert ctx.handle.spec["graceMs"] == 250
+    await child.wait()
+
+    ctx2 = _Ctx()
+    runtime2 = PtcRuntime(ctx=ctx2, worker=WORKER, timeout_ms=5000)
+    child2 = await runtime2._spawn(
+        WORKER, None, sandbox_policy={"mode": "danger-full-access"}
+    )
+    assert ctx2.handle.spec["argv"] == ["node", str(WORKER)]
+    assert child2.confinement["enforcement"] == "none"
+    await child2.wait()
+
+
+@pytest.mark.asyncio
+async def test_run_with_timeout_override() -> None:
+    runtime = PtcRuntime(worker=WORKER, timeout_ms=30000)
+    result = await runtime.run("return 41 + 1;", {}, timeout_ms=5000)
+    assert result.value == 42
+
+
+@pytest.mark.asyncio
 async def test_explicit_session_for_policy() -> None:
     ctx = _Ctx()
     child = await PtcRuntime(
