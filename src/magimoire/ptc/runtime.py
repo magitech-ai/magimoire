@@ -157,7 +157,12 @@ class PtcRuntime:
         self.session = session
 
     async def _spawn(
-        self, worker: Path, signal: AbortSignal | None
+        self,
+        worker: Path,
+        signal: AbortSignal | None,
+        *,
+        sandbox_policy: dict[str, Any] | None = None,
+        timeout_ms: int | None = None,
     ) -> _DirectProcess | _ManagedProcess:
         argv = ["node", str(worker)]
         if self.ctx is not None:
@@ -170,7 +175,9 @@ class PtcRuntime:
                     sessions = self.ctx.get("sessions", None, strict=False)
                     session = getattr(sessions, "active_session", None)
                 policy = (
-                    policy_service.resolve(session)
+                    sandbox_policy
+                    if sandbox_policy is not None
+                    else policy_service.resolve(session)
                     if policy_service is not None
                     else {"mode": "workspace-write"}
                 )
@@ -191,7 +198,9 @@ class PtcRuntime:
                             "stdout": "pipe",
                             "stderr": "pipe",
                         },
-                        "graceMs": min(self.timeout_ms, 1000),
+                        "graceMs": min(
+                            self.timeout_ms if timeout_ms is None else timeout_ms, 1000
+                        ),
                         "signal": signal,
                     }
                 )
@@ -255,6 +264,9 @@ class PtcRuntime:
         signal: AbortSignal | None = None,
         invoke: Callable[[str, list[Any]], Awaitable[Any]] | None = None,
         tools: list[str] | None = None,
+        *,
+        timeout_ms: int | None = None,
+        sandbox_policy: dict[str, Any] | None = None,
     ) -> PtcRunResult:
         """Run one script, routing `agent()` calls through the supplied hook."""
         if signal is not None and signal.is_aborted:
@@ -269,7 +281,16 @@ class PtcRuntime:
                 "denialSignatures": (),
             }
             return runner_result
-        return await self._run_worker(script, args or {}, agent, signal, invoke, tools)
+        return await self._run_worker(
+            script,
+            args or {},
+            agent,
+            signal,
+            invoke,
+            tools,
+            timeout_ms=timeout_ms,
+            sandbox_policy=sandbox_policy,
+        )
 
     async def _run_worker(
         self,
@@ -279,9 +300,18 @@ class PtcRuntime:
         signal: AbortSignal | None,
         invoke: Callable[[str, list[Any]], Awaitable[Any]] | None = None,
         tools: list[str] | None = None,
+        *,
+        timeout_ms: int | None = None,
+        sandbox_policy: dict[str, Any] | None = None,
     ) -> PtcRunResult:
         worker = self.worker or Path(__file__).with_name("worker.js")
-        child = await self._spawn(worker, signal)
+        effective_timeout_ms = self.timeout_ms if timeout_ms is None else timeout_ms
+        child = await self._spawn(
+            worker,
+            signal,
+            sandbox_policy=sandbox_policy,
+            timeout_ms=effective_timeout_ms,
+        )
         result: PtcRunResult | None = None
         progress: list[dict[str, Any]] = []
         cancelled = False
@@ -300,7 +330,7 @@ class PtcRuntime:
                             "run",
                             script=script,
                             args=args,
-                            timeoutMs=self.timeout_ms,
+                            timeoutMs=effective_timeout_ms,
                             syncTimeoutMs=self.sync_timeout_ms,
                             maxItemsPerCall=self.max_items_per_call,
                             tools=tools or [],
@@ -380,7 +410,7 @@ class PtcRuntime:
                             )
                         await child.write((json.dumps(reply) + "\n").encode())
 
-            await asyncio.wait_for(_read(), self.timeout_ms / 1000)
+            await asyncio.wait_for(_read(), effective_timeout_ms / 1000)
             if cancelled:
                 return PtcRunResult(
                     stop_reason="cancelled",

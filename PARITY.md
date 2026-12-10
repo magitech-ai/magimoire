@@ -21,6 +21,9 @@ against pinned reference fixtures. Divergence starts only when that gate passes.
 - **PARTIAL** — implemented with a recorded gap, **or** in scope for a later phase and deferred with a
   named acceptor and phase. The reason names who accepted it (Malcom by name, or a pinned row), never
   an agent speaking for Malcom. A deferred row stays on the map and counts against full parity until closed.
+  The **deferred-planned** subtype (row 165, CUA) is PARTIAL with a named revisit trigger recorded on the
+  row; it is distinct from OUT OF SCOPE (permanent exclusion by decision, e.g. row 177) and from PARTIAL
+  rows deferred pending a decision note below.
 - **DIVERGED** — a ratified decision is not met; DIVERGED in-scope fails the gate until fixed or accepted.
 - **MISSING** — in-scope capability absent. Fails the gate until implemented and probed.
 - **OUT OF SCOPE** — reserved for explicit user exclusions under ADR 0025 and D-046: all dsh
@@ -274,9 +277,23 @@ until it has a Python implementation and a behavioral-equivalence probe.
 | 158 | PTC spill and output limits | `packages/ptc-runtime/ptc-runtime-node/src/` | magimoire | `src/magimoire/ptc/runtime.py` | DONE | Oversized serialized values (not null) are committed to `ctx.spillStore` with locator/bytes validation and surfaced as `RESULT_SPILLED`; without a store the cap still applies. Probe: real `LocalSpillStore` seam plus malformed-ref and danger-mode cases in `test_fidelity.py` |
 | 159 | PTC worker protocol fidelity | `packages/ptc-runtime/ptc-runtime-node/src/protocol.ts` | magimoire | `src/magimoire/ptc/protocol.py`, `worker.js`, `runtime.py` | DONE | Control frames carry revision 5, both peers reject mismatched revisions and oversized frames, and the host raises the stream input limit to admit the cap check. Probes: `frame.js`, `badversion.js`, `bigframe.js` fixtures in `test_workflow.py` |
 | 160 | PTC workflow background and caps | `packages/workflow/tool-workflow/src/`, `workflow-ptc/src/` | magimoire | `src/magimoire/ptc/workflow.py`, `runtime.py` | DONE | `run_in_background` registers an owned job with holder hooks, a distinct runId and cancellation that settles the job; `maxItemsPerCall` and `syncTimeoutMs` are configurable and forwarded to the worker. Probe: `tests/unit/magimoire/ptc/test_workflow.py` |
-| 161 | PTC `run_code` executor | `packages/core/tool-executor-ptc/src/` | magimoire | `src/magimoire/ptc/run_code.py` | DONE | Row 96 is mounted as an opt-in tool row; the generated TS SDK, nested-call cap and dispatch-event pairing are ported. Probe: `tests/unit/magimoire/ptc/test_run_code.py` |
+| 161 | PTC `run_code` executor | `packages/core/tool-executor-ptc/src/` | magimoire | `src/magimoire/ptc/run_code.py` | DONE | Row 96 is mounted as an opt-in tool row; the generated TS SDK, nested-call cap and dispatch-event pairing are ported. Probe: `tests/unit/magimoire/ptc/test_run_code.py`. Sandbox escalation controls are tracked at row 164 |
 | 162 | Remote filesystem-observation change feed | `packages/api/workspace-files/src/changes.ts` | magimoire | `src/magimoire/remote/controllers.py` | DONE | Path-keyed `ctx.fs.watch` observation confined to the session workspace, with sequenced present(version)/absent frames, locked get-or-create, post-close append guard and teardown on session close. Probes: real-watcher and fake-watcher cases in `test_advanced_controllers.py` |
 | 163 | Web/Desktop GUI interaction parity | `packages/bundle/web-app/cordis.patch.yml`; `packages/client/ui-*/src/client/` | nicegui-ai, magiplace | `nicegui-ai/src/nicegui_ai/mth/`; `magiplace/src/magiplace/` | DONE | Interaction crosswalk below. Row 121 remains DONE for the frontend entry/page tree. All crosswalk sub-rows are DONE with executable probes: shell navigation/theme/session-panel, settings/shortcuts, workspace files/previews, jobs/subagents/agent-team, and deliverables/feedback/workflow/recommendations/export. Recommendations are host-derived from live capability flags and rendered in the Session Panel. |
+| 164 | PTC `run_code` sandbox escalation | `packages/core/tool-executor-ptc/src/ptc.ts:106-118,304-330`; `apps/web/tests/ptc-escalation.e2e.ts` | magimoire | `src/magimoire/ptc/run_code.py`, `runtime.py`, `src/magimoire/sandbox/escalation.py` | DONE | `run_code` advertises `timeoutMs` always and `sandbox_permissions`/`justification` only when a `sandboxPolicy` service is composed (DSH control-parameter gating). Escalation validates pairing/justification (`validate_escalation_args`), rejects targets outside `ESCALATION_TARGETS`, resolves one-shot approval fail-closed through `approve_escalation` with subject `program`, and confines the complete program under the approved mode for that execution only (runtime `_spawn` policy override; `danger-full-access` keeps the raw-argv bypass of row 157). `timeoutMs` must be a positive finite number and is forwarded to the worker frame, spawn grace, and read deadline. Probes: `tests/unit/magimoire/ptc/test_run_code.py` (schema gating, approval payload, rejection taxonomy, unavailable-runtime and invalid-timeout failures) and `test_fidelity.py` (spawn policy/timeout overrides, real-worker timeout override); counterfactually verified by removing the pairing validation (probe goes red) |
+| 165 | CUA computer-use bundles (deferred-planned) | `packages/experimental/cua*`, `computer-use-*`; `apps/web/tests/cua-*.e2e.ts` | — | NONE | PARTIAL | **Deferred-planned, not permanently out of scope** (split from row 133 by the 2026-12-09 user clarification): planned for a future release once the stack is stable and production ready; revisit trigger is that stability milestone, not a date. No code in this phase. Accepted by Malcom 2026-12-09 |
+| 166 | Autolink CJK punctuation | `apps/web/tests/autolink-cjk-punctuation.e2e.ts`; `snapshots/web/autolink-cjk-punctuation/reply.expected.md` | nicegui-ai | `src/nicegui_ai/markdown.py` (`autolink_bare_urls`), consumed by `mth/timeline.py`, `mth/inspector_drawer.py` | DONE | Bare URLs in mth markdown link only the URL: termination at full-width/CJK punctuation, trailing ASCII sentence punctuation and unbalanced closers is trimmed, and code fences/spans, existing links, angle autolinks and HTML are protected. Merge sequencing: nicegui-ai PR #39 (implementation), consumed by magiplace only after PyPI release. Probes: `nicegui-ai/tests/test_mth_autolink.py` (pinned DSH CJK case rendered through markdown2, punctuation set, www, protected spans); counterfactually verified by emptying the CJK stop set (3 probes red) |
+| 167 | Submission echo | `apps/web/tests/submission-echo.e2e.ts` | nicegui-ai | `src/nicegui_ai/mth/composer.py` (`pending_submission`), `src/nicegui_ai/mth/app.py` (`_handle_send*`) | PARTIAL | The composer keeps its draft and attachment rail read-only (input disabled) behind a pending submission until the dispatch callback accepts; acceptance clears once, rejection/exception restores the editable draft (`restore_pending_submission`), and a second submit while pending is ignored. `MthApp` defers the optimistic turn render until after the host callback, matching DSH's nothing-shows-until-accepted. Residual: a late asynchronous host failure (magiplace `ShellController._run`) cannot yet restore the draft — that consumer wiring follows the nicegui-ai PyPI release (PyPI-first sequencing). Probes: `nicegui-ai/tests/test_mth_submission_echo.py` (during-callback draft/rail/disabled state, failure restore, double-submit, queue acceptance, app-level deferred turn) |
+| 168 | Rich-text quotes | `apps/web/tests/rich-text-quotes.e2e.ts`; `packages/client/ui-primitives/src/markdown/quote-text.ts` | nicegui-ai | `src/nicegui_ai/mth/timeline.py` (`format_quote_text`, `split_quote_prefix`, Quote actions, quote-preview card), `mth/composer.py` (`insert_quote_draft`), `mth/app.py` (`_handle_quote_turn`) | PARTIAL | Implemented: DSH `> `-per-line formatting with CRLF normalization; Quote actions on user and assistant turns inserting a blank-line-separated blockquote into the composer; leading-blockquote user turns render as an ellipsized quote-preview card (full text in tooltip) with secret masking applied before the split. Residuals deferred: the selection-span floating "Quote text" trigger (whole-turn quoting ships instead) and cross-reload composer draft restore. Probes: `nicegui-ai/tests/test_mth_rich_text_quotes.py` (formatter/splitter, preview + ellipsization, both quote actions, timeline wiring, composer insertion, app wiring) |
+| 169 | Excel OPC document preview | `apps/web/tests/excel-opc.e2e.ts`; `packages/client/ui-sidebar-documentpreview/tests/excel-*-fixture.ts` | nicegui-ai | `src/nicegui_ai/mth/excel_preview.py`, `mth/inspector_drawer.py` (`_render_excel_preview`) | PARTIAL | Read-only previews for independent-writer XLSX: stdlib OPC parser resolves workbook rels (relative and absolute `/xl/...` targets), shared and inline strings, formula-cached and boolean cells; hidden sheets are omitted; charts/images/shapes/conditional formatting are detected from OPC parts and reported in the DSH notice wording/order without hiding cell data; corrupt bytes fall back to the honest unsupported card. Residual deferred: interactive FortuneSheet editing/cell-copy (bounded read-only grid ships). Probes: `nicegui-ai/tests/test_mth_excel_preview.py` (generated OPC fixtures: cells/strings/hidden omission, relocated target, unsupported ordering + notice text, invalid workbooks, inspector rendering); counterfactually verified by disabling the hidden-sheet filter (probe red) |
+| 170 | File-drag transfers (browser drop-in) | `packages/client/ui-file-drag/src/client/{index,transfers}.ts`; `packages/client/ui-file-drag/tests/transfers.client.spec.ts` | nicegui-ai | `src/nicegui_ai/mth/composer.py` (`_handle_attach_click` QUploader upload handler) | DONE | The attach dialog QUploader accepts browser file drops and picks; uploads land as composer attachments with real name, media type, image detection and base64 bytes. This fixed a live bug: the handler read the pre-4.x `UploadEventArguments.name/content/type` shape, so every upload arrived as `uploaded-file` with empty bytes. The desktop-token drag-out bridge (`dshDesktop.fileDrag`, protocolVersion 1) has no NiceGUI/pywebview equivalent and stays excluded with Electron packaging (see the exclusion table). Probes: `nicegui-ai/tests/test_mth_file_drag.py` (real Upload element handler with name/bytes/media-type assertions; red on the pre-fix handler) |
+| 171 | Remote-connection pairing and pairing recovery | `packages/client/remote-connection/src/client/`; `apps/web/tests/{device-pairing,pairing-recovery}.e2e.ts` | magiplace (proposed) | NONE (tokenized startup URL in `src/magiplace/auth.py` today) | PARTIAL | No pairing surface exists: anonymous applicants get a bare 401 (`pages.py`), there is no pairing-code request/replace flow, owner approval section, source-IP observation, or retry/recovery state machine. Deferred pending the decision note below (auth-model choice interacts with D-039/D-040 OIDC identity); the tokenized startup URL remains the only entry. Acceptor: pending user decision on the note in "Decisions pending" (2026-12-09 investigation) |
+| 172 | Client i18n / locale | `packages/client/locale/src/{client,locales}` (en/zh/ja/es/fr/de/ru/pt); `apps/web/tests/{additional-locales,desktop-locale}.e2e.ts` | nicegui-ai, magiplace (proposed) | NONE (`language: str = "English"` static field in magiplace settings) | PARTIAL | No locale registry, browser-locale detection, persisted preference, localized chrome or localized plugin metadata exists; all UI strings are hardcoded English. Deferred pending the decision note below. Note row 59: DSH `zh` built-in command tokens are already intentionally omitted by project policy. Acceptor: pending user decision on the note in "Decisions pending" (2026-12-09 investigation) |
+| 173 | Product-analytics client events | `packages/client/product-analytics/src/{index,events}.ts`; `packages/bundle/web-app/cordis.patch.yml:49` | magiplace (proposed) | NONE (host OTel/session telemetry exists at rows 37-38) | PARTIAL | DSH desktop-only collection of UX events (app launch, send clicks, plugin toggles, context compression) to the authenticated host telemetry seam is not implemented client-side; rows 37-38 port only the host OTel transport and session telemetry. Deferred pending the decision note below (endpoint + privacy/opt-out choice). Acceptor: pending user decision on the note in "Decisions pending" (2026-12-09 investigation) |
+| 174 | Script-realm registry and iframe provider | `packages/client/script-realm/src/client/{index,types}.ts`; `packages/client/script-realm-iframe/src/client/iframe.ts`; consumer `packages/client/modules/src/client/main-realm.ts` | nicegui-ai, magirunes (capability-equivalent) | Python plugin components (`magirunes` plugin manager, row 2/124); PTC Node worker (rows 76, 157-161); browser-panel iframe sandbox (row 163) | DONE | Capability-equivalent under ADR 0027, false positive by name: script-realms serve DSH's JS client-module loader executing plugin bundle scripts in page/iframe realms. The Python stack has no JS client modules — extensions are Python components mounted by the plugin manager (row 124 UI is DONE), model-authored JS runs host-side in the PTC worker, and the only in-page iframe (Browser panel) already renders with a fixed sandbox per row 163. No registry consumer exists to port. Probes: rows 2, 76, 124, 157 and 163 citations |
+| 175 | Caption overlays (Windows/Electron caption geometry) | `apps/web/tests/caption-overlays.e2e.ts`; `packages/client/web/src/base.css` (`data-windows-titlebar`, `--dsh-windows-titlebar-height`) | — | NONE | OUT OF SCOPE | Electron frameless-window caption collision geometry (dialogs/menus offset below the 40px Windows caption buttons) exists only because Electron draws caption buttons over web content. NiceGUI replaces Electron (browser chrome is the browser's; the pywebview desktop window draws no caption buttons over content). Recorded explicitly so the audit token does not linger as "likely missing". Accepted by Malcom 2026-11-28 (ADR 0025 Electron exclusion); pywebview window-chrome needs, if any, belong to desktop shell work |
+| 176 | Window-drag inheritance (`-webkit-app-region`) | `apps/web/tests/window-drag-inheritance.e2e.ts`; `packages/client/web/src/base.css:53-114`; `packages/client/web/src/window-drag/regions.ts` | — | NONE | OUT OF SCOPE | The inheritance reset (`:where(html[data-platform="darwin"] *) { -webkit-app-region: none }`) repairs Chromium/Electron app-region inheritance for frameless drag geometry. NiceGUI/pywebview frameless dragging does not use `app-region`; any pywebview drag-region behavior is desktop shell surface (sibling chrome work), not this CSS contract. Accepted by Malcom 2026-11-28 (ADR 0025 Electron exclusion) |
+| 177 | CoT translation bundle (free and paid) | `packages/experimental/cot-translation-bundle/`; `packages/experimental/client-ui-cot-translation/`; `apps/web/tests/cot-translation{,-paid}.e2e.ts` | — | NONE | OUT OF SCOPE | Optional experimental bundle, not selected by ADR 0025 (row 133 family): durable reasoning translation via free Bing/Google endpoints, or paid per-fragment DeepSeek Flash requests with cost/audit records. Not planned; promotion requires a new decision naming provider cost and data egress for reasoning text. Distinct from row 165 (CUA is deferred-planned; this bundle is excluded until promoted). Accepted by Malcom 2026-11-28 (ADR 0025) |
 
 ### GUI interaction crosswalk (DSH pin `4b399c39a6d1479cd84ca591b4d7c88e24d38a96`)
 
@@ -299,7 +316,7 @@ browser, and document-preview panels. Status is behavioral, not visual:
 | Plugin install/manage/detail/update | DONE | Row 124: the page installs by spec, enables/disables, removes and reads bundle details through the host plugin manager when one is mounted (`plugins/*` contract methods, verified owner principal). The in-memory marketplace is no longer a silent default: without a mounted manager the page renders its honest empty state, and the demo seam is available only by explicit injection (tests and standalone UIs). |
 | Schedule/automation create, edit, enable, run, and delete | DONE | The Automations page is host-backed over the `schedule/list|create|edit|run` methods (new harness remote surface over `ScheduleService`, run-now synthesized by delivering the task prompt to its target: a named session or a fresh session materialized by the agent factory). Without a mounted schedule row the page shows an honest unavailable state; the local settings-blob list was removed. Probes: `magimoire/tests/unit/magimoire/remote/test_schedule_goal_prompt.py`, `magiplace/tests/test_automations_host.py`. |
 | General/model/preset settings and shortcuts | DONE | Persisted UI preferences load through `settings.get` (`UiSettingsState.from_dict`) and write through `settings.set`. Shortcuts hydrate from `settings.get("ui.shortcuts")` through `ShortcutsRegistry.apply_bindings` (unknown, blank, non-string and non-editable overrides ignored); writes go through `settings.set("ui.shortcuts", ...)`. The Settings modal exposes all dsh-named seams: General, Models, Agent Presets, Built-in Plugins, Shell, Agent Loop, Subagent, Web Search and Session Log; Web Search and Session Log render truthful host-state copy. Settings -> Models now supports DSH-parity provider configuration (two-mode Add model provider for catalog + custom API, Edit/Delete with credential-ownership confirmation, write-only `credentials/describe|set|unset` owner RPCs, `llm/discover-models` across catalog lanes and the 4 wire protocols with searchable `Choose models` picker, revision-fenced `llm/providers/configure|remove` returning `settings/conflict`, and non-UI field preservation). Probes: `magimoire/tests/unit/magimoire/llm/conduit/test_conduit_discovery.py`, `magimoire/tests/unit/magimoire/remote/test_controllers.py`, `magiplace/tests/test_models_settings_host.py`, `magiplace/tests/test_settings_shortcuts_host.py`, `magiplace/tests/test_shell_hydration.py`; counterfactually verified by mutating `apply_bindings`, the service-page nav entries, revision conflict check, 4 MiB discovery cap, `refresh()` route rollback, `retryPolicy` sibling merge, and managed-credential removal guard. |
-| Workspace files, file actions, document preview, and directory picking | DONE | The Inspector file tree lists through `workspace.list`, opens through `workspace.read`, and native open is host-backed via `present/open` (durable deliverable coordinates `sessionId` + `seq` + `index`, symlink and workspace-confinement checks); `present/host` reports host availability. Markdown and bounded Source previews work. A bounded `workspace/readBinary` host method returns base64 + classified MIME (1 MiB cap); `MthDiffPreview` renders images and PDFs and shows an honest unsupported-format card for Office documents rather than inventing a renderer. The header directory picker verifies the chosen path with `workspace.stat` and persists it through `settings.set("ui.workspaceRoot")`. Probes: `tests/unit/magimoire/remote/test_controllers.py::test_workspace_methods`, `magiplace/tests/test_workspace_preview_host.py`, `nicegui-ai/tests/test_mth_binary_preview.py`; counterfactually verified by disabling binary dispatch and the directory-type guard. Desktop reveal stays a host action through `present/open`; no local filesystem is read by the UI. |
+| Workspace files, file actions, document preview, and directory picking | DONE | The Inspector file tree lists through `workspace.list`, opens through `workspace.read`, and native open is host-backed via `present/open` (durable deliverable coordinates `sessionId` + `seq` + `index`, symlink and workspace-confinement checks); `present/host` reports host availability. Markdown and bounded Source previews work. A bounded `workspace/readBinary` host method returns base64 + classified MIME (1 MiB cap); `MthDiffPreview` renders images and PDFs, renders XLSX workbooks as read-only sheet grids (row 169), and shows an honest unsupported-format card for other Office documents rather than inventing a renderer. The header directory picker verifies the chosen path with `workspace.stat` and persists it through `settings.set("ui.workspaceRoot")`. Probes: `tests/unit/magimoire/remote/test_controllers.py::test_workspace_methods`, `magiplace/tests/test_workspace_preview_host.py`, `nicegui-ai/tests/test_mth_binary_preview.py`; counterfactually verified by disabling binary dispatch and the directory-type guard. Desktop reveal stays a host action through `present/open`; no local filesystem is read by the UI. |
 | Terminal and browser panels | DONE | The terminal polls the host `terminal.read` once per second for incremental screen output with a reconnect fallback. The Browser panel follows dsh's pinned `ui-sidebar-browser` design: it is a **client-side** tab (dsh registers no browser remote/RPC method), gated by the host capability flag consumed from `host.capabilities` (Desktop carrier or a mounted browser service; Web defaults off). The URL guard mirrors `parseBrowserAddress` (16 KiB cap, HTTPS for bare hosts, HTTP(S) only, no credentials, app origin blocked), history is bounded at 100 with revision-tagged loads and back/forward/reload, and the iframe renders an HTML-escaped src with a fixed sandbox (`allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox`, no top-navigation/downloads/modals) plus `no-referrer`. `appOrigin` is published by `host/capabilities` from `MTH_WEB_URL`. Probes: nicegui-ai `tests/test_browser_{url,navigation,panel}.py`, magiplace `tests/test_browser_capability.py`, harness `test_controllers.py` (appOrigin). Counterfactually verified by mutating the app-origin guard, the tab capability gate, and the host flag. |
 | Jobs, subagents, and agent-team controls | DONE | Job list/kill are host-backed with manual refresh. Owner-gated host methods `subagent/list`, `team/task/list` and `team/setEnabled` expose the mounted `SubagentService` and `TeamService` to the UI; startup and refreshes hydrate the Session Panel from those snapshots, and the composer's Agent Teamwork switch settles through the host and reverts on failure or unavailability. Probes: `tests/unit/magimoire/remote/test_team_subagent_controllers.py`, `magiplace/tests/test_team_controls_host.py`, `nicegui-ai/tests/test_mth_team_controls.py`; counterfactually verified by breaking the teamwork wire method and the subagent snapshot application. |
 | Deliverables, feedback, workflow lifecycle, recommendations, and session export | DONE | Durable `deliverables/presented` events fold into timeline cards with host coordinates; `feedback/record` routes UI ratings through `ctx.sessionFeedback` into durable `feedback/record` events; workflow runs are host-listed and cancellable; `/export` downloads bounded NDJSON. Recommendations are derived by the owner-gated `recommendations/list` host method from live capability flags, hydrated by the host contract and rendered in the Session Panel. Probes: `test_deliverables_workflow_export.py`, `test_feedback_controller.py`, `test_native_file_actions_and_feedback.py`, `test_export_command.py`, `tests/unit/magimoire/remote/test_recommendations.py`, `magiplace/tests/test_recommendations_host.py`, `nicegui-ai/tests/test_mth_recommendations.py`; counterfactually verified for owner guard, capabilities, contract mapping, rendering and `/export` handler. |
@@ -386,12 +403,90 @@ registrations remain.
 
 | Exclusion | Reason | Accepted by |
 |---|---|---|
-| Linear, Feishu, DingTalk, WeCom, Tencent Meeting connectors | All dsh connectors are dropped by user decision; Composio is the connector strategy (D-046) | Malcom 2026-11-28 |
+| Linear, Feishu, DingTalk, WeCom, Tencent Meeting connectors | All dsh connectors are dropped by user decision; Composio is the connector strategy (D-046). Tencent Meeting specifically confirmed not planned on 2026-12-09 — category B, no replacement work proposed | Malcom 2026-11-28; Tencent Meeting reaffirmed 2026-12-09 |
 | Notion connector (row 130) | No dsh connector component was ported; Composio replaces the connector category (D-046) | Malcom 2026-12-05 |
 | Windows ACL sandbox backend (`dsh-sandbox-windows-acl`) | Platform gap; Linux bwrap confinement is the gate (rows 41–44) | Malcom 2026-11-28 |
 | Electron-specific packaging (`file://` dist, `app.asar` carrier) | NiceGUI replaces Electron; browser and desktop are both Python hosts | Malcom 2026-11-28 |
 | Desktop release publisher (row 132) | Release tooling, not a runtime surface | Malcom 2026-11-28 |
-| Experimental bundles not selected by ADR 0025 (row 133; forges, CUA, terminal, ralph, etc.) | Not named in the parity target; promotion requires a new decision | Malcom 2026-11-28 |
+| Experimental bundles not selected by ADR 0025 (row 133; forges, terminal, ralph, CoT translation (row 177), etc.) | Not named in the parity target; promotion requires a new decision. **CUA is not in this lump**: computer-use bundles are deferred-planned at row 165 (PARTIAL) pending the stable/production-ready trigger — a planned future release, not a permanent exclusion | Malcom 2026-11-28; CUA split 2026-12-09 |
+| Caption overlays / window-drag inheritance (rows 175-176) | Electron/Chromium `app-region` and Windows caption geometry; NiceGUI replaces Electron, so the CSS contracts have no surface to bind to. Desktop-token file drag-out (`dshDesktop.fileDrag`) is excluded here too; browser drop-in is DONE at row 170 | Malcom 2026-11-28 (ADR 0025) |
+
+## Decisions pending (2026-12-09 flagged-surface investigation)
+
+Decision-ready notes for rows 171-173. Each needs a user decision before code;
+nothing here is silently built or silently dropped (ADR 0025 gate). Recording a
+decision for any of these belongs in an ADR via the adr-cli process.
+
+### Row 171 — Remote-connection pairing and pairing recovery
+
+DSH behavior (`device-pairing` + `pairing-recovery` e2e): an anonymous browser
+gets 401, requests a pairing code (shown to the owner in Settings → Remote
+connection with the observed source IP, spoofed forwarding headers ignored),
+and the owner approves; the applicant polls with retry/backoff, can replace a
+request (the old code is cancelled and never inherits approval), and recovers
+from repeated transport failures into a fresh code.
+
+Options:
+1. **Port the pairing flow** (host pairing service in magiplace `auth.py` +
+   applicant login page + owner approval section + poll/retry constants).
+   Cost: the largest of the three notes — a new unauthenticated entry surface
+   that mints cookies, so it needs the security probes DSH carries (code
+   replacement, spoofed-IP refusal, offline/error states, approval-refresh
+   failure). Benefit: multi-device remote access without sharing the startup
+   token URL.
+2. **Keep tokenized-URL only** (current): the startup `?token=` URL is the
+   credential; record pairing as a permanent exclusion by decision.
+3. **OIDC device flow** instead (D-039/D-040 tenant): pairing becomes a device
+   authorization grant against Magitech identity. Cost: couples local web
+   access to the Clerk tenant; benefit: one identity story.
+
+Recommendation: decide with the remote-access product question (is
+multi-device browser pairing a requirement before 1.0?). If yes, option 1 with
+the DSH e2e behaviors as probe fixtures; if no, option 2 recorded as OUT OF
+SCOPE so row 171 closes.
+
+### Row 172 — Client i18n / locale
+
+DSH behavior: locale package with 8 shipped locales (en/zh/ja/es/fr/de/ru/pt),
+browser detection, persisted Language preference, localized settings rows,
+and localized plugin metadata (`additional-locales`, `desktop-locale` e2e).
+
+Options:
+1. **Full port**: string extraction across `nicegui-ai/src/nicegui_ai/mth/` and
+   magiplace, locale registry service, settings row, `html lang`. Cost: the
+   largest UI surface in the stack (every hardcoded string), plus ongoing
+   translation maintenance; zh command tokens remain omitted per row 59 policy.
+2. **Scaffold only**: persisted preference + `lang` attribute + registry seam,
+   en dict only. Cost: small; but a locale with one language is dead code
+   under the no-dead-code law unless a second locale ships with it.
+3. **English-only by decision**: record i18n as OUT OF SCOPE until a named
+   locale ships. Cost: none now; revisiting later means doing the extraction then.
+
+Recommendation: option 3 until a concrete second-locale requirement exists,
+then option 1 for that locale (extraction + registry together, never scaffold
+alone).
+
+### Row 173 — Product-analytics client events
+
+DSH behavior: desktop-only collection of a fixed UX event taxonomy
+(`desktop_app_launch`, `send_button_click`, `plugin_toggle`,
+`context_compression`, …) reported to the authenticated host telemetry seam;
+ordinary Web does not mount it. Rows 37-38 already port the host OTel
+transport and session telemetry.
+
+Options:
+1. **Port the taxonomy** over the existing OTel seam in the desktop host,
+   opt-out setting included. Cost: small-medium (event emission points across
+   the shell); creates a standing data-collection surface.
+2. **Exclude by decision**: no client product analytics; host session
+   telemetry (rows 37-38) covers operational needs. Cost: none; loses
+   funnel/UX instrumentation.
+3. **Local-only counters**: emit the same events to a local store, never sent.
+   Cost: small; benefit only if a local stats view consumes them.
+
+Recommendation: option 2 unless product analytics is a stated need; if
+adopted, option 1 with an explicit opt-out and the DSH event map as the pinned
+vocabulary. Privacy posture should be decided explicitly either way.
 
 ## Fidelity refinements
 
@@ -409,10 +504,17 @@ registrations remain.
 
 - Phase 0 covers the 101 base-bundle rows; Phase 1 adds application and non-base rows. The tool
   inventory records model-facing names and the GUI crosswalk records interaction sub-rows separately.
-  Recounted 2026-12-04 from the `Verdict` column (the prior 185 DONE / 4 PARTIAL tally was stale):
-  198 DONE, 5 PARTIAL, 0 MISSING, 0 DIVERGED, 3 OUT OF SCOPE across all 206 ledger rows. The 5
-  PARTIAL rows are the Phase 0 DeepSeek-coupled rows (6, 8, 17, 40, 101); row 130 (Notion connector)
-  moved to OUT OF SCOPE under D-046. All GUI crosswalk sub-rows under 163 are closed. Row 26 and row 52 keep the notes
+  Recounted 2026-12-09 from the `Verdict` column (prior tally 2026-12-04: 198 DONE, 5 PARTIAL,
+  3 OUT OF SCOPE, 206 rows):
+  202 DONE, 12 PARTIAL, 0 MISSING, 0 DIVERGED, 6 OUT OF SCOPE across all 220 ledger rows. The 5
+  original PARTIAL rows are the Phase 0 DeepSeek-coupled rows (6, 8, 17, 40, 101); row 130 (Notion connector)
+  moved to OUT OF SCOPE under D-046. Rows 164-177 (2026-12-09 flagged-surface investigation) add
+  four DONE rows (164 PTC escalation, 166 autolink, 170 file-drag, 174 script-realm equivalent),
+  seven PARTIAL rows (165 CUA deferred-planned, 167 submission echo, 168 rich-text quotes and
+  169 excel preview with recorded residuals, 171-173 deferred pending decision notes) and three
+  OUT OF SCOPE rows (175 caption overlays, 176 window-drag inheritance, 177 CoT translation).
+  Row 133 no longer lumps CUA into
+  OUT OF SCOPE. All GUI crosswalk sub-rows under 163 are closed. Row 26 and row 52 keep the notes
   reconciled in #166; neither row was touched in this increment.
 - Phase 0: rows 9–12 are capability-equivalent DONE under ADR 0027; rows 76–78, 89, 90 and 96 are DONE with probes; the remaining marketplace-phase DeepSeek rows are PARTIAL with a named acceptor.
 - Phase 1: rows 102–123, 125–127 and the host-backed crosswalk sub-rows are DONE with executable probes
@@ -421,7 +523,11 @@ registrations remain.
   file actions, feedback, agent presets); row 124 is DONE (host-backed plugin page) and row 163 is
   DONE with all crosswalk sub-rows closed (no MISSING rows remain); rows 128–129 and row 131 are
   DONE in the marketplace phase, row 130 (Notion connector) is OUT OF SCOPE under D-046, and
-  rows 132–133 are explicit exclusions.
+  rows 132–133 are explicit exclusions. Rows 164-177 close the 2026-12-09 flagged-surface list:
+  PTC escalation DONE here; autolink/file-drag/script-realm DONE via nicegui-ai; submission echo,
+  rich-text quotes and excel preview PARTIAL with recorded residuals; pairing, i18n and product
+  analytics PARTIAL pending the decision notes above; CUA PARTIAL deferred-planned (row 165);
+  caption overlays, window-drag inheritance and CoT translation OUT OF SCOPE (rows 175-177).
 - Tier 1 model-facing tools: every in-scope name is DONE with a probe, including `run_code` (row 161).
 - The gate (ADR 0025): DONE requires an executable probe and, for rows added under that ADR,
   behavioral equivalence against a pinned fixture. MISSING fails the gate. PARTIAL requires a named
