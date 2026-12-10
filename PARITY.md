@@ -391,9 +391,14 @@ nothing-installed, nothing-to-discover, and empty catalog — content
 equivalence with DSH's marketplace is not claimed). The "Connection lost"
 toast in the original capture was a harness artifact; the real first-load
 defect was a preset-selection error toast, fixed by buffering the persisted
-preset for the first prompt. Unassessed from the DSH side: in-conversation
-top-right keeps jobs/session-panel/overflow controls (the DSH hero state
-matches; DSH's active-conversation header was not re-captured).
+preset for the first prompt. In-conversation top-right was subsequently
+captured (DSH active state: Session panel / More actions / Open right
+sidebar, with background jobs inside the Session Panel) and matched in
+nicegui-ai #45 (0.4.5) / magiplace 0.2.5 — header jobs popover removed,
+cluster reordered, Download session log added to the More menu. Observed
+but not in that item's scope: DSH's More-actions Copy Session as Markdown /
+Open in / Feedback entries (no host seams yet), the active-state composer
+placeholder, and the conversation Stats tab.
 
 ## Relocation history
 
