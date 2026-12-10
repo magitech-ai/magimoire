@@ -368,6 +368,33 @@ listed in the crosswalk; row 124 is DONE. The Liveshare bundle and protocol (row
 the post-parity marketplace phase with behavioral-equivalence probes and a browser-driven live-turn
 smoke test. Deferred rows are PARTIAL with a named acceptor and phase in the table below.
 
+### Visual parity layer (audit 2026-12-09, re-captured same day)
+
+Row 163 is DONE on a behavioral standard; the visual layer was audited by
+screenshot (DSH pinned clone via real host boot vs Magiplace `main`, headless
+1600x1000) and the confirmed shell-chrome gaps closed in nicegui-ai
+(#40/#42; 0.4.2/0.4.3) and magiplace (#76; 0.2.3): sidebar contents (no
+top-level Workflow entry, "Automation tasks" label, panel pin/unpin into
+More with `plugins` fixed, labeled bottom More seat), workspace density (no
+count badges, draft rows without timestamps, display-name workspace pills),
+composer (DSH placeholder copy, no preset chip in the row — selection is via
+Settings, no above-box preset seat landed — context meter hidden until
+capacity is reported, display permission labels), top-right hero chrome
+(single panel toggle on the empty hero), and an analogous build-version chip
+under the brand lockup. The NiceGUI boot/connection popup is also branded to
+shell tokens (preventive theming; fresh-load capture showed no toast).
+Verified on re-capture: the welcome heading and the workspace/Standard-mode
+pills above the composer already matched, and the host-backed plugins
+marketplace is populated on a fresh profile (the audit's empty state no
+longer reproduces; empty states now distinguish not-mounted, search-no-match,
+nothing-installed, nothing-to-discover, and empty catalog — content
+equivalence with DSH's marketplace is not claimed). The "Connection lost"
+toast in the original capture was a harness artifact; the real first-load
+defect was a preset-selection error toast, fixed by buffering the persisted
+preset for the first prompt. Unassessed from the DSH side: in-conversation
+top-right keeps jobs/session-panel/overflow controls (the DSH hero state
+matches; DSH's active-conversation header was not re-captured).
+
 ## Relocation history
 
 ADR 0022 made the harness the owner of every base-bundle tool. The six initial
