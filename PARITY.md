@@ -351,6 +351,29 @@ listed in the crosswalk; row 124 is DONE. The Liveshare bundle and protocol (row
 the post-parity marketplace phase with behavioral-equivalence probes and a browser-driven live-turn
 smoke test. Deferred rows are PARTIAL with a named acceptor and phase in the table below.
 
+### Visual parity layer (audit 2026-12-09, re-captured same day)
+
+Row 163 is DONE on a behavioral standard; the visual layer was audited by
+screenshot (DSH pinned clone via real host boot vs Magiplace `main`, headless
+1600x1000) and the confirmed shell-chrome gaps closed in nicegui-ai and
+magiplace: sidebar contents (no top-level Workflow entry, "Automation tasks"
+label with pin/unpin into More, labeled bottom More seat), workspace density
+(no count badges, draft rows without timestamps, display-name workspace
+pills), composer (DSH placeholder copy, no preset chip in the row, context
+meter hidden until capacity is reported, display permission labels),
+top-right hero chrome (single panel toggle on the empty hero), an analogous
+build-version chip under the brand lockup, and branded NiceGUI
+boot/connection popup. Verified already matching on re-capture: the welcome
+heading, the workspace/Standard-mode pills above the composer, and the
+host-backed plugins marketplace (the audit's empty state no longer
+reproduces; empty states now distinguish not-mounted, search-no-match,
+nothing-installed, and nothing-to-discover). The "Connection lost" toast in
+the original capture was a harness artifact; the real first-load defect was
+a preset-selection error toast, fixed by buffering the persisted preset for
+the first prompt. Remaining assessed difference: in-conversation top-right
+keeps jobs/session-panel/overflow controls (the DSH hero state matches;
+DSH's active-conversation header was not re-captured).
+
 ## Relocation history
 
 ADR 0022 made the harness the owner of every base-bundle tool. The six initial
