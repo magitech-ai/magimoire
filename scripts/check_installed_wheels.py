@@ -65,7 +65,7 @@ def main() -> int:
             results.append((name, passed, out[-220:]))
             print(f"{'PASS' if passed else 'FAIL'}  {name}")
 
-        run("version", ["magi", "--version"], lambda c, o: c == 0 and "0.4.0" in o)
+        run("version", ["magi", "--version"], lambda c, o: c == 0 and "0.4.1" in o)
         run(
             "help",
             ["magi", "--help"],

@@ -33,10 +33,10 @@ second when both are touched.
 
 ## Versioning and install
 
-`animas` is at `2.2.0`; magimoire and magirunes are at `0.4.0`, magiplace is at
-`0.2.0`, and nicegui-ai is at `0.4.0`. The runtime packages declare
-`animas>=2,<3`. Editable path sources are for local development; published
-wheels replace them at install time.
+`animas` is at `2.2.0`; magimoire and magirunes are at `0.4.1`, magiplace is at
+`0.2.2`, and nicegui-ai is at `0.4.1`. The runtime packages declare
+`animas>=2.1,<3` and resolve stack siblings from PyPI — local, CI, and
+consumer installs all use the published wheels.
 
 ## Repository references
 
