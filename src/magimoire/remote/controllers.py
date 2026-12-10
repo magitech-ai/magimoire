@@ -35,6 +35,11 @@ from magimoire.llm.message import create_user_message
 from magimoire.llm.types import LlmModelDiscoveryRequest
 from magimoire.profiles.launcher import upsert_profile_row
 from magimoire.session.events import EventType
+from magimoire.session.open_in import (
+    detect_open_in_apps,
+    launch_open_in_app,
+    session_directory,
+)
 from magimoire.session.stats import (
     derive_session_stats_detail,
     extract_llm_fetches,
@@ -367,6 +372,8 @@ class RemoteControllers:
             "session/export": self.session_export,
             "present/host": self.present_host,
             "present/open": self.present_open,
+            "openIn/apps": self.open_in_apps,
+            "openIn/launch": self.open_in_launch,
             "feedback/record": self.feedback_record,
             "agentPreset/catalog": self.agent_preset_catalog,
             "agentPreset/select": self.agent_preset_select,
@@ -2237,6 +2244,45 @@ class RemoteControllers:
             "sessionId": session_id,
             "preset": service.preset_for_session(session),
         }
+
+    def _open_in_directory(self, session: Any) -> str | None:
+        """Working directory for Open-in: header cwd, else the directory service."""
+        directory = session_directory(session)
+        if directory is not None:
+            return directory
+        service = self.ctx.get("workingDirectory", None, strict=False)
+        if service is None:
+            return None
+        value = service.get(session)
+        return str(value) if value else None
+
+    async def open_in_apps(self, params: dict[str, Any]) -> dict[str, Any]:
+        """List host applications the session directory can be opened with."""
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        session = self.ctx.sessions.read(session_id)
+        if session is None:
+            raise ValueError(f"session not found: {session_id}")
+        directory = self._open_in_directory(session)
+        return {
+            "sessionId": session_id,
+            "directory": directory,
+            "apps": detect_open_in_apps() if directory else [],
+        }
+
+    async def open_in_launch(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Open the session directory in one detected host application."""
+        self._require_owner(params)
+        session_id = _require_string(params, "sessionId")
+        app_id = _require_string(params, "appId")
+        session = self.ctx.sessions.read(session_id)
+        if session is None:
+            raise ValueError(f"session not found: {session_id}")
+        directory = self._open_in_directory(session)
+        if directory is None:
+            raise ValueError(f"session has no working directory: {session_id}")
+        launched = launch_open_in_app(app_id, directory)
+        return {"sessionId": session_id, **launched}
 
     async def feedback_record(self, params: dict[str, Any]) -> dict[str, Any]:
         """Record UI feedback as a durable session event (dsh sessionFeedback/record)."""

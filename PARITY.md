@@ -377,9 +377,9 @@ screenshot (DSH pinned clone via real host boot vs Magiplace `main`, headless
 top-level Workflow entry, "Automation tasks" label, panel pin/unpin into
 More with `plugins` fixed, labeled bottom More seat), workspace density (no
 count badges, draft rows without timestamps, display-name workspace pills),
-composer (DSH placeholder copy, no preset chip in the row — selection is via
-Settings, no above-box preset seat landed — context meter hidden until
-capacity is reported, display permission labels), top-right hero chrome
+composer (DSH placeholder copy, no preset chip in the row — context meter
+hidden until capacity is reported, display permission labels), top-right
+hero chrome
 (single panel toggle on the empty hero), and an analogous build-version chip
 under the brand lockup. The NiceGUI boot/connection popup is also branded to
 shell tokens (preventive theming; fresh-load capture showed no toast).
@@ -395,10 +395,19 @@ preset for the first prompt. In-conversation top-right was subsequently
 captured (DSH active state: Session panel / More actions / Open right
 sidebar, with background jobs inside the Session Panel) and matched in
 nicegui-ai #45 (0.4.5) / magiplace 0.2.5 — header jobs popover removed,
-cluster reordered, Download session log added to the More menu. Observed
-but not in that item's scope: DSH's More-actions Copy Session as Markdown /
-Open in / Feedback entries (no host seams yet), the active-state composer
-placeholder, and the conversation Stats tab.
+cluster reordered, Download session log added to the More menu. Follow-up
+closure: the single above-composer dropdown is now the host agent-preset
+seat (nicegui-ai #50, 0.4.8: host roster staged for the next session,
+hero-only, Settings selection unchanged; the local work-profile
+pill/state retired);
+the composer placeholder switches hero → active copy with turns; and the
+host gained the Open-in surface (`openIn/apps|launch`: detected host
+applications for the session directory, editors taking the directory as an
+argument and terminals as working directory). The conversation Stats tab
+was verified against the landed `session/stats` projection (no change
+needed). Remaining observed differences: DSH's More-actions Copy Session
+as Markdown / Open in / Feedback UI wiring lands host-side in magiplace
+after this host surface.
 
 ## Relocation history
 
