@@ -9485,12 +9485,12 @@ def _valid_lifecycle_events() -> list[dict[str, Any]]:
         _lc(
             8,
             "llm/retry",
-            {"retryId": "r1", "turn": 1, "step": 2, "retry": 0},
+            {"retryId": "r1", "turn": 1, "step": 2, "retry": 1},
         ),
         _lc(
             9,
             "llm/retry-started",
-            {"retryId": "r1", "turn": 1, "step": 2, "retry": 0},
+            {"retryId": "r1", "turn": 1, "step": 2, "retry": 1},
         ),
         _lc(10, "step/end", {"turn": 1, "step": 2}),
         _lc(11, "turn/end", {"turn": 1, "reason": {"kind": "done"}}),
@@ -9606,13 +9606,34 @@ def test_installed_lifecycle_valid_log_and_open_tail() -> None:
         (
             [
                 _lc(
-                    0, "llm/retry", {"retryId": "r1", "turn": 1, "step": 1, "retry": 0}
+                    0, "llm/retry", {"retryId": "r1", "turn": 1, "step": 1, "retry": 1}
                 ),
                 _lc(
-                    1, "llm/retry", {"retryId": "r1", "turn": 1, "step": 1, "retry": 1}
+                    1, "llm/retry", {"retryId": "r1", "turn": 1, "step": 1, "retry": 3}
                 ),
             ],
-            "duplicate retry",
+            "out of order",
+        ),
+        (
+            [
+                _lc(
+                    0, "llm/retry", {"retryId": "r1", "turn": 1, "step": 1, "retry": 1}
+                ),
+                _lc(
+                    1, "llm/retry", {"retryId": "r1", "turn": 1, "step": 2, "retry": 2}
+                ),
+            ],
+            "out of order",
+        ),
+        (
+            [
+                _lc(
+                    0,
+                    "llm/retry",
+                    {"retryId": "r1", "turn": True, "step": 1, "retry": 1},
+                )
+            ],
+            "must be an integer",
         ),
         (
             [
@@ -9717,6 +9738,31 @@ def test_installed_lifecycle_violations(
 ) -> None:
     with pytest.raises(SessionFormatError, match=match):
         assert_installed_v4_lifecycle(_artifact(4, events))
+
+
+def test_retry_chain_reuses_id_with_increasing_numbers() -> None:
+    """Producer semantics: one retryId per chain, retry counts 1, 2, ... (retry.py)."""
+    events = [
+        _lc(0, "turn/start", {"turn": 1}),
+        _lc(1, "step/start", {"turn": 1, "step": 1}),
+        _lc(2, "llm/retry", {"retryId": "r1", "turn": 1, "step": 1, "retry": 1}),
+        _lc(
+            3,
+            "llm/retry-started",
+            {"retryId": "r1", "turn": 1, "step": 1, "retry": 1},
+        ),
+        _lc(4, "llm/retry", {"retryId": "r1", "turn": 1, "step": 1, "retry": 2}),
+        # Exact replay of the last record is tolerated (projection dedupes it).
+        _lc(5, "llm/retry", {"retryId": "r1", "turn": 1, "step": 1, "retry": 2}),
+        _lc(
+            6,
+            "llm/retry-started",
+            {"retryId": "r1", "turn": 1, "step": 1, "retry": 2},
+        ),
+        _lc(7, "step/end", {"turn": 1, "step": 1}),
+        _lc(8, "turn/end", {"turn": 1, "reason": {"kind": "done"}}),
+    ]
+    assert_installed_v4_lifecycle(_artifact(4, events))
 
 
 def test_tool_call_may_introduce_the_call_id() -> None:

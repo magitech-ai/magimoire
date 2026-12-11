@@ -5372,9 +5372,10 @@ def assert_installed_v4_lifecycle(artifact: SessionFormatArtifact) -> None:
     Enforces the invariants every producer maintains: turn numbers count
     from 1 without nesting, steps count within their turn, tool results
     answer earlier tool calls (introduced by an assistant tool-call block
-    or by the tool/call record itself), retry-started records match their
-    retry, titles reference only earlier events, and command completions
-    match their runs. An open tail (turn, step, tool call, retry, or
+    or by the tool/call record itself), retry chains count upward within
+    their step with each retry-started matching its retry, titles
+    reference only earlier events, and command completions match their
+    runs. An open tail (turn, step, tool call, retry, or
     command at end of log) is accepted: crash tails and fork seeds
     legitimately end mid-lifecycle, and repair closers balance them on
     resume.
@@ -5385,7 +5386,7 @@ def assert_installed_v4_lifecycle(artifact: SessionFormatArtifact) -> None:
     open_step: tuple[int, int] | None = None
     tool_call_ids: set[str] = set()
     retries: dict[str, tuple[Any, Any, Any]] = {}
-    started_retries: set[str] = set()
+    started_retries: set[tuple[str, int]] = set()
     command_runs: set[str] = set()
     command_dones: set[str] = set()
     for seq, event in enumerate(artifact.events):
@@ -5505,28 +5506,41 @@ def assert_installed_v4_lifecycle(artifact: SessionFormatArtifact) -> None:
                 raise SessionFormatError(
                     f"installed v4 lifecycle: llm/retry at seq {seq} requires a retryId"
                 )
-            if retry_id in retries:
-                raise SessionFormatError(
-                    f"installed v4 lifecycle: duplicate retry {retry_id} at seq {seq}"
-                )
-            retries[retry_id] = (
-                record.get("turn"),
-                record.get("step"),
-                record.get("retry"),
+            # retryId identifies a retry chain within one step: the producer
+            # reuses it with an incrementing retry number (retry.py).
+            chain = (
+                _lifecycle_int(record.get("turn"), "llm/retry turn", seq),
+                _lifecycle_int(record.get("step"), "llm/retry step", seq),
+                _lifecycle_int(record.get("retry"), "llm/retry retry", seq),
             )
+            previous = retries.get(retry_id)
+            if (
+                previous is not None
+                and chain != previous
+                and (chain[:2] != previous[:2] or chain[2] != previous[2] + 1)
+            ):
+                raise SessionFormatError(
+                    f"installed v4 lifecycle: retry chain {retry_id} at "
+                    f"seq {seq} is out of order"
+                )
+            retries[retry_id] = chain
         elif event_type == "llm/retry-started":
             retry_id = record.get("retryId")
-            actual = (record.get("turn"), record.get("step"), record.get("retry"))
+            actual = (
+                _lifecycle_int(record.get("turn"), "llm/retry-started turn", seq),
+                _lifecycle_int(record.get("step"), "llm/retry-started step", seq),
+                _lifecycle_int(record.get("retry"), "llm/retry-started retry", seq),
+            )
             if (
                 not isinstance(retry_id, str)
                 or retries.get(retry_id) != actual
-                or retry_id in started_retries
+                or (retry_id, actual[2]) in started_retries
             ):
                 raise SessionFormatError(
                     f"installed v4 lifecycle: llm/retry-started at seq {seq} "
                     f"does not match an unstarted retry {retry_id!r}"
                 )
-            started_retries.add(retry_id)
+            started_retries.add((retry_id, actual[2]))
         elif event_type == "session/title":
             title = record.get("title")
             if not isinstance(title, str) or not title.strip():
