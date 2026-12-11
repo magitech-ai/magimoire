@@ -245,9 +245,10 @@ Full CLI flags and tool/config references live in [CLI help](docs/cli-help.md),
 - **Coverage floor:** 100% statement and 100% branch coverage enforced by
   [`pyproject.toml`](pyproject.toml)
   (`--cov=magimoire --cov-branch --cov-fail-under=100`) and CI.
-- **Parity ledger:** 198 DONE, 5 PARTIAL (deferred DeepSeek service-coupled rows
-  with named acceptor), 0 MISSING, 0 DIVERGED, and 3 OUT OF SCOPE across 206
-  ledger rows against pinned DeepSeek Harness `4b399c39`, verified in CI by
+- **Parity ledger:** 205 DONE, 6 PARTIAL (deferred DeepSeek service-coupled rows
+  with named acceptor, plus deferred-planned CUA), 0 MISSING, 0 DIVERGED, and
+  9 OUT OF SCOPE across 220 ledger rows against pinned DeepSeek Harness
+  `4b399c39`, verified in CI by
   [`scripts/check_parity_ledger.py`](scripts/check_parity_ledger.py) against
   [`PARITY.md`](PARITY.md).
 - **Conformance and wheel proof:** v4 wire-format round-trip and fixture corpus
@@ -273,7 +274,7 @@ Documentation lives in this repository (there is no separate docs site):
 - [Architecture](docs/architecture.md) and [Cross-repo contracts](docs/cross-repo-contracts.md) — composition, guard ownership, and stack boundaries.
 - [Subsystems](docs/subsystems/README.md) — per-service reference pages.
 - [CLI help](docs/cli-help.md), [Tool catalog](docs/tool-catalog.md), and [Config catalog](docs/config-catalog.md) — shipped launcher, tool, and configuration reference.
-- [Architecture Decision Records](docs/adr/) and [Release notes](docs/release-notes/v0.4.2.md) — design rationale and release history.
+- [Architecture Decision Records](docs/adr/) and [Release notes](docs/release-notes/v0.4.4.md) — design rationale and release history.
 
 ## Development
 

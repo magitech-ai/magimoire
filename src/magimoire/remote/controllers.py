@@ -730,10 +730,16 @@ class RemoteControllers:
                     if cmd_exec is not None and getattr(cmd_exec, "result", None)
                     else ""
                 )
+                cmd_kind = (
+                    str(cmd_exec.result.kind)
+                    if cmd_exec is not None and getattr(cmd_exec, "result", None)
+                    else "success"
+                )
                 return {
                     "sessionId": session_id,
                     "messageId": f"cmd-{uuid.uuid4().hex}",
                     "commandResult": cmd_text,
+                    "commandResultKind": cmd_kind,
                 }
 
         message = create_user_message(content=content, source={"kind": "user-rpc"})
