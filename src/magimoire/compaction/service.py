@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 from animas import Context, Disposer, Service
 from animas.core import _access_context
 
+from magimoire.commands.types import CommandDefinition, CommandResult
+
 logger = logging.getLogger(__name__)
+
+USAGE = "Usage: /compact (no arguments)"
 
 
 class CompactionService(Service):
@@ -19,6 +23,39 @@ class CompactionService(Service):
         super().__init__(ctx, "compaction")
         self._engines: dict[str, Callable[[Any], Any]] = {}
         self._pruners: dict[str, Callable[[Any], Any]] = {}
+
+    async def init(self) -> Callable[[], None]:
+        """Register the ``compact`` slash command when a registry is composed."""
+        commands = self.ctx.get("commands", None, strict=False)
+        if commands is None:
+            return lambda: None
+
+        async def handler(invocation: Any) -> CommandResult:
+            if invocation.raw_input.strip():
+                return CommandResult.error(USAGE)
+            session = invocation.agent.session
+            compacted = await self.compact(session)
+            pruned = await self.prune(session)
+            did: list[str] = []
+            if compacted.get("compacted"):
+                did.append("compacted history")
+            if pruned.get("pruned"):
+                did.append("pruned tool results")
+            if did:
+                return CommandResult.success("Compacted: " + ", ".join(did) + ".")
+            return CommandResult.success("No compactable history yet.")
+
+        return cast(
+            Callable[[], None],
+            commands.register(
+                CommandDefinition(
+                    name="compact",
+                    description="Compact session history and prune oversized tool results",
+                    handler=handler,
+                    definition_id="@magitech/magimoire-command-compact",
+                )
+            ),
+        )
 
     def register_engine(self, name: str, engine: Callable[[Any], Any]) -> Disposer:
         """Register a compaction engine on the calling fiber."""
