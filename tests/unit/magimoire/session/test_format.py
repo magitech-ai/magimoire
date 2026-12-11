@@ -48,6 +48,9 @@ from magimoire.session.format import (
     _finish_decoder,
     _is_repair_identity,
     _LegacyCompactionState,
+    _lifecycle_int,
+    _lifecycle_result_call_id,
+    _lifecycle_tool_call_ids,
     _map_event_messages,
     _map_one,
     _matches_chunk_sources,
@@ -81,6 +84,7 @@ from magimoire.session.format import (
     _V3Codec,
     _V4Codec,
     accepted_through,
+    assert_installed_v4_lifecycle,
     assert_released_event_payload,
     assert_released_surface_metadata,
     assert_released_v4_relationships,
@@ -9445,3 +9449,392 @@ def test_assert_v4_assistant_settlement_data() -> None:
     for row, match in bad:
         with pytest.raises(SessionFormatError, match=match):
             assert_v4_assistant_settlement_data(row)
+
+
+# ---------------------------------------------------------------------------
+# Installed v4 lifecycle validation (P2-1)
+# ---------------------------------------------------------------------------
+
+
+def _lc(seq: int, event_type: str, data: Any) -> dict[str, Any]:
+    return {"type": event_type, "seq": seq, "time": 100 + seq, "data": data}
+
+
+def _valid_lifecycle_events() -> list[dict[str, Any]]:
+    return [
+        _lc(0, "turn/start", {"turn": 1}),
+        _lc(1, "step/start", {"turn": 1, "step": 1}),
+        _lc(
+            2,
+            "assistant/message",
+            {"message": {"content": [{"type": "tool-call", "id": "c1"}]}},
+        ),
+        _lc(3, "tool/call", {"callId": "c1", "turn": 1, "step": 1}),
+        _lc(
+            4,
+            "tool/result",
+            {"message": {"toolCallId": "c1", "role": "tool", "content": []}},
+        ),
+        _lc(5, "step/end", {"turn": 1, "step": 1}),
+        _lc(
+            6,
+            "session/title",
+            {"title": "Hello", "messageSeqs": [2], "source": {"kind": "fallback"}},
+        ),
+        _lc(7, "step/start", {"turn": 1, "step": 2}),
+        _lc(
+            8,
+            "llm/retry",
+            {"retryId": "r1", "turn": 1, "step": 2, "retry": 1},
+        ),
+        _lc(
+            9,
+            "llm/retry-started",
+            {"retryId": "r1", "turn": 1, "step": 2, "retry": 1},
+        ),
+        _lc(10, "step/end", {"turn": 1, "step": 2}),
+        _lc(11, "turn/end", {"turn": 1, "reason": {"kind": "done"}}),
+        _lc(12, "command/run", {"commandId": "cmd1", "name": "compact"}),
+        _lc(13, "command/done", {"commandId": "cmd1", "kind": "success"}),
+        # Open tail: turn 2 starts, a tool call is left unanswered (crash).
+        _lc(14, "turn/start", {"turn": 2}),
+        _lc(15, "step/start", {"turn": 2, "step": 1}),
+        _lc(
+            16,
+            "assistant/message",
+            {"message": {"content": [{"type": "tool-call", "id": "c2"}]}},
+        ),
+    ]
+
+
+def test_installed_lifecycle_valid_log_and_open_tail() -> None:
+    events = _valid_lifecycle_events()
+    assert_installed_v4_lifecycle(_artifact(4, events))
+    # The installed restore path accepts the same log end to end.
+    simple = [
+        _lc(0, "turn/start", {"turn": 1}),
+        _lc(1, "step/start", {"turn": 1, "step": 1}),
+        _lc(2, "step/end", {"turn": 1, "step": 1}),
+        _lc(3, "turn/end", {"turn": 1, "reason": {"kind": "done"}}),
+    ]
+    assert _restore_current_v4(_artifact(4, simple)).header["version"] == 4
+
+
+@pytest.mark.parametrize(
+    ("events", "match"),
+    [
+        ([_lc(0, "turn/start", {"turn": 2})], "expected 1"),
+        (
+            [
+                _lc(0, "turn/start", {"turn": 1}),
+                _lc(1, "turn/start", {"turn": 2}),
+            ],
+            "still open",
+        ),
+        ([_lc(0, "turn/end", {"turn": 1, "reason": {}})], "open turn None"),
+        (
+            [
+                _lc(0, "turn/start", {"turn": 1}),
+                _lc(1, "turn/end", {"turn": 2, "reason": {}}),
+            ],
+            "open turn 1",
+        ),
+        (
+            [
+                _lc(0, "turn/start", {"turn": 1}),
+                _lc(1, "step/start", {"turn": 1, "step": 1}),
+                _lc(2, "turn/end", {"turn": 1, "reason": {}}),
+            ],
+            "still open",
+        ),
+        ([_lc(0, "step/start", {"turn": 1, "step": 1})], "open turn None"),
+        (
+            [
+                _lc(0, "turn/start", {"turn": 1}),
+                _lc(1, "step/start", {"turn": 1, "step": 2}),
+            ],
+            "expected 1",
+        ),
+        (
+            [
+                _lc(0, "turn/start", {"turn": 1}),
+                _lc(1, "step/start", {"turn": 1, "step": 1}),
+                _lc(2, "step/start", {"turn": 1, "step": 2}),
+            ],
+            "still open",
+        ),
+        (
+            [
+                _lc(0, "turn/start", {"turn": 1}),
+                _lc(1, "step/end", {"turn": 1, "step": 1}),
+            ],
+            "open step None",
+        ),
+        (
+            [
+                _lc(
+                    0,
+                    "assistant/message",
+                    {"message": {"content": [{"type": "tool-call", "id": "c1"}]}},
+                ),
+                _lc(
+                    1,
+                    "assistant/message",
+                    {"message": {"content": [{"type": "tool-call", "id": "c1"}]}},
+                ),
+            ],
+            "duplicate tool call",
+        ),
+        (
+            [_lc(0, "tool/result", {"message": {"toolCallId": "ghost"}})],
+            "unknown tool call",
+        ),
+        (
+            [_lc(0, "tool/call", {"name": "add"})],
+            "requires a callId",
+        ),
+        (
+            [
+                _lc(
+                    0,
+                    "llm/retry-started",
+                    {"retryId": "r1", "turn": 1, "step": 1, "retry": 0},
+                )
+            ],
+            "unstarted retry",
+        ),
+        (
+            [
+                _lc(
+                    0, "llm/retry", {"retryId": "r1", "turn": 1, "step": 1, "retry": 1}
+                ),
+                _lc(
+                    1, "llm/retry", {"retryId": "r1", "turn": 1, "step": 1, "retry": 3}
+                ),
+            ],
+            "out of order",
+        ),
+        (
+            [
+                _lc(
+                    0, "llm/retry", {"retryId": "r1", "turn": 1, "step": 1, "retry": 1}
+                ),
+                _lc(
+                    1, "llm/retry", {"retryId": "r1", "turn": 1, "step": 2, "retry": 2}
+                ),
+            ],
+            "out of order",
+        ),
+        (
+            [
+                _lc(
+                    0,
+                    "llm/retry",
+                    {"retryId": "r1", "turn": True, "step": 1, "retry": 1},
+                )
+            ],
+            "must be an integer",
+        ),
+        (
+            [
+                _lc(
+                    0, "llm/retry", {"retryId": "r1", "turn": 1, "step": 1, "retry": 0}
+                ),
+                _lc(
+                    1,
+                    "llm/retry-started",
+                    {"retryId": "r1", "turn": 1, "step": 1, "retry": 1},
+                ),
+            ],
+            "unstarted retry",
+        ),
+        (
+            [
+                _lc(
+                    0, "llm/retry", {"retryId": "r1", "turn": 1, "step": 1, "retry": 0}
+                ),
+                _lc(
+                    1,
+                    "llm/retry-started",
+                    {"retryId": "r1", "turn": 1, "step": 1, "retry": 0},
+                ),
+                _lc(
+                    2,
+                    "llm/retry-started",
+                    {"retryId": "r1", "turn": 1, "step": 1, "retry": 0},
+                ),
+            ],
+            "unstarted retry",
+        ),
+        (
+            [
+                _lc(
+                    0,
+                    "session/title",
+                    {"title": "T", "messageSeqs": [0], "source": {"kind": "user"}},
+                )
+            ],
+            "earlier events",
+        ),
+        (
+            [
+                _lc(
+                    0,
+                    "session/title",
+                    {"title": "  ", "messageSeqs": [], "source": {"kind": "user"}},
+                )
+            ],
+            "non-empty title",
+        ),
+        ([_lc(0, "command/done", {"commandId": "cmd1"})], "unfinished run"),
+        (
+            [
+                _lc(0, "command/run", {"commandId": "cmd1", "name": "compact"}),
+                _lc(1, "command/run", {"commandId": "cmd1", "name": "compact"}),
+            ],
+            "duplicate command run",
+        ),
+        (
+            [
+                _lc(0, "command/run", {"commandId": "cmd1", "name": "compact"}),
+                _lc(1, "command/done", {"commandId": "cmd1"}),
+                _lc(2, "command/done", {"commandId": "cmd1"}),
+            ],
+            "unfinished run",
+        ),
+        ([_lc(0, "turn/start", {"turn": True})], "must be an integer"),
+        ([_lc(0, "turn/start", {"turn": "1"})], "must be an integer"),
+        ([_lc(0, "turn/start", None)], "must be an integer"),
+        ([_lc(0, "llm/retry", {"turn": 1})], "requires a retryId"),
+        ([_lc(0, "command/run", {"name": "compact"})], "requires a commandId"),
+        (
+            [
+                _lc(
+                    0,
+                    "session/title",
+                    {"title": "T", "messageSeqs": "x", "source": {"kind": "user"}},
+                )
+            ],
+            "earlier events",
+        ),
+        (
+            [
+                _lc(
+                    0,
+                    "session/title",
+                    {
+                        "title": "T",
+                        "messageSeqs": [True],
+                        "source": {"kind": "user"},
+                    },
+                )
+            ],
+            "earlier events",
+        ),
+    ],
+)
+def test_installed_lifecycle_violations(
+    events: list[dict[str, Any]], match: str
+) -> None:
+    with pytest.raises(SessionFormatError, match=match):
+        assert_installed_v4_lifecycle(_artifact(4, events))
+
+
+def test_retry_chain_reuses_id_with_increasing_numbers() -> None:
+    """Producer semantics: one retryId per chain, retry counts 1, 2, ... (retry.py)."""
+    events = [
+        _lc(0, "turn/start", {"turn": 1}),
+        _lc(1, "step/start", {"turn": 1, "step": 1}),
+        _lc(2, "llm/retry", {"retryId": "r1", "turn": 1, "step": 1, "retry": 1}),
+        _lc(
+            3,
+            "llm/retry-started",
+            {"retryId": "r1", "turn": 1, "step": 1, "retry": 1},
+        ),
+        _lc(4, "llm/retry", {"retryId": "r1", "turn": 1, "step": 1, "retry": 2}),
+        # Exact replay of the last record is tolerated (projection dedupes it).
+        _lc(5, "llm/retry", {"retryId": "r1", "turn": 1, "step": 1, "retry": 2}),
+        _lc(
+            6,
+            "llm/retry-started",
+            {"retryId": "r1", "turn": 1, "step": 1, "retry": 2},
+        ),
+        _lc(7, "step/end", {"turn": 1, "step": 1}),
+        _lc(8, "turn/end", {"turn": 1, "reason": {"kind": "done"}}),
+    ]
+    assert_installed_v4_lifecycle(_artifact(4, events))
+
+
+def test_tool_call_may_introduce_the_call_id() -> None:
+    """Legacy logs without materialized assistant blocks still validate."""
+    events = [
+        _lc(0, "turn/start", {"turn": 1}),
+        _lc(1, "step/start", {"turn": 1, "step": 1}),
+        _lc(2, "tool/call", {"callId": "c1", "name": "add"}),
+        _lc(3, "tool/result", {"message": {"toolCallId": "c1"}}),
+        _lc(4, "step/end", {"turn": 1, "step": 1}),
+        _lc(5, "turn/end", {"turn": 1, "reason": {"kind": "done"}}),
+    ]
+    assert_installed_v4_lifecycle(_artifact(4, events))
+
+
+def test_installed_lifecycle_skips_unknown_events() -> None:
+    events = [
+        _lc(0, "turn/start", {"turn": 1}),
+        _lc(1, "plugin:custom", {"turn": 99}),
+        _lc(2, "turn/end", {"turn": 1, "reason": {"kind": "done"}}),
+    ]
+    assert_installed_v4_lifecycle(_artifact(4, events))
+
+
+def test_restore_current_v4_enforces_lifecycle() -> None:
+    events = [_lc(0, "turn/start", {"turn": 2})]
+    with pytest.raises(SessionFormatError, match="expected 1"):
+        _restore_current_v4(_artifact(4, events))
+
+
+def test_lifecycle_helpers() -> None:
+    assert _lifecycle_int(3, "x", 0) == 3
+    for bad in (True, 1.5, "3", None):
+        with pytest.raises(SessionFormatError, match="must be an integer"):
+            _lifecycle_int(bad, "x", 0)
+
+    assert _lifecycle_tool_call_ids(None) == []
+    assert _lifecycle_tool_call_ids({"message": "nope"}) == []
+    assert _lifecycle_tool_call_ids({"message": {"content": "nope"}}) == []
+    assert _lifecycle_tool_call_ids(
+        {
+            "message": {
+                "content": [
+                    "nope",
+                    {"type": "text", "id": "t1"},
+                    {"type": "tool-call", "id": 7},
+                    {"type": "tool-call", "id": ""},
+                    {"type": "tool-call", "id": "c1"},
+                ]
+            }
+        }
+    ) == ["c1"]
+    assert _lifecycle_tool_call_ids({"tool_calls": "nope"}) == []
+    assert _lifecycle_tool_call_ids(
+        {
+            "tool_calls": [
+                "nope",
+                {"call_id": "c1"},
+                {"id": "c2"},
+                {"call_id": "", "id": "c3"},
+                {"call_id": 9},
+            ]
+        }
+    ) == ["c1", "c2", "c3"]
+
+    assert _lifecycle_result_call_id(None) is None
+    assert _lifecycle_result_call_id({"callId": "c1"}) == "c1"
+    assert _lifecycle_result_call_id({"callId": ""}) is None
+    assert _lifecycle_result_call_id({"message": "nope"}) is None
+    assert _lifecycle_result_call_id({"message": {"toolCallId": "c2"}}) == "c2"
+    assert _lifecycle_result_call_id({"message": {"toolCallId": 4}}) is None
+    assert (
+        _lifecycle_result_call_id({"callId": "", "message": {"toolCallId": "c3"}})
+        == "c3"
+    )
