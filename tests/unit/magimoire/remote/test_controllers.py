@@ -1130,6 +1130,22 @@ async def test_deliver_text_reselects_model_dispatches_slash_and_plan_rpcs(
         {"principal": owner, "sessionId": "s-turn2", "text": "/ping"},
     )
     assert cmd_res["commandResult"] == "pong!"
+    assert cmd_res["commandResultKind"] == "success"
+
+    # Error-kind results carry their kind so hosts can notify accordingly
+    ctx.commands.register(
+        CommandDefinition(
+            name="failping",
+            description="Fail ping",
+            handler=lambda _inv: CommandResult.error("no pong"),
+        )
+    )
+    err_res = await controllers.call(
+        "session/prompt",
+        {"principal": owner, "sessionId": "s-turn2", "text": "/failping"},
+    )
+    assert err_res["commandResult"] == "no pong"
+    assert err_res["commandResultKind"] == "error"
 
     # Plan RPCs
     status0 = await controllers.call(
