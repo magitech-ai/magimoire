@@ -33,8 +33,7 @@ SDK, and ACP surfaces. Magimoire is the runtime substrate — not the micro-kern
 Desktop UI ([`magiplace`](https://github.com/magitech-ai/magiplace)).
 
 **Status:** pre-1.0 (see `pyproject.toml` for the current version). Breaking
-changes remain possible before 1.0 and
-are documented in per-release
+changes remain possible before 1.0 and are documented in per-release
 [upgrade guides](docs/upgrade-guide/v0.3.0/cli-and-components/guide.md); see the
 [Security Policy](https://github.com/magitech-ai/.github/blob/main/SECURITY.md)
 for threat model and vulnerability reporting.
