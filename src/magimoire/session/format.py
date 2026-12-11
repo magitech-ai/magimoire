@@ -5281,7 +5281,8 @@ def assert_released_v4_relationships(
     """Validate v4 developer fields, sources, catalog, and delivery ownership.
 
     Lifecycle relationships (turn/step/tool/retry/title/command agreement)
-    belong to installed Session validation and are a P2-1 follow-up.
+    are validated by :func:`assert_installed_v4_lifecycle` at installed
+    (current) restore time.
     """
     ids: set[str] = set()
     names: set[str] = set()
@@ -5314,6 +5315,262 @@ def assert_released_v4_relationships(
             if name in names:
                 raise SessionFormatError(f"duplicate catalog child name {name}")
             names.add(name)
+
+
+def _lifecycle_int(value: Any, label: str, seq: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise SessionFormatError(
+            f"installed v4 lifecycle: {label} at seq {seq} must be an integer"
+        )
+    return value
+
+
+def _lifecycle_tool_call_ids(data: Any) -> list[str]:
+    """Tool-call ids requested by one assistant payload, canonical or legacy."""
+    ids: list[str] = []
+    if not isinstance(data, dict):
+        return ids
+    message = data.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, list):
+        for block in content:
+            if (
+                isinstance(block, dict)
+                and block.get("type") == "tool-call"
+                and isinstance(block.get("id"), str)
+                and block["id"]
+            ):
+                ids.append(block["id"])
+    tool_calls = data.get("tool_calls")
+    if isinstance(tool_calls, list):
+        for call in tool_calls:
+            if isinstance(call, dict):
+                call_id = call.get("call_id") or call.get("id")
+                if isinstance(call_id, str) and call_id:
+                    ids.append(call_id)
+    return ids
+
+
+def _lifecycle_result_call_id(data: Any) -> str | None:
+    """The call id a tool/call or tool/result payload names, if any."""
+    if not isinstance(data, dict):
+        return None
+    call_id = data.get("callId")
+    if isinstance(call_id, str) and call_id:
+        return call_id
+    message = data.get("message")
+    if isinstance(message, dict):
+        tool_call_id = message.get("toolCallId")
+        if isinstance(tool_call_id, str) and tool_call_id:
+            return tool_call_id
+    return None
+
+
+def assert_installed_v4_lifecycle(artifact: SessionFormatArtifact) -> None:
+    """Validate cross-event lifecycle agreement of an installed v4 log.
+
+    Enforces the invariants every producer maintains: turn numbers count
+    from 1 without nesting, steps count within their turn, tool results
+    answer earlier tool calls (introduced by an assistant tool-call block
+    or by the tool/call record itself), retry-started records match their
+    retry, titles reference only earlier events, and command completions
+    match their runs. An open tail (turn, step, tool call, retry, or
+    command at end of log) is accepted: crash tails and fork seeds
+    legitimately end mid-lifecycle, and repair closers balance them on
+    resume.
+    """
+    expected_turn = 1
+    open_turn: int | None = None
+    expected_step = 1
+    open_step: tuple[int, int] | None = None
+    tool_call_ids: set[str] = set()
+    retries: dict[str, tuple[Any, Any, Any]] = {}
+    started_retries: set[str] = set()
+    command_runs: set[str] = set()
+    command_dones: set[str] = set()
+    for seq, event in enumerate(artifact.events):
+        event_type = event.get("type")
+        if event_type not in KNOWN_SESSION_EVENT_TYPES:
+            continue
+        data = event.get("data")
+        record: dict[str, Any] = data if isinstance(data, dict) else {}
+        if event_type == "turn/start":
+            turn = _lifecycle_int(
+                record.get("turn"),
+                "turn/start turn",
+                seq,
+            )
+            if open_turn is not None:
+                raise SessionFormatError(
+                    f"installed v4 lifecycle: turn/start at seq {seq} opens "
+                    f"turn {turn} while turn {open_turn} is still open"
+                )
+            if turn != expected_turn:
+                raise SessionFormatError(
+                    f"installed v4 lifecycle: turn/start at seq {seq} is "
+                    f"turn {turn}, expected {expected_turn}"
+                )
+            open_turn = turn
+            expected_turn += 1
+            expected_step = 1
+        elif event_type == "turn/end":
+            turn = _lifecycle_int(
+                record.get("turn"),
+                "turn/end turn",
+                seq,
+            )
+            if open_turn is None or turn != open_turn:
+                raise SessionFormatError(
+                    f"installed v4 lifecycle: turn/end at seq {seq} closes "
+                    f"turn {turn} with open turn {open_turn}"
+                )
+            if open_step is not None:
+                raise SessionFormatError(
+                    f"installed v4 lifecycle: turn/end at seq {seq} while "
+                    f"step {open_step[1]} is still open"
+                )
+            open_turn = None
+        elif event_type == "step/start":
+            turn = _lifecycle_int(
+                record.get("turn"),
+                "step/start turn",
+                seq,
+            )
+            step = _lifecycle_int(
+                record.get("step"),
+                "step/start step",
+                seq,
+            )
+            if open_turn is None or turn != open_turn:
+                raise SessionFormatError(
+                    f"installed v4 lifecycle: step/start at seq {seq} for "
+                    f"turn {turn} with open turn {open_turn}"
+                )
+            if open_step is not None:
+                raise SessionFormatError(
+                    f"installed v4 lifecycle: step/start at seq {seq} opens "
+                    f"step {step} while step {open_step[1]} is still open"
+                )
+            if step != expected_step:
+                raise SessionFormatError(
+                    f"installed v4 lifecycle: step/start at seq {seq} is "
+                    f"step {step}, expected {expected_step}"
+                )
+            open_step = (turn, step)
+            expected_step += 1
+        elif event_type == "step/end":
+            turn = _lifecycle_int(
+                record.get("turn"),
+                "step/end turn",
+                seq,
+            )
+            step = _lifecycle_int(
+                record.get("step"),
+                "step/end step",
+                seq,
+            )
+            if open_step != (turn, step):
+                raise SessionFormatError(
+                    f"installed v4 lifecycle: step/end at seq {seq} closes "
+                    f"step {(turn, step)} with open step {open_step}"
+                )
+            open_step = None
+        elif event_type == "assistant/message":
+            for call_id in _lifecycle_tool_call_ids(data):
+                if call_id in tool_call_ids:
+                    raise SessionFormatError(
+                        f"installed v4 lifecycle: duplicate tool call {call_id} "
+                        f"at seq {seq}"
+                    )
+                tool_call_ids.add(call_id)
+        elif event_type == "tool/call":
+            call_ref = _lifecycle_result_call_id(data)
+            if call_ref is None:
+                raise SessionFormatError(
+                    f"installed v4 lifecycle: tool/call at seq {seq} requires a callId"
+                )
+            # A tool/call may introduce the id: legacy logs exist whose
+            # assistant tool-call blocks were never materialized.
+            tool_call_ids.add(call_ref)
+        elif event_type == "tool/result":
+            result_ref = _lifecycle_result_call_id(data)
+            if result_ref is None or result_ref not in tool_call_ids:
+                raise SessionFormatError(
+                    f"installed v4 lifecycle: tool/result at seq {seq} "
+                    f"answers unknown tool call {result_ref!r}"
+                )
+        elif event_type == "llm/retry":
+            retry_id = record.get("retryId")
+            if not isinstance(retry_id, str) or not retry_id:
+                raise SessionFormatError(
+                    f"installed v4 lifecycle: llm/retry at seq {seq} requires a retryId"
+                )
+            if retry_id in retries:
+                raise SessionFormatError(
+                    f"installed v4 lifecycle: duplicate retry {retry_id} at seq {seq}"
+                )
+            retries[retry_id] = (
+                record.get("turn"),
+                record.get("step"),
+                record.get("retry"),
+            )
+        elif event_type == "llm/retry-started":
+            retry_id = record.get("retryId")
+            actual = (record.get("turn"), record.get("step"), record.get("retry"))
+            if (
+                not isinstance(retry_id, str)
+                or retries.get(retry_id) != actual
+                or retry_id in started_retries
+            ):
+                raise SessionFormatError(
+                    f"installed v4 lifecycle: llm/retry-started at seq {seq} "
+                    f"does not match an unstarted retry {retry_id!r}"
+                )
+            started_retries.add(retry_id)
+        elif event_type == "session/title":
+            title = record.get("title")
+            if not isinstance(title, str) or not title.strip():
+                raise SessionFormatError(
+                    f"installed v4 lifecycle: session/title at seq {seq} "
+                    "requires a non-empty title"
+                )
+            message_seqs = record.get("messageSeqs")
+            if not isinstance(message_seqs, list) or any(
+                isinstance(item, bool)
+                or not isinstance(item, int)
+                or item < 0
+                or item >= seq
+                for item in message_seqs
+            ):
+                raise SessionFormatError(
+                    f"installed v4 lifecycle: session/title at seq {seq} "
+                    "messageSeqs must reference earlier events"
+                )
+        elif event_type == "command/run":
+            command_id = record.get("commandId")
+            if not isinstance(command_id, str) or not command_id:
+                raise SessionFormatError(
+                    f"installed v4 lifecycle: command/run at seq {seq} "
+                    "requires a commandId"
+                )
+            if command_id in command_runs:
+                raise SessionFormatError(
+                    f"installed v4 lifecycle: duplicate command run "
+                    f"{command_id} at seq {seq}"
+                )
+            command_runs.add(command_id)
+        elif event_type == "command/done":
+            command_id = record.get("commandId")
+            if (
+                not isinstance(command_id, str)
+                or command_id not in command_runs
+                or command_id in command_dones
+            ):
+                raise SessionFormatError(
+                    f"installed v4 lifecycle: command/done at seq {seq} "
+                    f"does not match an unfinished run {command_id!r}"
+                )
+            command_dones.add(command_id)
 
 
 def restore_released_v4_artifact(
@@ -5370,8 +5627,10 @@ def _restore_released_v2_artifact(
 ) -> SessionFormatArtifact:
     """Validate v2 physical coordinates (header, density, cut, markers).
 
-    Payload semantics and lifecycle relationships are P2-1 follow-ups; this
-    validator covers only the frozen physical coordinates.
+    Payload semantics are enforced by the v2 event validator; lifecycle
+    relationships are enforced when a migrated artifact reaches current
+    restore (:func:`assert_installed_v4_lifecycle`). This validator covers
+    only the frozen physical coordinates.
     """
     assert_v2_header(artifact.header)
     cut = require_count(
@@ -5832,9 +6091,11 @@ def create_session_format_catalog(
 def _restore_current_v4(
     artifact: SessionFormatArtifact,
 ) -> SessionFormatArtifact:
-    # Installed Session validation (fromRestore) is a P2-1 follow-up; the
-    # released v4 restore is the complete P2-0 check.
-    return restore_released_v4_artifact(artifact, KNOWN_SESSION_EVENT_TYPES)
+    # Installed Session validation: the released (physical) check plus the
+    # cross-event lifecycle agreement check.
+    restored = restore_released_v4_artifact(artifact, KNOWN_SESSION_EVENT_TYPES)
+    assert_installed_v4_lifecycle(restored)
+    return restored
 
 
 def _restore_current_v3(
@@ -5927,6 +6188,7 @@ __all__ = [
     "SessionFormatUnsupportedMigrationError",
     "SessionPersistenceCorruptionError",
     "accepted_through",
+    "assert_installed_v4_lifecycle",
     "assert_released_event_payload",
     "assert_released_v4_relationships",
     "assert_v3_event",
