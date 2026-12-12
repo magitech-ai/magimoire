@@ -269,6 +269,10 @@ class SessionService(Service):
         fork continues the log contiguously. A persistence failure
         rolls the store entry back.
         """
+        # Mirror create(): generated child ids are uuids, never the store's
+        # sequential session-<n> names, which can collide with logs already
+        # on disk (the store counter only checks live sessions).
+        child_session_id = child_session_id or str(uuid.uuid4())
         session = self._store.fork(source, boundary, child_session_id)
         persistence = self._resolve_persistence()
         if persistence is None:
