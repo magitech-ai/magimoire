@@ -333,6 +333,7 @@ class RemoteControllers:
             "llm/providers/configure": self.llm_providers_configure,
             "llm/providers/remove": self.llm_providers_remove,
             "llm/discover-models": self.llm_discover_models,
+            "skills/list": self.skills_list,
             "credentials/describe": self.credentials_describe,
             "credentials/set": self.credentials_set,
             "credentials/unset": self.credentials_unset,
@@ -797,9 +798,14 @@ class RemoteControllers:
         if isinstance(since, bool) or not isinstance(since, int) or since < 0:
             raise ValueError("sinceSeq must be a non-negative integer")
         events = [
-            {"type": event.type, "payload": event.payload, "seq": event.seq}
+            {
+                "type": event.type,
+                "payload": event.payload,
+                "seq": event.seq,
+                "time": event.timestamp,
+            }
             for event in session.events
-            if event.seq >= since and event.type != EventType.USER_MESSAGE
+            if event.seq >= since
         ]
         return {"sessionId": session_id, "events": events}
 
@@ -852,7 +858,12 @@ class RemoteControllers:
         ):
             raise ValueError("limit must be between 1 and 1000")
         events = [
-            {"seq": event.seq, "type": event.type, "payload": event.payload}
+            {
+                "seq": event.seq,
+                "type": event.type,
+                "payload": event.payload,
+                "time": event.timestamp,
+            }
             for event in session.events
             if event.seq >= since
         ][:limit]
@@ -1489,6 +1500,25 @@ class RemoteControllers:
         if service is None:
             raise ValueError("llm service is unavailable")
         return service
+
+    def _skills_registry(self) -> Any | None:
+        return self.ctx.get("skills_registry", None, strict=False)
+
+    async def skills_list(self, _params: dict[str, Any]) -> dict[str, Any]:
+        registry = self._skills_registry()
+        if registry is None:
+            return {"skills": []}
+        return {
+            "skills": [
+                {
+                    "name": skill.name,
+                    "description": skill.description,
+                    "modelInvocable": skill.invocation.model_invocable,
+                    "userInvocable": skill.invocation.user_invocable,
+                }
+                for skill in registry.list_skills()
+            ]
+        }
 
     async def llm_providers_list(self, _params: dict[str, Any]) -> dict[str, Any]:
         return {"providers": self._llm_service().list_providers()}
