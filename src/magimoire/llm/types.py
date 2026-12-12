@@ -285,6 +285,8 @@ class LlmModelInfo(TypedDict):
     description: NotRequired[str]
     inputModalities: NotRequired[Sequence[ModelModality]]
     badge: NotRequired[LlmModelBadge]
+    reasoning: NotRequired[LlmModelReasoningInfo]
+    free: NotRequired[bool]
 
 
 class LlmResolvedModelInfo(TypedDict):

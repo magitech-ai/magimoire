@@ -192,6 +192,32 @@ async def test_select_failure_paths(ctx: Any, monkeypatch: pytest.MonkeyPatch) -
 
 
 @pytest.mark.asyncio
+async def test_select_same_preset_after_turn_start_is_idempotent_noop(
+    ctx: Any,
+) -> None:
+    """Re-selecting the composed preset after turn start succeeds without a new event."""
+    service = ctx.get("agentPresets")
+    session = ctx.sessions.create("s-started-same")
+    scoped = create_scope(ctx, object()).ctx
+    agent = SimpleNamespace(session=session, ctx=scoped)
+    await service.select(agent, "minimal")
+    selected = [
+        event for event in session.events if event.type == "agent-preset/selected"
+    ]
+    assert len(selected) == 1
+
+    session.append("turn/start", {"turn": 1})
+    assert await service.select(agent, "minimal") == "minimal"
+    selected_after = [
+        event for event in session.events if event.type == "agent-preset/selected"
+    ]
+    assert len(selected_after) == 1
+
+    with pytest.raises(ValueError, match="locked"):
+        await service.select(agent, "standard")
+
+
+@pytest.mark.asyncio
 async def test_release_on_selection_failure(ctx: Any) -> None:
     service = ctx.get("agentPresets")
     session = ctx.sessions.create("s-fail")

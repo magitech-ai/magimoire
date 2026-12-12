@@ -301,6 +301,7 @@ async def test_conduit_resolves_credentials_from_service(
     from magimoire.credentials.engine import CredentialRef, CredentialService
 
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("KILO_API_KEY", raising=False)
     ctx = Context()
     ctx.use(LLMService)
     await ctx.flush()
@@ -309,23 +310,57 @@ async def test_conduit_resolves_credentials_from_service(
         config={"providers": {"groq": {"apiKeyEnv": "GROQ_API_KEY"}}},
     )
     await ctx.flush()
-    # Without credentials service or env var, list_models returns empty
-    assert await ctx.llm.list_models("groq") == []
+    # Listing is credential-independent: models resolve with no credential at all
+    assert await ctx.llm.list_models("groq")
+    # ...but a call still resolves (and fails on) the missing credential,
+    # through the absent credentials service
+    chunks = [
+        chunk
+        async for chunk in ctx.llm.stream(
+            {
+                "provider": "groq",
+                "model": "llama-3.1-8b-instant",
+                "messages": [
+                    {"role": "user", "content": [{"type": "text", "text": "hi"}]}
+                ],
+            }
+        )
+    ]
+    assert chunks[-1]["type"] == "finish"
+    assert chunks[-1]["reason"]["failure"]["code"] == "MISSING_CREDENTIAL"
 
-    # With credentials service mounted (empty -> still empty, then set -> models resolve)
+    # With credentials service mounted the catalog still resolves
     ctx.use(CredentialService)
     await ctx.flush()
-    assert await ctx.llm.list_models("groq") == []
+    assert await ctx.llm.list_models("groq")
     ctx.credentials.set(CredentialRef("GROQ_API_KEY"), "gsk-secret")
     models = await ctx.llm.list_models("groq")
     assert models
 
-    # Keyless pollinations route works in llm-conduit without any API key
+    # A kilo-gateway route lists its free seed models (with reasoning/free
+    # passthrough) even before KILO_API_KEY is configured
     await fiber.update(
-        {"providers": {"groq": {"apiKeyEnv": "GROQ_API_KEY"}, "pollinations": {}}}
+        {
+            "providers": {
+                "groq": {"apiKeyEnv": "GROQ_API_KEY"},
+                "kilo-gateway": {"apiKeyEnv": "KILO_API_KEY"},
+            }
+        }
     )
-    poll_models = await ctx.llm.list_models("pollinations")
-    assert any(m["id"] == "openai-fast" for m in poll_models)
+    kilo_models = await ctx.llm.list_models("kilo-gateway")
+    assert any(m["id"] == "kilo-auto/free" for m in kilo_models)
+    pinned = next(m for m in kilo_models if m["id"] == "meta/muse-ember-1.1:free")
+    assert pinned["free"] is True
+    assert pinned["reasoning"] == {
+        "efforts": [
+            {"id": "low", "name": "Low"},
+            {"id": "medium", "name": "Medium"},
+            {"id": "high", "name": "High"},
+        ]
+    }
+    auto = next(m for m in kilo_models if m["id"] == "kilo-auto/free")
+    assert auto["free"] is True
+    assert "reasoning" not in auto
 
 
 @pytest.mark.asyncio
@@ -334,14 +369,14 @@ async def test_component_registers_model_discovery() -> None:
     from animas import Context
 
     ctx = _ctx()
-    apply(ctx, config={"providers": {"pollinations": {}}})
+    apply(ctx, config={"providers": {"kilo-gateway": {"apiKeyEnv": "KILO_API_KEY"}}})
 
     discovered = await ctx.llm.discover_models(
-        "llm-conduit", {"provider": "pollinations"}
+        "llm-conduit", {"provider": "kilo-gateway"}
     )
     assert isinstance(discovered, list)
     assert len(discovered) > 0
-    assert any(m["id"] == "openai-fast" for m in discovered)
+    assert any(m["id"] == "kilo-auto/free" for m in discovered)
     assert "name" in discovered[0]
     assert "inputModalities" in discovered[0]
 

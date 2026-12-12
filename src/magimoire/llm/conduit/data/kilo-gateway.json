@@ -1,0 +1,178 @@
+{
+  "models": {
+    "kilo-auto/free": {
+      "api": "openai-completions",
+      "baseUrl": "https://ai-gateway.kilo.ai/api/v1",
+      "contextWindow": 256000,
+      "free": true,
+      "id": "kilo-auto/free",
+      "input": [
+        "text"
+      ],
+      "maxTokens": 32768,
+      "name": "Auto Free",
+      "reasoning": false
+    },
+    "meta/muse-ember-1.1:free": {
+      "api": "openai-completions",
+      "baseUrl": "https://ai-gateway.kilo.ai/api/v1",
+      "contextWindow": 1048576,
+      "free": true,
+      "id": "meta/muse-ember-1.1:free",
+      "input": [
+        "text",
+        "image"
+      ],
+      "maxTokens": 524288,
+      "name": "Meta: Muse Ember 1.1 (free)",
+      "reasoning": true,
+      "thinkingLevelMap": {
+        "high": "high",
+        "low": "low",
+        "max": null,
+        "medium": "medium",
+        "minimal": null,
+        "off": null,
+        "xhigh": null
+      }
+    },
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free": {
+      "api": "openai-completions",
+      "baseUrl": "https://ai-gateway.kilo.ai/api/v1",
+      "contextWindow": 256000,
+      "free": true,
+      "id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+      "input": [
+        "text",
+        "image"
+      ],
+      "maxTokens": 65536,
+      "name": "NVIDIA: Nemotron 3 Nano Omni (free)",
+      "reasoning": false
+    },
+    "nvidia/nemotron-3-ultra-550b-a55b:free": {
+      "api": "openai-completions",
+      "baseUrl": "https://ai-gateway.kilo.ai/api/v1",
+      "contextWindow": 1000000,
+      "free": true,
+      "id": "nvidia/nemotron-3-ultra-550b-a55b:free",
+      "input": [
+        "text"
+      ],
+      "maxTokens": 65536,
+      "name": "NVIDIA: Nemotron 3 Ultra (free)",
+      "reasoning": true,
+      "thinkingLevelMap": {
+        "high": "high",
+        "low": "low",
+        "max": null,
+        "medium": "medium",
+        "minimal": null,
+        "off": null,
+        "xhigh": null
+      }
+    },
+    "nvidia/nemotron-3.5-lightning:free": {
+      "api": "openai-completions",
+      "baseUrl": "https://ai-gateway.kilo.ai/api/v1",
+      "contextWindow": 1000000,
+      "free": true,
+      "id": "nvidia/nemotron-3.5-lightning:free",
+      "input": [
+        "text"
+      ],
+      "maxTokens": 65536,
+      "name": "NVIDIA: Nemotron 3.5 Lightning (free)",
+      "reasoning": false
+    },
+    "nvidia/nemotron-3.5-super-vl:free": {
+      "api": "openai-completions",
+      "baseUrl": "https://ai-gateway.kilo.ai/api/v1",
+      "contextWindow": 1000000,
+      "free": true,
+      "id": "nvidia/nemotron-3.5-super-vl:free",
+      "input": [
+        "text",
+        "image"
+      ],
+      "maxTokens": 131072,
+      "name": "NVIDIA: Nemotron 3.5 Super VL (free)",
+      "reasoning": false
+    },
+    "openrouter/free": {
+      "api": "openai-completions",
+      "baseUrl": "https://ai-gateway.kilo.ai/api/v1",
+      "contextWindow": 200000,
+      "free": true,
+      "id": "openrouter/free",
+      "input": [
+        "text",
+        "image"
+      ],
+      "name": "OpenRouter Free Models Router",
+      "reasoning": true,
+      "thinkingLevelMap": {
+        "high": "high",
+        "low": "low",
+        "max": null,
+        "medium": "medium",
+        "minimal": null,
+        "off": null,
+        "xhigh": null
+      }
+    },
+    "recursive/flint-v1.1:free": {
+      "api": "openai-completions",
+      "baseUrl": "https://ai-gateway.kilo.ai/api/v1",
+      "contextWindow": 262144,
+      "free": true,
+      "id": "recursive/flint-v1.1:free",
+      "input": [
+        "text"
+      ],
+      "maxTokens": 235929,
+      "name": "Recursive: Flint 1.1 (free)",
+      "reasoning": false
+    },
+    "reflection/beam-contributor": {
+      "api": "openai-completions",
+      "baseUrl": "https://ai-gateway.kilo.ai/api/v1",
+      "contextWindow": 1048576,
+      "free": true,
+      "id": "reflection/beam-contributor",
+      "input": [
+        "text"
+      ],
+      "maxTokens": 131072,
+      "name": "Reflection: Beam 1.0 Contributor",
+      "reasoning": false
+    },
+    "scaledown/toolcall:free": {
+      "api": "openai-completions",
+      "baseUrl": "https://ai-gateway.kilo.ai/api/v1",
+      "contextWindow": 1000000,
+      "free": true,
+      "id": "scaledown/toolcall:free",
+      "input": [
+        "text"
+      ],
+      "maxTokens": 900000,
+      "name": "ScaleDown: Toolcall (free)",
+      "reasoning": false
+    },
+    "stealth/glyph-cluster": {
+      "api": "openai-completions",
+      "baseUrl": "https://ai-gateway.kilo.ai/api/v1",
+      "contextWindow": 256000,
+      "free": true,
+      "id": "stealth/glyph-cluster",
+      "input": [
+        "text"
+      ],
+      "maxTokens": 256000,
+      "name": "Glyph Cluster",
+      "reasoning": false
+    }
+  },
+  "provider": "kilo-gateway"
+}

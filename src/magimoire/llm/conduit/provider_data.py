@@ -114,6 +114,10 @@ PROVIDER_DATA: Final[dict[str, ProviderData]] = {
         "env": ["KIMI_API_KEY"],
         "defaultBaseURL": "https://api.kimi.com/coding/v1",
     },
+    "kilo-gateway": {
+        "env": ["KILO_API_KEY"],
+        "defaultBaseURL": "https://ai-gateway.kilo.ai/api/v1",
+    },
     "meta": {
         "env": ["META_API_KEY"],
         "defaultBaseURL": "https://api.meta.ai/v1",
@@ -155,10 +159,6 @@ PROVIDER_DATA: Final[dict[str, ProviderData]] = {
     "openrouter": {
         "env": ["OPENROUTER_API_KEY"],
         "defaultBaseURL": "https://openrouter.ai/api/v1",
-    },
-    "pollinations": {
-        "env": [],
-        "defaultBaseURL": "https://text.pollinations.ai/openai",
     },
     "qwen-token-plan": {
         "env": ["QWEN_TOKEN_PLAN_API_KEY"],
@@ -217,7 +217,7 @@ PROVIDER_DATA: Final[dict[str, ProviderData]] = {
 
 LANES: Final[tuple[str, ...]] = (
     "openrouter",
-    "pollinations",
+    "kilo-gateway",
     "opencode",
     "anthropic",
     "openai",

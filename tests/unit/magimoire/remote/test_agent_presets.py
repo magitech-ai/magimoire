@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 from pathlib import Path
 from typing import Any
 
@@ -123,6 +125,134 @@ async def test_prompt_carries_first_preset(ctx: Any) -> None:
                 "preset": 7,
             },
         )
+
+
+@pytest.mark.asyncio
+async def test_prompt_with_preset_composes_before_first_step(ctx: Any) -> None:
+    """A first prompt carrying a preset binds it before any step starts."""
+    controllers = RemoteControllers(ctx)
+    await controllers.call(
+        "session/prompt",
+        {
+            **OWNER,
+            "sessionId": "s-prompt-preset",
+            "text": "hi",
+            "provider": "mock",
+            "model": "mock",
+            "preset": "minimal",
+        },
+    )
+    agent = controllers._agents["s-prompt-preset"]["agent"]
+    service = ctx.get("agentPresets")
+    assert service.composed_preset(agent) == "minimal"
+    session = ctx.sessions.get("s-prompt-preset")
+    for _ in range(100):
+        if any(event.type == "step/start" for event in session.events):
+            break
+        await asyncio.sleep(0.01)
+    selected = [e for e in session.events if e.type == "agent-preset/selected"]
+    steps = [e for e in session.events if e.type == "step/start"]
+    assert selected
+    assert selected[-1].payload == {"agentPreset": "minimal"}
+    assert steps
+    assert selected[-1].seq < steps[0].seq
+
+
+@pytest.mark.asyncio
+async def test_prompt_with_different_preset_on_started_session_delivers(
+    ctx: Any,
+) -> None:
+    """A prompt preset on a started session is skipped silently; delivery proceeds."""
+    controllers = RemoteControllers(ctx)
+    await controllers.call(
+        "session/prompt",
+        {
+            **OWNER,
+            "sessionId": "s-started-preset",
+            "text": "hi",
+            "provider": "mock",
+            "model": "mock",
+            "preset": "minimal",
+        },
+    )
+    agent = controllers._agents["s-started-preset"]["agent"]
+    agent.session.append("turn/start", {"turn": 1})
+
+    delivered = await controllers.call(
+        "session/prompt",
+        {
+            **OWNER,
+            "sessionId": "s-started-preset",
+            "text": "again",
+            "preset": "standard",
+        },
+    )
+    assert delivered["sessionId"] == "s-started-preset"
+    assert delivered["messageId"]
+
+    # Evict the cached handle so the next prompt materializes via resume;
+    # the started boundary still skips the preset binding silently.
+    stale = controllers._agents.pop("s-started-preset", None)
+    assert stale is not None
+    disposed = stale["dispose"]()
+    if inspect.isawaitable(disposed):
+        await disposed
+    delivered_after_resume = await controllers.call(
+        "session/prompt",
+        {
+            **OWNER,
+            "sessionId": "s-started-preset",
+            "text": "once more",
+            "preset": "standard",
+        },
+    )
+    assert delivered_after_resume["sessionId"] == "s-started-preset"
+    assert delivered_after_resume["messageId"]
+    selected = [
+        e
+        for e in ctx.sessions.get("s-started-preset").events
+        if e.type == "agent-preset/selected"
+        and e.payload == {"agentPreset": "standard"}
+    ]
+    assert selected == []
+
+
+@pytest.mark.asyncio
+async def test_prompt_with_preset_skips_silently_without_registry(
+    ctx: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a preset registry the prompt still delivers and records the header."""
+    controllers = RemoteControllers(ctx)
+    original_get = ctx.get
+
+    def _no_presets(key: str, *args: Any, **kwargs: Any) -> Any:
+        if key == "agentPresets":
+            return None
+        return original_get(key, *args, **kwargs)
+
+    monkeypatch.setattr(ctx, "get", _no_presets)
+    delivered = await controllers.call(
+        "session/prompt",
+        {
+            **OWNER,
+            "sessionId": "s-no-registry-preset",
+            "text": "hi",
+            "provider": "mock",
+            "model": "mock",
+            "preset": "minimal",
+        },
+    )
+    monkeypatch.setattr(ctx, "get", original_get)
+    assert delivered["sessionId"] == "s-no-registry-preset"
+    assert delivered["messageId"]
+    header = ctx.sessions.get("s-no-registry-preset").header
+    assert header.get("agentPreset") == "minimal"
+    selected = [
+        event
+        for event in ctx.sessions.get("s-no-registry-preset").events
+        if event.type == "agent-preset/selected"
+    ]
+    assert selected == []
 
 
 def test_preset_projection_validation() -> None:

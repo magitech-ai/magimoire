@@ -113,24 +113,51 @@ async def test_adapter_lists_models_once_the_credential_resolves(
 
 
 @pytest.mark.asyncio
-async def test_adapter_offers_no_model_without_a_credential(
+async def test_adapter_lists_models_without_a_credential(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verifies a route whose credential is missing offers no models."""
+    """Verifies listing is credential-independent while calls still require one."""
     monkeypatch.delenv("PI_AI_TEST_KEY", raising=False)
     adapter = _adapter({"groq": _profile()})
-    assert await adapter.list_models("groq") == []
+    models = await adapter.list_models("groq")
+    assert len(models) == 1
+    assert models[0]["id"] == "llama-3.1-8b-instant"
+    assert "free" not in models[0]
+    assert "reasoning" not in models[0]
+    options: GenerateOptions = {
+        "provider": "groq",
+        "model": "llama-3.1-8b-instant",
+        "messages": [],
+    }
+    with pytest.raises(LlmError) as excinfo:
+        [chunk async for chunk in adapter.stream(options)]
+    assert excinfo.value.code == "MISSING_CREDENTIAL"
+    prepared = await adapter.prepare_call("groq", "llama-3.1-8b-instant")
+    with pytest.raises(LlmError) as prepared_excinfo:
+        [chunk async for chunk in prepared.stream(options)]
+    assert prepared_excinfo.value.code == "MISSING_CREDENTIAL"
 
 
 @pytest.mark.asyncio
-async def test_adapter_refuses_an_unusable_credential(
+async def test_adapter_lists_models_despite_an_unusable_credential(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verifies an unusable credential fails loudly rather than hiding."""
+    """Verifies an unusable credential still lists and fails loudly at call time."""
     monkeypatch.setenv("PI_AI_TEST_KEY", "sk\nsecret")
     adapter = _adapter({"groq": _profile()})
+    models = await adapter.list_models("groq")
+    assert len(models) == 1
     with pytest.raises(LlmError) as excinfo:
-        await adapter.list_models("groq")
+        [
+            chunk
+            async for chunk in adapter.stream(
+                {
+                    "provider": "groq",
+                    "model": "llama-3.1-8b-instant",
+                    "messages": [],
+                }
+            )
+        ]
     assert excinfo.value.code == "INVALID_CREDENTIAL"
 
 

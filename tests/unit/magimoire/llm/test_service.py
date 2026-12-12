@@ -871,6 +871,10 @@ async def test_list_models_and_resolve_model_info_validation_and_detach() -> Non
 
     badge_translations = {"en": "Fast", "es": "Rapido"}
     modalities = ["text", "image"]
+    efforts = [
+        {"id": "low", "name": "Low"},
+        {"id": "high", "name": "High"},
+    ]
     adapter = _CatalogAdapter(
         _sample_script(),
         provider_info_map={"cat": {"id": "cat", "name": "Catalog Provider"}},
@@ -881,12 +885,15 @@ async def test_list_models_and_resolve_model_info_validation_and_detach() -> Non
                 "name": "Model 1",
                 "inputModalities": modalities,
                 "badge": {"text": badge_translations, "tone": "info"},
+                "free": True,
+                "reasoning": {"efforts": efforts, "defaultEffort": "low"},
             },
             {
                 "provider": "cat",
                 "id": "m2",
                 "name": "Model 2",
                 "badge": {"text": "New", "tone": "success"},
+                "free": False,
             },
         ],
         resolved={
@@ -919,8 +926,19 @@ async def test_list_models_and_resolve_model_info_validation_and_detach() -> Non
     }
     badge_translations["en"] = "HACKED"
     modalities.append("HACKED")
+    efforts.append({"id": "max", "name": "Max"})
     assert listed[0]["badge"]["text"]["en"] == "Fast"  # type: ignore[index]
     assert listed[0]["inputModalities"] == ["text", "image"]
+    assert listed[0]["free"] is True
+    assert listed[0]["reasoning"] == {
+        "efforts": [
+            {"id": "low", "name": "Low"},
+            {"id": "high", "name": "High"},
+        ],
+        "defaultEffort": "low",
+    }
+    assert listed[1]["free"] is False
+    assert "reasoning" not in listed[1]
 
     resolved = await llm.resolve_model_info("cat", "m1")
     assert resolved["context"] == {"contextWindow": 8192}
@@ -1004,6 +1022,36 @@ async def test_list_models_and_resolve_model_info_validation_and_detach() -> Non
         with pytest.raises(LlmError) as exc_val:
             await llm.resolve_model_info("bad", model_id)
         assert exc_val.value.code == expected_code
+
+
+@pytest.mark.asyncio
+async def test_list_models_validates_free_and_reasoning_metadata() -> None:
+    """Catalog listing rejects non-boolean free flags and invalid reasoning metadata."""
+    _, llm = _setup_runtime()
+    bad_free = _CatalogAdapter(
+        [],
+        models=[{"provider": "bf", "id": "x", "name": "X", "free": "yes"}],
+    )
+    llm.register_adapter(["bf"], bad_free)
+    with pytest.raises(LlmError) as exc_free:
+        await llm.list_models("bf")
+    assert exc_free.value.code == "INVALID_CATALOG"
+
+    bad_reasoning = _CatalogAdapter(
+        [],
+        models=[
+            {
+                "provider": "br",
+                "id": "x",
+                "name": "X",
+                "reasoning": {"efforts": []},
+            }
+        ],
+    )
+    llm.register_adapter(["br"], bad_reasoning)
+    with pytest.raises(LlmError) as exc_reasoning:
+        await llm.list_models("br")
+    assert exc_reasoning.value.code == "INVALID_CATALOG"
 
 
 @pytest.mark.asyncio
