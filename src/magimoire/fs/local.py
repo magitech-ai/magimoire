@@ -39,6 +39,31 @@ from magimoire.fs.types import (
 )
 from magimoire.sandbox.roots import writable_roots
 
+# Workspace search bounds/exclusions mirror dsh file-reference-local:
+# directory-scoped queries list live state; bare queries fuzzy-rank a
+# bounded traversal (index caching/invalidation stays a future optimization).
+SEARCH_MAX_RESULTS = 20
+SEARCH_MAX_ENTRIES = 50_000
+SEARCH_EXCLUDED_DIRECTORIES = frozenset(
+    {
+        ".git",
+        "node_modules",
+        "dist",
+        "build",
+        "out",
+        "coverage",
+        "target",
+        ".next",
+        ".nuxt",
+        ".turbo",
+        ".venv",
+        "__pycache__",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".gradle",
+    }
+)
+
 _DEFAULT_DIFF_BASIS_MAX_BYTES = 10 * 1024 * 1024
 _MAX_DIFF_BASIS_BYTES = 512 * 1024 * 1024
 _BINARY_SAMPLE_BYTES = 8192
@@ -330,6 +355,62 @@ def _read_binary_range(path_str: str, offset: int, length: int) -> bytes:
     with Path(path_str).open("rb") as handle:
         handle.seek(offset)
         return handle.read(length)
+
+
+def _visible_for_global_query(path: str, query: str) -> bool:
+    if query.startswith(".") or "/." in query:
+        return True
+    return not any(segment.startswith(".") for segment in path.split("/"))
+
+
+def _subsequence_score(target: str, needle: str) -> int | None:
+    target_index = 0
+    gap = 0
+    for character in needle:
+        found = target.find(character, target_index)
+        if found < 0:
+            return None
+        gap += found - target_index
+        target_index = found + 1
+    return max(0, 100 - gap)
+
+
+def _score_search_candidate(candidate: dict[str, Any], query: str) -> int | None:
+    if query == "":
+        return 0
+    path = str(candidate["path"]).lower()
+    name = path.rsplit("/", 1)[-1]
+    needle = query.lower()
+    directory_bonus = 25 if candidate["type"] == "directory" else 0
+    if name == needle:
+        return 1000 + directory_bonus
+    if name.startswith(needle):
+        return 900 + directory_bonus
+    if needle in name:
+        return 700 + directory_bonus
+    if needle in path:
+        return 500 + directory_bonus
+    subsequence = _subsequence_score(path, needle)
+    return None if subsequence is None else 300 + subsequence + directory_bonus
+
+
+def _rank_search_candidates(
+    candidates: list[dict[str, Any]], query: str
+) -> list[dict[str, Any]]:
+    ranked: list[tuple[int, dict[str, Any]]] = []
+    for candidate in candidates:
+        score = _score_search_candidate(candidate, query)
+        if score is not None:
+            ranked.append((score, candidate))
+    ranked.sort(
+        key=lambda item: (
+            -item[0],
+            0 if item[1]["type"] == "directory" else 1,
+            len(item[1]["path"]) if query else 0,
+            item[1]["path"],
+        )
+    )
+    return [candidate for _score, candidate in ranked[:SEARCH_MAX_RESULTS]]
 
 
 class LocalFileSystem(FileSystem):
@@ -666,6 +747,112 @@ class LocalFileSystem(FileSystem):
                     entry["size"] = child_probe[3]
             entries.append(entry)
         return entries
+
+    async def search_workspace(
+        self, root: FsTarget, query: str
+    ) -> list[dict[str, Any]]:
+        """Ranked @-mention candidates under *root* for one query token.
+
+        Directory-scoped queries (empty or containing ``/``) list that
+        directory live; bare queries fuzzy-rank a bounded traversal.
+        Candidates are ``{"path": relative, "type": file|directory,
+        "displayPath": absolute}`` in dsh ranking order.
+        """
+        normalized = query.replace("\\", "/")
+        slash = normalized.rfind("/")
+        if normalized == "" or slash >= 0:
+            directory = normalized[: slash + 1] if slash >= 0 else ""
+            fragment = normalized[slash + 1 :] if slash >= 0 else ""
+            return self._search_directory(root, directory, fragment)
+        return self._search_global(root, normalized)
+
+    def _search_directory(
+        self, root: FsTarget, directory: str, fragment: str
+    ) -> list[dict[str, Any]]:
+        if any(seg in SEARCH_EXCLUDED_DIRECTORIES for seg in directory.split("/")):
+            return []
+        absolute = self._resolve_search_directory(root, directory)
+        if absolute is None:
+            return []
+        candidates: list[dict[str, Any]] = []
+        for entry in sorted(os.scandir(absolute), key=lambda e: e.name):
+            if entry.name.startswith(".") and not fragment.startswith("."):
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                if entry.name in SEARCH_EXCLUDED_DIRECTORIES:
+                    continue
+                kind = "directory"
+            elif entry.is_file(follow_symlinks=False):
+                kind = "file"
+            else:
+                continue
+            rel = f"{directory}{entry.name}"
+            candidates.append(
+                {
+                    "path": rel,
+                    "type": kind,
+                    "displayPath": os.path.join(root["targetKey"], rel),
+                }
+            )
+        return _rank_search_candidates(candidates, fragment)
+
+    def _search_global(self, root: FsTarget, query: str) -> list[dict[str, Any]]:
+        indexed: list[dict[str, Any]] = []
+        queue: list[tuple[str, str]] = [(root["targetKey"], "")]
+        cursor = 0
+        while cursor < len(queue) and len(indexed) < SEARCH_MAX_ENTRIES:
+            absolute, relative = queue[cursor]
+            cursor += 1
+            try:
+                entries = sorted(os.scandir(absolute), key=lambda e: e.name)
+            except OSError:
+                if cursor == 1:
+                    raise
+                continue
+            for entry in entries:
+                rel = f"{relative}/{entry.name}" if relative else entry.name
+                if entry.is_dir(follow_symlinks=False):
+                    if entry.name in SEARCH_EXCLUDED_DIRECTORIES:
+                        continue
+                    indexed.append(
+                        {
+                            "path": rel,
+                            "type": "directory",
+                            "displayPath": os.path.join(root["targetKey"], rel),
+                        }
+                    )
+                    queue.append((os.path.join(absolute, entry.name), rel))
+                elif entry.is_file(follow_symlinks=False):
+                    indexed.append(
+                        {
+                            "path": rel,
+                            "type": "file",
+                            "displayPath": os.path.join(root["targetKey"], rel),
+                        }
+                    )
+                if len(indexed) >= SEARCH_MAX_ENTRIES:
+                    break
+        visible = [c for c in indexed if _visible_for_global_query(c["path"], query)]
+        return _rank_search_candidates(visible, query)
+
+    def _resolve_search_directory(self, root: FsTarget, directory: str) -> str | None:
+        root_key = os.path.realpath(root["targetKey"])
+        absolute = os.path.normpath(os.path.join(root_key, directory or "."))
+        if absolute != root_key and not absolute.startswith(root_key + os.sep):
+            return None
+        relative = os.path.relpath(absolute, root_key)
+        current = root_key
+        for segment in relative.split(os.sep):
+            if segment in ("", "."):
+                continue
+            current = os.path.join(current, segment)
+            try:
+                status = os.lstat(current)
+            except OSError:
+                return None
+            if stat_mod.S_ISLNK(status.st_mode) or not stat_mod.S_ISDIR(status.st_mode):
+                return None
+        return absolute
 
     def _read_diff_basis(self, path_str: str) -> str | None:
         try:
