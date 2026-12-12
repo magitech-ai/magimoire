@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+import httpx
 import pytest
 from animas import Context
 
@@ -346,6 +347,12 @@ async def test_conduit_resolves_credentials_from_service(
                 "kilo-gateway": {"apiKeyEnv": "KILO_API_KEY"},
             }
         }
+    )
+    # The kilo lane now fetches live through the listing cache; stub its
+    # transport to fail so this probe exercises the fail-soft seed fallback.
+    kilo_adapter = ctx.llm._adapters["kilo-gateway"].adapter
+    kilo_adapter._listing_transport = httpx.MockTransport(
+        lambda _request: httpx.Response(500, text="boom")
     )
     kilo_models = await ctx.llm.list_models("kilo-gateway")
     assert any(m["id"] == "kilo-auto/free" for m in kilo_models)

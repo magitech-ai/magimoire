@@ -152,16 +152,21 @@ class ResolvedProfile:
             else DEFAULT_REQUEST_IMAGE_MAX_BYTES
         )
 
-    def resolve_api_key(self) -> str | None:
-        """Resolve and validate the configured credential for one request."""
-        env_name = self.api_key_env
-        if env_name is None:
-            return None
+    def _raw_credential(self, env_name: str) -> str | None:
+        """Return the unresolved configured credential, if any is present."""
         raw: str | None = None
         if self._credential_resolver is not None:
             raw = self._credential_resolver(env_name)
         if raw is None or raw == "":
             raw = os.environ.get(env_name)
+        return raw
+
+    def resolve_api_key(self) -> str | None:
+        """Resolve and validate the configured credential for one request."""
+        env_name = self.api_key_env
+        if env_name is None:
+            return None
+        raw = self._raw_credential(env_name)
         if raw is None or raw == "":
             raise LlmError(
                 f'llm-conduit: no credential for provider route "{self.provider}"; set '
@@ -169,6 +174,24 @@ class ResolvedProfile:
                 "MISSING_CREDENTIAL",
             )
         return assert_usable_api_key(raw, "llm-conduit", env_name)
+
+    def try_resolve_api_key(self) -> str | None:
+        """Resolve the credential lazily for probing, never raising.
+
+        Returns the trimmed usable key, or None when no credential is
+        configured, none is present, or the present one is unusable — the
+        caller then probes anonymously instead of failing listing.
+        """
+        env_name = self.api_key_env
+        if env_name is None:
+            return None
+        raw = self._raw_credential(env_name)
+        if raw is None or raw == "":
+            return None
+        try:
+            return assert_usable_api_key(raw, "llm-conduit", env_name)
+        except LlmError:
+            return None
 
 
 def parse_config(config: Any) -> ConduitConfig:
