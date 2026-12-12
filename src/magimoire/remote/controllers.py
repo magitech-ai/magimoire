@@ -331,7 +331,6 @@ class RemoteControllers:
             "llm/providers/remove": self.llm_providers_remove,
             "llm/discover-models": self.llm_discover_models,
             "skills/list": self.skills_list,
-
             "credentials/describe": self.credentials_describe,
             "credentials/set": self.credentials_set,
             "credentials/unset": self.credentials_unset,
