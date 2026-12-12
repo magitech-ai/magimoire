@@ -255,6 +255,30 @@ class SubprocessShellExecutor(ShellExecutor, ABC):
             self.config["pwshPath"] = raw["pwshPath"]
         self._settle_tasks: set[asyncio.Task[None]] = set()
 
+    @property
+    def default_timeout_ms(self) -> float:
+        """Configured default command timeout in milliseconds."""
+        return float(self.config["timeoutMs"])
+
+    @property
+    def default_max_output_bytes(self) -> int:
+        """Configured default per-stream output cap in bytes."""
+        return int(self.config["maxOutputBytes"])
+
+    def set_timeout_ms(self, value: Any) -> float:
+        """Update the live default command timeout; returns the applied value."""
+        self.config["timeoutMs"] = assert_positive_finite(
+            self._config_prefix, "timeoutMs", value
+        )
+        return float(self.config["timeoutMs"])
+
+    def set_max_output_bytes(self, value: Any) -> int:
+        """Update the live default output cap; returns the applied value."""
+        self.config["maxOutputBytes"] = int(
+            assert_positive_finite(self._config_prefix, "maxOutputBytes", value)
+        )
+        return int(self.config["maxOutputBytes"])
+
     def resolve(self, request: ShellExecRequest) -> ShellExecSpec:
         """Apply defaults and clamps to produce a resolved :class:`ShellExecSpec`."""
         assert_serviceable_config(self._config_prefix, self.config)
