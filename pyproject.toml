@@ -1,6 +1,6 @@
 [project]
 name = "magimoire"
-version = "0.4.6"
+version = "0.4.7"
 description = "Magimoire: Composable Agent Runtime by Magitech"
 readme = "README.md"
 license-files = ["LICENSE", "NOTICE"]
