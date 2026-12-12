@@ -8,15 +8,15 @@ resolution-markers = [
 
 [[package]]
 name = "animas"
-version = "2.2.0"
+version = "2.2.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pydantic" },
     { name = "pyyaml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/07/2c/1408d3a0fdbe1a13d298922105048921f1c78ecf70f434e7b2821dc0d1bc/animas-2.2.0.tar.gz", hash = "sha256:680ca836904c6f56331e159fc0458cadfbdad811bbf7f73c725d6f6f9c20298c", size = 105167, upload-time = "2026-12-09T05:04:16.105Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ba/d2/276f07b80d82efbace2cfbcaad048d97664cdd90fc5d957515011e3d2d60/animas-2.2.1.tar.gz", hash = "sha256:99aefd79514b52d674e073069852e8d7d02d8ad50958f772964e1a44278386e1", size = 105166, upload-time = "2026-12-12T04:56:43.379Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ae/5a/6ea3ef9f60da89a700dc8c7581b2178871668b1989e9ef59a2a7fc133d26/animas-2.2.0-py3-none-any.whl", hash = "sha256:fc0746467496d002acd564dc21349940ea3955edaccb33ab61846b1a6384d08d", size = 113183, upload-time = "2026-12-09T05:04:14.584Z" },
+    { url = "https://files.pythonhosted.org/packages/d2/50/eb9a472221a3d4fd2ab520f7c618dbe544c5f37beb131ecd2e09db7df4ec/animas-2.2.1-py3-none-any.whl", hash = "sha256:aa4d335b1d8b9910016721c1321ad76b318da5e3b8187e46b266c199b0b4ee93", size = 113183, upload-time = "2026-12-12T04:56:42.389Z" },
 ]
 
 [[package]]
@@ -413,7 +413,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "animas", specifier = ">=2.1,<3" },
+    { name = "animas", specifier = ">=2.2.1,<3" },
     { name = "httpx", specifier = ">=0.27.0" },
     { name = "pydantic", specifier = ">=2.14.3" },
     { name = "pyyaml", specifier = ">=6.0.3" },
