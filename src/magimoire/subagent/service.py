@@ -99,6 +99,36 @@ class SubagentService(Service):
     def max_active_subagents(self) -> int:
         return self._max_active
 
+    def set_limits(
+        self,
+        *,
+        max_active_subagents: int | None = None,
+        max_depth: int | None = None,
+    ) -> tuple[int, int]:
+        """Update live delegation limits; returns (max_active, max_depth)."""
+        if max_active_subagents is not None:
+            if (
+                isinstance(max_active_subagents, bool)
+                or not isinstance(max_active_subagents, int)
+                or max_active_subagents < 1
+            ):
+                raise SubagentError(
+                    "maxActiveSubagents must be a positive integer",
+                    "INVALID_MAX_ACTIVE",
+                )
+            self._max_active = max_active_subagents
+        if max_depth is not None:
+            if (
+                isinstance(max_depth, bool)
+                or not isinstance(max_depth, int)
+                or max_depth < 0
+            ):
+                raise SubagentError(
+                    "maxDepth must be a non-negative integer", "INVALID_MAX_DEPTH"
+                )
+            self._max_depth = max_depth
+        return self._max_active, self._max_depth
+
     def resolve_max_depth(self, configured: int | str | None = None) -> int | None:
         """Resolve the depth cap; ``'provider-managed'`` means no local cap."""
         if configured == "provider-managed":

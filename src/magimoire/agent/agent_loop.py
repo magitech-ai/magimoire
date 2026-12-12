@@ -314,6 +314,13 @@ class AgentLoop(Service):
         ) = None
         self._inbox_projection_handle: ProjectionHandle[InboxState] | None = None
 
+    def set_max_parallel_tool_calls(self, value: Any) -> int:
+        """Update the live parallel tool-call cap; returns the applied value."""
+        self.max_parallel_tool_calls = _parse_max_parallel(
+            {"maxParallelToolCalls": value}
+        )
+        return self.max_parallel_tool_calls
+
     async def init(self) -> list[Callable[[], Any]]:
         """Register agent projections, factory binding, prompt variables, and agents."""
         ctx = self._runtime_ctx

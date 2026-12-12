@@ -387,6 +387,65 @@ async def test_bash_under_policy_without_escalation(tmp_path: Path) -> None:
     assert "fine" in await handle_bash({"command": "echo fine"}, ctx=ctx)
 
 
+class _RecordingShell:
+    """Shell stub recording run kwargs, with live-limit defaults attached."""
+
+    default_timeout_ms = 2500.0
+    default_max_output_bytes = 12345
+
+    def __init__(self) -> None:
+        self.seen: dict[str, Any] = {}
+
+    async def run(self, command: str, **kwargs: Any) -> Any:
+        self.seen = kwargs
+        return SimpleNamespace(
+            exit_code=0,
+            stdout="ok",
+            stderr="",
+            timed_out=False,
+            truncated=False,
+            stdout_spill_path=None,
+            stderr_spill_path=None,
+            sandbox=None,
+        )
+
+
+@pytest.mark.asyncio
+async def test_handle_bash_falls_back_to_executor_limits(tmp_path: Path) -> None:
+    """Absent timeout/output args resolve from the mounted executor defaults."""
+    shell = _RecordingShell()
+    ctx = Context()
+    ctx.provide("shell", shell)
+    res = await handle_bash({"command": "echo ok"}, ctx=ctx)
+    assert res == "ok"
+    assert shell.seen["timeout_seconds"] == 2.5
+    assert shell.seen["max_output_bytes"] == 12345
+
+
+@pytest.mark.asyncio
+async def test_handle_bash_explicit_args_win_over_executor_limits(
+    tmp_path: Path,
+) -> None:
+    shell = _RecordingShell()
+    ctx = Context()
+    ctx.provide("shell", shell)
+    res = await handle_bash(
+        {"command": "echo ok", "timeout_ms": 7000},
+        ctx=ctx,
+        max_output_bytes=999,
+    )
+    assert res == "ok"
+    assert shell.seen["timeout_seconds"] == 7.0
+    assert shell.seen["max_output_bytes"] == 999
+
+
+@pytest.mark.asyncio
+async def test_handle_bash_without_shell_keeps_module_defaults() -> None:
+    """A shell without limit attributes falls back to module defaults."""
+    res = await handle_bash({"command": "echo ok"}, ctx=_shell_ctx())
+    assert res == "ok"
+
+
 @pytest.mark.asyncio
 async def test_executor_sandbox_policy_kwarg(tmp_path: Path) -> None:
     from magimoire import create_harness

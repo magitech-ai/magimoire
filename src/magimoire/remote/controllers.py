@@ -316,6 +316,9 @@ class RemoteControllers:
             "subagent/list": self.subagent_list,
             "team/task/list": self.team_task_list,
             "team/setEnabled": self.team_set_enabled,
+            "subagent/setLimits": self.subagent_set_limits,
+            "agentLoop/setMaxParallel": self.agent_loop_set_max_parallel,
+            "shell/setLimits": self.shell_set_limits,
             "recommendations/list": self.recommendations_list,
             "settings/get": self.settings_get,
             "settings/set": self.settings_set,
@@ -1403,6 +1406,46 @@ class RemoteControllers:
         else:
             team.disable(handle["agent"])
         return {"sessionId": session_id, "enabled": enabled, "available": True}
+
+    async def subagent_set_limits(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Update live subagent delegation limits."""
+        self._require_owner(params)
+        svc = self.ctx.get("subagents", None, strict=False)
+        if svc is None:
+            raise ValueError("subagents service is unavailable")
+        max_active, max_depth = svc.set_limits(
+            max_active_subagents=params.get("maxActiveSubagents"),
+            max_depth=params.get("maxDepth"),
+        )
+        return {"maxActiveSubagents": max_active, "maxDepth": max_depth}
+
+    async def agent_loop_set_max_parallel(
+        self, params: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Update the live agent-loop parallel tool-call cap."""
+        self._require_owner(params)
+        svc = self.ctx.get("agentLoop", None, strict=False)
+        if svc is None:
+            raise ValueError("agentLoop service is unavailable")
+        value = svc.set_max_parallel_tool_calls(params.get("maxParallelToolCalls"))
+        return {"maxParallelToolCalls": value}
+
+    async def shell_set_limits(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Update live shell executor defaults (timeout and output cap)."""
+        self._require_owner(params)
+        svc = self.ctx.get("shell", None, strict=False)
+        if svc is None or not hasattr(svc, "set_timeout_ms"):
+            raise ValueError("shell executor does not expose live limits")
+        applied: dict[str, Any] = {}
+        if "timeoutMs" in params:
+            applied["timeoutMs"] = svc.set_timeout_ms(params["timeoutMs"])
+        if "maxOutputBytes" in params:
+            applied["maxOutputBytes"] = svc.set_max_output_bytes(
+                params["maxOutputBytes"]
+            )
+        if not applied:
+            raise ValueError("shell/setLimits requires timeoutMs and/or maxOutputBytes")
+        return applied
 
     async def recommendations_list(self, params: dict[str, Any]) -> dict[str, Any]:
         """Derive UI recommendations from live Action Cards and capability state."""
