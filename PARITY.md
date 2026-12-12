@@ -405,7 +405,10 @@ host gained the Open-in surface (`openIn/apps|launch`: detected host
 applications for the session directory, editors taking the directory as an
 argument and terminals as working directory). The conversation Stats tab
 was verified against the landed `session/stats` projection (no change
-needed). Remaining observed differences: DSH's More-actions Copy Session
+needed). The Stats tab is an intentional magiplace-only surface, not a
+parity claim: dsh offers no Stats tab, and the tab is kept rather than
+removed for parity (confirmed by Malcom 2026-12-12). Remaining observed
+differences: DSH's More-actions Copy Session
 as Markdown / Open in / Feedback UI wiring lands host-side in magiplace
 after this host surface.
 
@@ -444,11 +447,11 @@ registrations remain.
 
 | Exclusion | Reason | Accepted by |
 |---|---|---|
-| Linear, Feishu, DingTalk, WeCom, Tencent Meeting connectors | All dsh connectors are dropped by user decision; Composio is the connector strategy (D-046). Tencent Meeting specifically confirmed not planned on 2026-12-09 — category B, no replacement work proposed | Malcom 2026-11-28; Tencent Meeting reaffirmed 2026-12-09 |
+| Linear, Feishu, DingTalk, WeCom, Tencent Meeting, Tencent Docs connectors | All dsh connectors are dropped by user decision; Composio is the connector strategy (D-046). Tencent Meeting specifically confirmed not planned on 2026-12-09 and Tencent Docs on 2026-12-12 — category B, no replacement work proposed | Malcom 2026-11-28; Tencent Meeting reaffirmed 2026-12-09; Tencent Docs confirmed 2026-12-12 |
 | Notion connector (row 130) | No dsh connector component was ported; Composio replaces the connector category (D-046) | Malcom 2026-12-05 |
 | Windows ACL sandbox backend (`dsh-sandbox-windows-acl`) | Platform gap; Linux bwrap confinement is the gate (rows 41–44) | Malcom 2026-11-28 |
 | Electron-specific packaging (`file://` dist, `app.asar` carrier) | NiceGUI replaces Electron; browser and desktop are both Python hosts | Malcom 2026-11-28 |
-| Desktop release publisher (row 132) | Release tooling, not a runtime surface | Malcom 2026-11-28 |
+| Desktop release publisher (row 132) | Deferred to the 1.0 distribution milestone (including PyInstaller/`nicegui-pack` desktop packaging and native window controls); release tooling, not a runtime surface | Malcom 2026-11-28; deferral confirmed 2026-12-12 |
 | Experimental bundles not selected by ADR 0025 (row 133; forges, terminal, ralph, CoT translation (row 177), etc.) | Not named in the parity target; promotion requires a new decision. **CUA is not in this lump**: computer-use bundles are deferred-planned at row 165 (PARTIAL) pending the stable/production-ready trigger — a planned future release, not a permanent exclusion | Malcom 2026-11-28; CUA split 2026-12-09 |
 | Caption overlays / window-drag inheritance (rows 175-176) | Electron/Chromium `app-region` and Windows caption geometry; NiceGUI replaces Electron, so the CSS contracts have no surface to bind to. Desktop-token file drag-out (`dshDesktop.fileDrag`) is excluded here too; browser drop-in is DONE at row 170 | Malcom 2026-11-28 (ADR 0025) |
 
