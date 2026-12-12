@@ -36,19 +36,35 @@ async def handle_bash(
     args: dict[str, Any],
     ctx: Context | None = None,
     spill_dir: Path | None = None,
-    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
+    max_output_bytes: int | None = None,
     exec_view: Any = None,
 ) -> str:
     """Execute a shell command with spill-to-disk recovery.
 
     ``args`` carries ``command`` and optional ``timeout_ms`` and ``cwd``.
+    Absent limits fall back to the mounted shell executor's live defaults
+    (settable through ``shell/setLimits``), then to module defaults.
     """
     command = args.get("command")
     if not command or not command.strip():
         return "Error: 'command' argument is required."
 
-    timeout_ms = args.get("timeout_ms", DEFAULT_TIMEOUT_MS)
-    timeout_seconds = max(0.001, timeout_ms / 1000)
+    timeout_ms = args.get("timeout_ms")
+    if timeout_ms is None:
+        default_timeout_ms: float = float(DEFAULT_TIMEOUT_MS)
+        if ctx is not None and ctx.has("shell"):
+            default_timeout_ms = float(
+                getattr(ctx.shell, "default_timeout_ms", default_timeout_ms)
+            )
+        timeout_ms = default_timeout_ms
+    timeout_seconds = max(0.001, float(timeout_ms) / 1000)
+
+    if max_output_bytes is None:
+        max_output_bytes = DEFAULT_MAX_OUTPUT_BYTES
+        if ctx is not None and ctx.has("shell"):
+            max_output_bytes = getattr(
+                ctx.shell, "default_max_output_bytes", max_output_bytes
+            )
 
     cwd_str = args.get("cwd")
     cwd = Path(cwd_str) if cwd_str else None
