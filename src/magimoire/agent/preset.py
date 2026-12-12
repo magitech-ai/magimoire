@@ -216,19 +216,16 @@ class AgentPresetRegistry(Service):
         return current[1] if current is not None else None
 
     async def select(self, agent: Any, preset_id: str) -> str:
-        """Bind one agent to a preset revision before its first turn."""
+        """Bind one agent to a preset revision before its first turn.
+
+        Re-selecting the already-composed preset is an idempotent no-op
+        success (no new event), including after the first turn has started;
+        selecting a different preset after turn start raises locked.
+        """
         session = agent.session
         agents = self.ctx.get("agents", None, strict=False)
         if agents is None:
             raise RuntimeError("agent registry is unavailable")
-        boundary = agents.turn_boundary_of(session)
-        if not isinstance(boundary, dict):
-            raise TypeError("turn boundary projection is unavailable")
-        if (
-            boundary.get("openTurnStartSeq") is not None
-            or boundary.get("lastTurn", 0) > 0
-        ):
-            raise ValueError("agent-preset/locked: session has already started")
         lock = self._locks.setdefault(session.session_id, asyncio.Lock())
         async with lock:
             if (
@@ -236,6 +233,14 @@ class AgentPresetRegistry(Service):
                 and self.preset_for_session(session) == preset_id
             ):
                 return preset_id
+            boundary = agents.turn_boundary_of(session)
+            if not isinstance(boundary, dict):
+                raise TypeError("turn boundary projection is unavailable")
+            if (
+                boundary.get("openTurnStartSeq") is not None
+                or boundary.get("lastTurn", 0) > 0
+            ):
+                raise ValueError("agent-preset/locked: session has already started")
             generation = await self._retain(preset_id)
             try:
                 self._bind(agent, generation)

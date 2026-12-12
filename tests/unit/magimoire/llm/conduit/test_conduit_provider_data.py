@@ -30,6 +30,11 @@ def test_provider_data_carries_literal_ids_env_and_urls() -> None:
         "https://generativelanguage.googleapis.com/v1beta"
     )
     assert PROVIDER_DATA["groq"]["defaultBaseURL"] == "https://api.groq.com/openai/v1"
+    assert PROVIDER_DATA["kilo-gateway"] == {
+        "env": ["KILO_API_KEY"],
+        "defaultBaseURL": "https://ai-gateway.kilo.ai/api/v1",
+    }
+    assert "pollinations" not in PROVIDER_DATA
     assert PROVIDER_DATA["xai"]["defaultBaseURL"] == "https://api.x.ai/v1"
     assert PROVIDER_DATA["opencode"]["env"] == ["OPENCODE_API_KEY"]
     assert "defaultBaseURL" not in PROVIDER_DATA["opencode"]
@@ -51,7 +56,7 @@ def test_default_lanes_and_supported_protocols() -> None:
     """Verifies the default lanes and the four served wire protocols."""
     assert LANES == (
         "openrouter",
-        "pollinations",
+        "kilo-gateway",
         "opencode",
         "anthropic",
         "openai",

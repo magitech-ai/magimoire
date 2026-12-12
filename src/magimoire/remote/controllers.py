@@ -682,6 +682,7 @@ class RemoteControllers:
             raise ValueError("agent registry is unavailable")
         async with self._session_lock(session_id):
             handle = self._agents.get(session_id)
+            materialized = False
             if handle is None:
                 if self.ctx.sessions.read(session_id) is not None:
                     handle = await agents.resume(
@@ -696,6 +697,7 @@ class RemoteControllers:
                         create_options["meta"] = {"agentPreset": preset}
                     handle = await agents.create(create_options)
                 self._agents[session_id] = handle
+                materialized = True
             elif any(
                 k in agent_options for k in ("provider", "model", "reasoningEffort")
             ):
@@ -711,6 +713,21 @@ class RemoteControllers:
                     and selected != current
                 ):
                     agent.model.select(selected)
+            if preset and materialized:
+                # Bind a prompt-carried preset before followup() starts the
+                # first turn. Skip silently when the registry is unavailable
+                # or the boundary already started: mid-session preset changes
+                # belong to agentPreset/select, which errors visibly.
+                presets = self.ctx.get("agentPresets", None, strict=False)
+                if presets is not None:
+                    agent = handle["agent"]
+                    boundary = agents.turn_boundary_of(agent.session)
+                    clean = (
+                        boundary.get("openTurnStartSeq") is None
+                        and not boundary.get("lastTurn", 0) > 0
+                    )
+                    if clean:
+                        await presets.select(agent, preset)
 
         if (
             len(content) == 1

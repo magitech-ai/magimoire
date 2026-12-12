@@ -1150,6 +1150,11 @@ class LLMService(Service):
                     f'adapter returned invalid or duplicate model metadata for provider "{provider}"',
                     "INVALID_CATALOG",
                 )
+            if "free" in model and not isinstance(model.get("free"), bool):
+                raise LlmError(
+                    f'adapter returned invalid or duplicate model metadata for provider "{provider}"',
+                    "INVALID_CATALOG",
+                )
             seen.add(m_id)
             item: dict[str, Any] = {
                 "provider": m_provider,
@@ -1158,6 +1163,13 @@ class LLMService(Service):
             }
             if m_desc is not None:
                 item["description"] = m_desc
+            if "free" in model:
+                item["free"] = model["free"]
+            reasoning = model.get("reasoning")
+            if reasoning is not None:
+                item["reasoning"] = self._validated_reasoning_info(
+                    reasoning, provider=provider, model=m_id, code="INVALID_CATALOG"
+                )
             modalities = self._detached_modalities(model.get("inputModalities"))
             if modalities is not None:
                 item["inputModalities"] = modalities
@@ -1170,6 +1182,71 @@ class LLMService(Service):
                 item["badge"] = {"text": detached_text, "tone": badge["tone"]}
             result.append(cast(LlmModelInfo, item))
         return result
+
+    @staticmethod
+    def _validated_reasoning_info(
+        reasoning: Any, *, provider: str, model: str, code: str
+    ) -> dict[str, Any]:
+        """Validate reasoning metadata and return a detached copy for listing/resolution."""
+        efforts_raw = (
+            reasoning.get("efforts") if isinstance(reasoning, Mapping) else None
+        )
+        if (
+            not isinstance(efforts_raw, Sequence)
+            or isinstance(efforts_raw, (str, bytes))
+            or len(efforts_raw) == 0
+        ):
+            raise LlmError(
+                f'adapter returned invalid reasoning metadata for provider "{provider}" '
+                f'model "{model}"',
+                code,
+            )
+        seen: set[str] = set()
+        efforts: list[dict[str, Any]] = []
+        for effort in efforts_raw:
+            if not isinstance(effort, Mapping):
+                raise LlmError(
+                    f"adapter returned invalid or duplicate reasoning effort metadata "
+                    f'for provider "{provider}" model "{model}"',
+                    code,
+                )
+            e_id = effort.get("id")
+            e_name = effort.get("name")
+            e_desc = effort.get("description") if "description" in effort else None
+            if (
+                not isinstance(e_id, str)
+                or len(e_id) == 0
+                or not isinstance(e_name, str)
+                or len(e_name) == 0
+                or (
+                    "description" in effort
+                    and e_desc is not None
+                    and not isinstance(e_desc, str)
+                )
+                or e_id in seen
+            ):
+                raise LlmError(
+                    f"adapter returned invalid or duplicate reasoning effort metadata "
+                    f'for provider "{provider}" model "{model}"',
+                    code,
+                )
+            seen.add(e_id)
+            detached: dict[str, Any] = {"id": e_id, "name": e_name}
+            if e_desc is not None:
+                detached["description"] = e_desc
+            efforts.append(detached)
+
+        default_effort = reasoning.get("defaultEffort")
+        if default_effort is not None and default_effort not in seen:
+            raise LlmError(
+                f"adapter returned an unknown default reasoning effort for provider "
+                f'"{provider}" model "{model}"',
+                code,
+            )
+        reasoning_out: dict[str, Any] = {"efforts": efforts}
+        if default_effort is not None:
+            reasoning_out["defaultEffort"] = default_effort
+        return reasoning_out
 
     def _normalize_model_info(
         self,
@@ -1254,65 +1331,9 @@ class LLMService(Service):
         reasoning = resolved.get("reasoning")
         if reasoning is None:
             return cast(LlmResolvedModelInfo, info)
-        efforts_raw = (
-            reasoning.get("efforts") if isinstance(reasoning, Mapping) else None
+        info["reasoning"] = self._validated_reasoning_info(
+            reasoning, provider=provider, model=model, code="INVALID_MODEL_REASONING"
         )
-        if (
-            not isinstance(efforts_raw, Sequence)
-            or isinstance(efforts_raw, (str, bytes))
-            or len(efforts_raw) == 0
-        ):
-            raise LlmError(
-                f'adapter returned invalid reasoning metadata for provider "{provider}" '
-                f'model "{model}"',
-                "INVALID_MODEL_REASONING",
-            )
-        seen: set[str] = set()
-        efforts: list[dict[str, Any]] = []
-        for effort in efforts_raw:
-            if not isinstance(effort, Mapping):
-                raise LlmError(
-                    f"adapter returned invalid or duplicate reasoning effort metadata "
-                    f'for provider "{provider}" model "{model}"',
-                    "INVALID_MODEL_REASONING",
-                )
-            e_id = effort.get("id")
-            e_name = effort.get("name")
-            e_desc = effort.get("description") if "description" in effort else None
-            if (
-                not isinstance(e_id, str)
-                or len(e_id) == 0
-                or not isinstance(e_name, str)
-                or len(e_name) == 0
-                or (
-                    "description" in effort
-                    and e_desc is not None
-                    and not isinstance(e_desc, str)
-                )
-                or e_id in seen
-            ):
-                raise LlmError(
-                    f"adapter returned invalid or duplicate reasoning effort metadata "
-                    f'for provider "{provider}" model "{model}"',
-                    "INVALID_MODEL_REASONING",
-                )
-            seen.add(e_id)
-            item: dict[str, Any] = {"id": e_id, "name": e_name}
-            if e_desc is not None:
-                item["description"] = e_desc
-            efforts.append(item)
-
-        default_effort = reasoning.get("defaultEffort")
-        if default_effort is not None and default_effort not in seen:
-            raise LlmError(
-                f"adapter returned an unknown default reasoning effort for provider "
-                f'"{provider}" model "{model}"',
-                "INVALID_MODEL_REASONING",
-            )
-        reasoning_out: dict[str, Any] = {"efforts": efforts}
-        if default_effort is not None:
-            reasoning_out["defaultEffort"] = default_effort
-        info["reasoning"] = reasoning_out
         return cast(LlmResolvedModelInfo, info)
 
     async def _resolve_model_info_for(

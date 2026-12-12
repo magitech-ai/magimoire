@@ -48,6 +48,72 @@ def test_lane_catalogs_ship_every_vendored_model() -> None:
     assert len(lane_catalog("google")) == 23
     assert len(lane_catalog("groq")) == 7
     assert len(lane_catalog("xai")) == 4
+    assert len(lane_catalog("kilo-gateway")) == 11
+    assert lane_catalog("pollinations") == {}
+
+
+def test_kilo_gateway_seed_marks_free_models_and_reasoning_efforts() -> None:
+    """Verifies the kilo seed: router has no efforts, pinned efforts follow the live payload."""
+    specs = lane_catalog("kilo-gateway")
+    auto = specs["kilo-auto/free"]
+    assert auto.provider == "kilo-gateway"
+    assert auto.api == "openai-completions"
+    assert auto.base_url == "https://ai-gateway.kilo.ai/api/v1"
+    assert auto.context_window == 256000
+    assert auto.reasoning is False
+    assert auto.free is True
+    assert all(spec.free is True for spec in specs.values())
+    assert all(spec.api == "openai-completions" for spec in specs.values())
+    pinned = specs["meta/muse-ember-1.1:free"]
+    assert pinned.reasoning is True
+    assert pinned.context_window == 1048576
+    assert supported_thinking_levels(pinned) == ["low", "medium", "high"]
+    assert specs["recursive/flint-v1.1:free"].reasoning is False
+    auto_info = model_info("kilo-gateway", auto)
+    assert auto_info["free"] is True
+    assert "reasoning" not in auto_info
+    pinned_info = model_info("kilo-gateway", pinned)
+    assert pinned_info["free"] is True
+    assert pinned_info["reasoning"] == {
+        "efforts": [
+            {"id": "low", "name": "Low"},
+            {"id": "medium", "name": "Medium"},
+            {"id": "high", "name": "High"},
+        ]
+    }
+
+
+def test_kilo_gateway_free_flag_survives_route_resolution() -> None:
+    """Verifies the free flag merges from the seed and from explicit configuration."""
+    overridden = resolve_route_models(
+        "kilo-gateway",
+        {"modelOverrides": {"kilo-auto/free": {"contextWindow": 1234}}},
+    )
+    assert overridden["kilo-auto/free"].free is True
+    assert overridden["kilo-auto/free"].context_window == 1234
+    declared = resolve_route_models(
+        "deepseek",
+        {
+            "api": "openai-completions",
+            "baseURL": "https://api.deepseek.com",
+            "models": [{"id": "a", "free": True}],
+        },
+    )
+    assert declared["a"].free is True
+    unmarked = resolve_route_models(
+        "kilo-gateway",
+        {
+            "models": [
+                {
+                    "id": "kilo-auto/free",
+                    "api": "openai-completions",
+                    "baseURL": "https://ai-gateway.kilo.ai/api/v1",
+                    "free": False,
+                }
+            ]
+        },
+    )
+    assert unmarked["kilo-auto/free"].free is False
 
 
 def test_lane_catalog_ignores_unknown_lane() -> None:

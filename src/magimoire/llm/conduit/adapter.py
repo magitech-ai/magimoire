@@ -78,13 +78,10 @@ class ConduitAdapter(LlmAdapter):
         return cast(dict[str, Any], profile.retry_policy) if profile else None
 
     async def list_models(self, provider: str) -> Sequence[LlmModelInfo]:
+        # Listing is credential-independent: the vendored catalog is static
+        # metadata, so a missing/unusable credential never hides it. Calls
+        # still enforce the credential in _stream_call.
         profile = self._profile(provider)
-        try:
-            profile.resolve_api_key()
-        except LlmError as exc:
-            if exc.code == "MISSING_CREDENTIAL":
-                return []
-            raise
         return [model_info(provider, spec) for spec in profile.models.values()]
 
     async def resolve_model(

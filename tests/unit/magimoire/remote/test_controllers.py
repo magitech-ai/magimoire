@@ -518,7 +518,7 @@ async def test_capabilities_inventory_and_plugin_rpcs(
     # Stub pluginManager exercises all 6 plugin RPC routes
     class _PM:
         async def list_bundles(self) -> list[dict[str, Any]]:
-            return [{"name": "pollinations-provider", "enabled": False}]
+            return [{"name": "kilo-gateway-provider", "enabled": False}]
 
         async def list_plugins(self) -> list[dict[str, Any]]:
             return [{"entryId": "llm-conduit", "enabled": True}]
@@ -545,15 +545,15 @@ async def test_capabilities_inventory_and_plugin_rpcs(
     harness.provide("pluginManager", _PM())
     assert (await controllers.call("host/capabilities", {}))["pluginManager"] is True
     listed = await controllers.call("plugins/list", {"principal": owner})
-    assert listed["bundles"][0]["name"] == "pollinations-provider"
+    assert listed["bundles"][0]["name"] == "kilo-gateway-provider"
     assert (
         await controllers.call(
-            "plugins/enable", {"principal": owner, "name": "pollinations-provider"}
+            "plugins/enable", {"principal": owner, "name": "kilo-gateway-provider"}
         )
     )["enabled"] is True
     assert (
         await controllers.call(
-            "plugins/disable", {"principal": owner, "name": "pollinations-provider"}
+            "plugins/disable", {"principal": owner, "name": "kilo-gateway-provider"}
         )
     )["enabled"] is False
     assert (
@@ -576,7 +576,7 @@ async def test_capabilities_inventory_and_plugin_rpcs(
     )["removed"] is True
     assert (
         await controllers.call(
-            "plugins/detail", {"principal": owner, "name": "pollinations-provider"}
+            "plugins/detail", {"principal": owner, "name": "kilo-gateway-provider"}
         )
     )["status"] == "ok"
 
@@ -611,20 +611,20 @@ async def test_llm_discover_models(ctx: Any) -> None:
         "llm/providers/configure",
         {
             "principal": owner,
-            "provider": "pollinations",
-            "displayName": "Pollinations",
+            "provider": "kilo-gateway",
+            "displayName": "Kilo Gateway",
         },
     )
 
     result = await controllers.call(
         "llm/discover-models",
-        {"settingsNs": "llm-conduit", "provider": "pollinations", "principal": owner},
+        {"settingsNs": "llm-conduit", "provider": "kilo-gateway", "principal": owner},
     )
 
     assert "models" in result
     assert isinstance(result["models"], list)
     assert len(result["models"]) > 0
-    assert any(m["id"] == "openai-fast" for m in result["models"])
+    assert any(m["id"] == "kilo-auto/free" for m in result["models"])
     assert "name" in result["models"][0]
     assert "inputModalities" in result["models"][0]
 
@@ -669,8 +669,8 @@ async def test_llm_discover_models_validates_param_types(ctx: Any) -> None:
         "llm/providers/configure",
         {
             "principal": owner,
-            "provider": "pollinations",
-            "displayName": "Pollinations",
+            "provider": "kilo-gateway",
+            "displayName": "Kilo Gateway",
         },
     )
 
@@ -691,7 +691,7 @@ async def test_llm_discover_models_validates_param_types(ctx: Any) -> None:
             "llm/discover-models",
             {
                 "settingsNs": "llm-conduit",
-                "provider": "pollinations",
+                "provider": "kilo-gateway",
                 "apiKey": 123,
                 "principal": owner,
             },
@@ -701,7 +701,7 @@ async def test_llm_discover_models_validates_param_types(ctx: Any) -> None:
         "llm/discover-models",
         {
             "settingsNs": "llm-conduit",
-            "provider": "pollinations",
+            "provider": "kilo-gateway",
             "apiKey": "",
             "principal": owner,
         },
@@ -721,8 +721,8 @@ async def test_llm_discover_models_trims_and_ignores_blanks(ctx: Any) -> None:
         "llm/providers/configure",
         {
             "principal": owner,
-            "provider": "pollinations",
-            "displayName": "Pollinations",
+            "provider": "kilo-gateway",
+            "displayName": "Kilo Gateway",
         },
     )
 
@@ -730,7 +730,7 @@ async def test_llm_discover_models_trims_and_ignores_blanks(ctx: Any) -> None:
         "llm/discover-models",
         {
             "settingsNs": "llm-conduit",
-            "provider": "  pollinations  ",
+            "provider": "  kilo-gateway  ",
             "baseURL": "   ",
             "apiKey": "sk-test-key",
             "principal": owner,
@@ -742,7 +742,7 @@ async def test_llm_discover_models_trims_and_ignores_blanks(ctx: Any) -> None:
         "llm/discover-models",
         {
             "settingsNs": "llm-conduit",
-            "provider": "pollinations",
+            "provider": "kilo-gateway",
             "baseURL": "  https://api.example.com/v1  ",
             "principal": owner,
         },

@@ -50,6 +50,7 @@ class ModelSpec:
     reasoning: bool
     thinking_level_map: dict[str, Any] | None = None
     compat: dict[str, Any] = field(default_factory=dict)
+    free: bool = False
 
 
 def _lane_models(lane: str) -> Mapping[str, Mapping[str, Any]]:
@@ -87,6 +88,7 @@ def load_lane_catalog(lane: str) -> dict[str, ModelSpec]:
                 dict(thinking_map) if isinstance(thinking_map, Mapping) else None
             ),
             compat=dict(item.get("compat") or {}),
+            free=bool(item.get("free", False)),
         )
     return specs
 
@@ -117,6 +119,11 @@ def model_info(provider: str, spec: ModelSpec) -> LlmModelInfo:
     }
     if spec.input:
         info["inputModalities"] = list(spec.input)
+    reasoning = _reasoning_info(spec, None)
+    if reasoning is not None:
+        info["reasoning"] = reasoning
+    if spec.free:
+        info["free"] = True
     return info
 
 
@@ -254,6 +261,7 @@ def _merge_model(
     compat = dict(base.compat) if base else {}
     if isinstance(configured.get("compat"), Mapping):
         compat.update(cast(Mapping[str, Any], configured["compat"]))
+    free = bool(configured.get("free", base.free if base else False))
     return ModelSpec(
         provider=provider,
         id=model_id,
@@ -266,6 +274,7 @@ def _merge_model(
         reasoning=reasoning,
         thinking_level_map=thinking_map,
         compat=compat,
+        free=free,
     )
 
 
