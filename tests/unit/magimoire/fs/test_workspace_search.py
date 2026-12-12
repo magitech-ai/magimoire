@@ -104,6 +104,61 @@ async def test_symlink_directory_escape_rejected(root: Path, tmp_path: Path) -> 
 
 
 @pytest.mark.asyncio
+async def test_path_substring_branch_ranks(root: Path) -> None:
+    (root / "axb").mkdir()
+    (root / "axb" / "c.py").write_text("x", encoding="utf-8")
+    entries = await _search(root, "xb")
+    assert "axb/c.py" in [e["path"] for e in entries]
+
+
+@pytest.mark.asyncio
+async def test_directory_listing_skips_symlink_entries(root: Path) -> None:
+    (root / "linked.py").symlink_to(root / "README.md")
+    entries = await _search(root, "")
+    assert "linked.py" not in [e["path"] for e in entries]
+
+
+@pytest.mark.asyncio
+async def test_unreadable_root_propagates(tmp_path: Path) -> None:
+    ctx = Context()
+    ctx.use(LocalFileSystem, {"cwd": str(tmp_path)})
+    await ctx.flush()
+    fs: LocalFileSystem = ctx.fs
+    missing = await fs.resolve(str(tmp_path / "does-not-exist"))
+    with pytest.raises(OSError):
+        await fs.search_workspace(missing, "anything")
+
+
+@pytest.mark.asyncio
+async def test_entry_cap_bounds_traversal(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import magimoire.fs.local as local_module
+
+    monkeypatch.setattr(local_module, "SEARCH_MAX_ENTRIES", 3)
+    entries = await _search(root, "src")
+    assert len(entries) <= 3
+
+
+@pytest.mark.asyncio
+async def test_missing_directory_query_returns_empty(root: Path) -> None:
+    assert await _search(root, "missingdir/file") == []
+
+
+@pytest.mark.asyncio
+async def test_unreadable_subdirectory_is_skipped(root: Path) -> None:
+    secret_dir = root / "locked"
+    secret_dir.mkdir()
+    (secret_dir / "hidden.txt").write_text("x", encoding="utf-8")
+    secret_dir.chmod(0o000)
+    try:
+        entries = await _search(root, "hidden")
+    finally:
+        secret_dir.chmod(0o755)
+    assert all(not e["path"].startswith("locked") for e in entries)
+
+
+@pytest.mark.asyncio
 async def test_dot_fragment_shows_dotfiles(root: Path) -> None:
     entries = await _search(root, ".h")
     paths = [e["path"] for e in entries]
