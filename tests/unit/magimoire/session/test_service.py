@@ -277,6 +277,38 @@ async def test_session_service_fork_create_failure_rolls_back(
 
 
 @pytest.mark.asyncio
+async def test_session_service_fork_without_id_avoids_disk_collision(
+    tmp_path: Path,
+) -> None:
+    """Fork without an explicit child id must not mint session-<n> over a stored log."""
+    _stage_log(
+        tmp_path,
+        "session-1",
+        _v4_log(
+            "session-1",
+            [
+                {
+                    "type": "user/message",
+                    "seq": 0,
+                    "time": 100000,
+                    "data": {"text": "staged"},
+                    "surfaceOp": "append",
+                }
+            ],
+        ),
+    )
+    ctx = Context()
+    service = _persisted_service(ctx, tmp_path)
+    parent = service.create("parent")
+    service.log_event(parent, "turn/start", {"turn": 1})
+    await service.flush(parent)
+    child = service.fork("parent")
+    assert child.session_id != "session-1"
+    assert service.get(child.session_id) is child
+    assert find_session_dir(tmp_path, child.session_id) is not None
+
+
+@pytest.mark.asyncio
 async def test_session_service_fork_append_failure_rolls_back(
     tmp_path: Path,
 ) -> None:
