@@ -305,6 +305,7 @@ class RemoteControllers:
             "workspace/read": self.workspace_read,
             "workspace/readBinary": self.workspace_read_binary,
             "workspace/list": self.workspace_list,
+            "workspace/search": self.workspace_search,
             "workspace/changes": self.workspace_changes,
             "workspace/changes/close": self.workspace_changes_close,
             "workspace/changes/events": self.workspace_changes_events,
@@ -1052,6 +1053,20 @@ class RemoteControllers:
             raise ValueError("path must be a non-empty string")
         entries = await self.ctx.fs.list_dir(await self.ctx.fs.resolve(path))
         return {"path": path, "entries": list(entries)}
+
+    async def workspace_search(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Ranked @-mention candidates under a workspace root (dsh parity)."""
+        path = params.get("path", ".")
+        if not isinstance(path, str) or not path:
+            raise ValueError("path must be a non-empty string")
+        query = params.get("query", "")
+        if not isinstance(query, str):
+            raise TypeError("query must be a string")
+        search = getattr(self.ctx.fs, "search_workspace", None)
+        if search is None:
+            raise ValueError("workspace search is unavailable")
+        entries = await search(await self.ctx.fs.resolve(path), query)
+        return {"path": path, "query": query, "entries": entries}
 
     async def workspace_diff(self, params: dict[str, Any]) -> dict[str, Any]:
         """Return a real git diff (working tree vs HEAD) for the session workspace.
