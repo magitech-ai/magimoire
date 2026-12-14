@@ -22,17 +22,9 @@ async def ctx(tmp_path: Path) -> Any:
 
 @pytest.mark.asyncio
 async def test_commands_list_includes_presentation_and_triggers(ctx: Any) -> None:
-    # The harness composition may already register builtins; only add missing.
+    # The base host composition must publish interactive builtins directly.
     existing = {d.name for d in ctx.commands.descriptors()}
-    if "plan" not in existing:
-        ctx.commands.register(
-            CommandDefinition(
-                name="plan",
-                description="toggle plan",
-                handler=lambda _inv: CommandResult.success("ok"),
-                definition_id="@magitech/magimoire-plan-mode",
-            )
-        )
+    assert {"goal", "plan", "permission", "export"} <= existing
     if "compact" not in existing:
         ctx.commands.register(
             CommandDefinition(
@@ -56,6 +48,7 @@ async def test_commands_list_includes_presentation_and_triggers(ctx: Any) -> Non
     assert by_name["plan"]["presentation"] == "interactive"
     assert by_name["compact"]["presentation"] == "headless"
     assert by_name["custom"]["presentation"] == "interactive"
+    assert by_name["export"]["presentation"] == "interactive"
     triggers = result["triggers"]
     assert triggers["/"]["placement"] == "leading"
     assert triggers["$"]["placement"] == "token-start"
@@ -93,11 +86,67 @@ async def test_commands_invoke_runs_base_goal_command(ctx: Any) -> None:
     assert "Objective: ship it" in result["commandResult"]
 
 
+@pytest.mark.asyncio
+async def test_commands_invoke_runs_base_plan_command(ctx: Any) -> None:
+    controllers = RemoteControllers(ctx)
+    result = await controllers.call(
+        "commands/invoke",
+        {"sessionId": "plan-1", "name": "plan", "input": "on"},
+    )
+    assert result["commandResult"].startswith("Plan mode enabled")
+    status = await controllers.call(
+        "plan/status",
+        {"principal": {"kind": "owner", "id": "test"}, "sessionId": "plan-1"},
+    )
+    assert status["active"] is True
+
+
+@pytest.mark.asyncio
+async def test_commands_invoke_runs_base_export_command(ctx: Any) -> None:
+    controllers = RemoteControllers(ctx)
+    result = await controllers.call(
+        "commands/invoke", {"sessionId": "export-1", "name": "export"}
+    )
+    lines = result["commandResult"].splitlines()
+    assert lines
+    assert all(line.startswith("{") for line in lines)
+
+
 def test_goal_command_requires_live_agent(ctx: Any) -> None:
     command = ctx.commands._definitions["goal"]
     result = command.handler(SimpleNamespace(agent=None, raw_input="ship it"))
     assert result.kind == "error"
     assert "requires a live agent" in result.text
+
+
+@pytest.mark.asyncio
+async def test_plan_command_rejects_invalid_selection(ctx: Any) -> None:
+    command = ctx.commands._definitions["plan"]
+    result = command.handler(
+        SimpleNamespace(agent=SimpleNamespace(), raw_input="maybe")
+    )
+    assert result.kind == "error"
+    assert "Usage: /plan" in result.text
+
+
+def test_interactive_commands_require_host_services() -> None:
+    from animas import Context
+
+    from magimoire.commands.interactive import apply
+
+    with pytest.raises(RuntimeError, match="require commands and planMode"):
+        apply(Context())
+
+
+def test_plan_and_export_commands_require_live_agent(ctx: Any) -> None:
+    plan_result = ctx.commands._definitions["plan"].handler(
+        SimpleNamespace(agent=None, raw_input="on")
+    )
+    export_result = ctx.commands._definitions["export"].handler(
+        SimpleNamespace(agent=None)
+    )
+    assert plan_result.kind == "error"
+    assert export_result.kind == "error"
 
 
 class _FakeSessions:

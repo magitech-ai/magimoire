@@ -26,7 +26,6 @@ from magimoire.feedback.types import (
     SessionFeedbackRecordRequest,
 )
 from magimoire.goal.types import GoalRef
-from magimoire.headless_json import bound_json_line
 from magimoire.llm.api_key import normalize_api_key
 from magimoire.llm.conduit.config import resolve_profiles
 from magimoire.llm.conduit.provider_data import SUPPORTED_APIS
@@ -35,6 +34,7 @@ from magimoire.llm.message import create_user_message
 from magimoire.llm.types import LlmModelDiscoveryRequest
 from magimoire.profiles.launcher import upsert_profile_row
 from magimoire.session.events import EventType
+from magimoire.session.export import export_session_ndjson
 from magimoire.session.open_in import (
     detect_open_in_apps,
     launch_open_in_app,
@@ -2526,26 +2526,11 @@ class RemoteControllers:
         self._require_owner(params)
         session_id = _require_string(params, "sessionId")
         limit = params.get("limit", 500)
-        if (
-            isinstance(limit, bool)
-            or not isinstance(limit, int)
-            or not 1 <= limit <= 1000
-        ):
-            raise ValueError("limit must be between 1 and 1000")
         session = self._workspace_session(session_id)
-        lines: list[str] = []
-        for event in session.events[:limit]:
-            lines.append(
-                bound_json_line(
-                    {
-                        "type": event.type,
-                        "seq": event.seq,
-                        "timestamp": event.timestamp,
-                        "payload": event.payload,
-                    }
-                )
-            )
-        return {"sessionId": session_id, "ndjson": "\n".join(lines)}
+        return {
+            "sessionId": session_id,
+            "ndjson": export_session_ndjson(session, limit),
+        }
 
     def _agent_presets(self) -> Any:
         service = self.ctx.get("agentPresets", None, strict=False)

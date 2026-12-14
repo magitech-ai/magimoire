@@ -48,6 +48,11 @@ EXPECTED_ROWS = [
         "config": {},
     },
     {
+        "id": "interactive-commands",
+        "name": "magimoire.commands.interactive:apply",
+        "config": {},
+    },
+    {
         "id": "feedback",
         "name": "magimoire.feedback.service:apply",
         "config": {},

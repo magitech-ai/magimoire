@@ -1,6 +1,9 @@
 - id: commands
   name: magimoire.commands.service:CommandsService
   config: {}
+- id: interactive-commands
+  name: magimoire.commands.interactive:apply
+  config: {}
 - id: feedback
   name: magimoire.feedback.service:apply
   config: {}

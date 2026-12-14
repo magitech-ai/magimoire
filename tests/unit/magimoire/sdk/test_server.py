@@ -13,7 +13,6 @@ import pytest
 
 from magimoire import create_harness
 from magimoire.agent.cancellation import AbortError, AbortSignal
-from magimoire.commands.types import CommandDefinition, CommandResult
 from magimoire.context.user_questions import UserQuestionError
 from magimoire.llm.scripted import ScriptedLlmAdapter, load_script
 from magimoire.sdk.server import SERVER_INFO_NAME, SdkJsonRpcServer
@@ -172,19 +171,6 @@ async def test_prompt_streams_session_events_and_status(tmp_path: Path) -> None:
 async def test_query_command_and_prompt_fallback(tmp_path: Path) -> None:
     ctx = await _ctx(tmp_path, TEXT_TURNS)
 
-    async def _ping(_invocation: Any) -> CommandResult:
-        return CommandResult.success("pong")
-
-    from magimoire.commands.service import BUILTINS
-
-    ctx.commands.register(
-        CommandDefinition(
-            name="plan",
-            description="Probe builtin",
-            handler=_ping,
-            definition_id=BUILTINS["plan"],
-        )
-    )
     transport = _Transport()
     server = SdkJsonRpcServer(ctx, transport)
     await _initialize(server)
@@ -1041,7 +1027,6 @@ async def test_timezone_helpers_and_command_edges(
 ) -> None:
     import zoneinfo
 
-    from magimoire.commands.service import BUILTINS
     from magimoire.sdk import server as server_module
 
     server_module._ZONE_ALIASES = None
@@ -1102,17 +1087,6 @@ async def test_timezone_helpers_and_command_edges(
 
     ctx = await _ctx(tmp_path, TEXT_TURNS)
 
-    async def _noop(_invocation: Any) -> CommandResult:
-        return CommandResult.success("ok")
-
-    ctx.commands.register(
-        CommandDefinition(
-            name="plan",
-            description="Probe builtin",
-            handler=_noop,
-            definition_id=BUILTINS["plan"],
-        )
-    )
     transport = _Transport()
     server = SdkJsonRpcServer(ctx, transport)
     await _initialize(server, provider="scripted", model="script")
