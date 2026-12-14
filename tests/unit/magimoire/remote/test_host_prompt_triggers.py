@@ -135,7 +135,7 @@ async def test_annotate_existing_file(tmp_path: Path) -> None:
     text = injected[0]["content"][0]["text"]
     assert '<file-reference path="src/main.py" exists="true"' in text
     assert 'type="file"' in text
-    assert "size_bytes=" in text
+    assert "size_bytes=" not in text
 
 
 @pytest.mark.asyncio

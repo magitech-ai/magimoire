@@ -1733,11 +1733,8 @@ class RemoteControllers:
                 else:
                     attrs = f'path="{_escape_attr(token)}" exists="true"'
                     ftype = info.get("type") if isinstance(info, dict) else None
-                    size = info.get("size") if isinstance(info, dict) else None
                     if ftype:
                         attrs += f' type="{_escape_attr(str(ftype))}"'
-                    if isinstance(size, int):
-                        attrs += f' size_bytes="{size}"'
                     notice_text = f"<file-reference {attrs}/>"
             try:
                 inject(
