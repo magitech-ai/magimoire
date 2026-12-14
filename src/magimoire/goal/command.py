@@ -162,7 +162,6 @@ def apply(ctx: Context, config: dict[str, Any] | None = None) -> Any:
             input=CommandInputDescriptor(
                 hint="<objective|clear|edit <objective>|pause|resume>"
             ),
-            presentation="interactive",
         )
     )
 

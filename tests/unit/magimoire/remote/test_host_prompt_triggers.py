@@ -195,13 +195,14 @@ async def _annotate(tmp_path: Path, text: str) -> list[dict[str, Any]]:
 
 @pytest.mark.asyncio
 async def test_annotate_existing_file(tmp_path: Path) -> None:
-    (tmp_path / "src").mkdir()
-    target = tmp_path / "src" / "main.py"
+    relative = Path("src") / "main.py"
+    (tmp_path / relative.parent).mkdir()
+    target = tmp_path / relative
     target.write_text("x = 1\n", encoding="utf-8")
-    injected = await _annotate(tmp_path, "look at @src/main.py please")
+    injected = await _annotate(tmp_path, f"look at @{relative.as_posix()} please")
     assert len(injected) == 1
     text = injected[0]["content"][0]["text"]
-    assert '<file-reference path="src/main.py" exists="true"' in text
+    assert f'<file-reference path="{relative.as_posix()}" exists="true"' in text
     assert 'type="file"' in text
     assert "size_bytes=" not in text
 

@@ -55,7 +55,6 @@ def apply(ctx: Context, config: dict[str, Any] | None = None) -> Callable[[], No
                 handler=plan_handler,
                 definition_id=BUILTINS["plan"],
                 input=CommandInputDescriptor(hint="<on|off>"),
-                presentation="interactive",
             )
         ),
         commands.register(
@@ -64,7 +63,6 @@ def apply(ctx: Context, config: dict[str, Any] | None = None) -> Callable[[], No
                 description="Export this session's event trace as NDJSON",
                 handler=export_handler,
                 definition_id=BUILTINS["export"],
-                presentation="interactive",
             )
         ),
     ]
