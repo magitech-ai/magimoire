@@ -53,6 +53,19 @@ _CREDENTIAL_REF_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # lowercase skill-name charset, so prices (``$5``), shell variables
 # (``$HOME``/``$env:``), templates (``${...}``), and mid-word dollars never tag.
 _SKILL_TAG_RE = re.compile(r"(?<!\S)\$([a-z][a-z0-9_-]*)")
+_REF_TAG_RE = re.compile(r'(?<!\S)@("[^"\n]*"|[^\s]+)')
+_COMMAND_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
+
+
+def _escape_attr(value: str) -> str:
+    return (
+        value.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+    )
+
+
 _PRESERVED_PROFILE_FIELDS = (
     "headers",
     "compat",
@@ -339,6 +352,8 @@ class RemoteControllers:
             "llm/providers/remove": self.llm_providers_remove,
             "llm/discover-models": self.llm_discover_models,
             "skills/list": self.skills_list,
+            "commands/list": self.commands_list,
+            "commands/invoke": self.commands_invoke,
             "credentials/describe": self.credentials_describe,
             "credentials/set": self.credentials_set,
             "credentials/unset": self.credentials_unset,
@@ -684,6 +699,8 @@ class RemoteControllers:
         content: list[dict[str, Any]],
         agent_options: dict[str, Any],
         preset: str | None = None,
+        *,
+        expect_command: bool = False,
     ) -> dict[str, str]:
         """Create or resume the session's agent and deliver one user message."""
         agents = self.ctx.get("agents", None, strict=False)
@@ -768,7 +785,10 @@ class RemoteControllers:
                     "commandResultKind": cmd_kind,
                 }
 
+        if expect_command:
+            raise ValueError("command did not dispatch")
         self._inject_skill_tags(handle["agent"], content)
+        await self._annotate_ref_tags(handle["agent"], content, session_id)
         message = create_user_message(content=content, source={"kind": "user-rpc"})
         handle["agent"].followup(message)
         return {"sessionId": session_id, "messageId": str(message.get("id", ""))}
@@ -1566,6 +1586,168 @@ class RemoteControllers:
                 source={"kind": "skill-tag", "name": name},
             )
             inject(notice)
+
+    async def commands_list(self, _params: dict[str, Any]) -> dict[str, Any]:
+        """Host-owned command vocabulary + prompt-trigger grammar for UIs."""
+        commands = self.ctx.get("commands", None, strict=False)
+        descriptors = commands.descriptors() if commands is not None else []
+        return {
+            "commands": [d.to_dict() for d in descriptors],
+            "triggers": {
+                "/": {
+                    "placement": "leading",
+                    "charset": "[a-z][a-z0-9_-]*",
+                    "args": "rest-of-line",
+                },
+                "$": {
+                    "placement": "token-start",
+                    "charset": "[a-z][a-z0-9_-]*",
+                    "unknown": "plain-text",
+                },
+                "@": {
+                    "placement": "token-start",
+                    "charset": "path",
+                    "quoted": True,
+                    "sessions": "id-or-title",
+                },
+            },
+        }
+
+    async def commands_invoke(self, params: dict[str, Any]) -> dict[str, str]:
+        """Run a registered command by name (the interactive completion path).
+
+        Dialogs in the UI collect input, then invoke the same host handler a
+        prompt-text ``/name`` line would run — one implementation, lifecycle
+        events included. Descriptors advertise which commands are interactive.
+        """
+        session_id = _require_string(params, "sessionId")
+        name = _require_string(params, "name")
+        if not _COMMAND_NAME_RE.fullmatch(name):
+            raise ValueError("name must be a command name")
+        commands = self.ctx.get("commands", None, strict=False)
+        if commands is None:
+            raise ValueError("command registry is unavailable")
+        if not any(d.name == name for d in commands.descriptors()):
+            raise ValueError(f"unknown command: {name}")
+        raw_input = params.get("input")
+        if raw_input is not None and not isinstance(raw_input, str):
+            raise TypeError("input must be a string")
+        line = f"/{name}" + (
+            f" {raw_input.strip()}" if raw_input and raw_input.strip() else ""
+        )
+        return await self._deliver_text(
+            session_id,
+            [{"type": "text", "text": line}],
+            self._prompt_agent_options(params),
+            expect_command=True,
+        )
+
+    async def _annotate_ref_tags(
+        self, agent: Any, content: list[dict[str, Any]], session_id: str
+    ) -> None:
+        """Validate ``@`` file/session tags and inject reference notices.
+
+        Existence and kind only — never contents (the model reads files with
+        its tools). Relative paths resolve against the session header ``cwd``
+        when present, else the fs provider's configured cwd. Unknown names
+        annotate as missing files so typos surface. Best-effort by design:
+        annotation failures never lose the user prompt.
+        """
+        inject = getattr(agent, "inject", None)
+        fs = self.ctx.get("fs", None, strict=False)
+        if not callable(inject) or fs is None:
+            return
+        tokens: list[str] = []
+        for block in content:
+            if block.get("type") != "text" or not isinstance(block.get("text"), str):
+                continue
+            for raw in _REF_TAG_RE.findall(block["text"]):
+                token = raw[1:-1] if raw.startswith('"') else raw.rstrip(".,;:!?)]}")
+                if token and token not in tokens:
+                    tokens.append(token)
+        if not tokens:
+            return
+        sessions = self.ctx.get("sessions", None, strict=False)
+        header: dict[str, Any] = {}
+        session_ids: list[str] = []
+        if sessions is not None:
+            try:
+                session = sessions.read(session_id)
+                raw_header = getattr(session, "header", None)
+                if isinstance(raw_header, dict):
+                    header = raw_header
+            except Exception:  # noqa: BLE001 - annotation is best-effort
+                header = {}
+            try:
+                session_ids = [str(s) for s in sessions.list_sessions()]
+            except Exception:  # noqa: BLE001 - annotation is best-effort
+                session_ids = []
+        cwd = header.get("cwd") if isinstance(header.get("cwd"), str) else None
+        resolve_opts = {"cwd": cwd} if cwd else None
+        try:
+            root = await fs.resolve(cwd or ".", resolve_opts)
+        except Exception:  # noqa: BLE001 - annotation is best-effort
+            return
+        prefix = (
+            "The user referenced the following in their next message. "
+            "Resolve contents with your tools when it arrives; do not act "
+            "on references alone.\n"
+        )
+
+        def _session_title(sid: str) -> str:
+            try:
+                other = sessions.read(sid) if sessions is not None else None
+            except Exception:  # noqa: BLE001 - annotation is best-effort
+                return ""
+            other_header = getattr(other, "header", None)
+            if isinstance(other_header, dict):
+                title = other_header.get("title")
+                return title if isinstance(title, str) else ""
+            return ""
+
+        for token in tokens:
+            notice_text: str | None = None
+            matched_id = token if token in session_ids else None
+            matched_title = ""
+            if matched_id is None and len(session_ids) <= 100:
+                for sid in session_ids:
+                    if _session_title(sid) == token:
+                        matched_id = sid
+                        matched_title = token
+                        break
+            if matched_id is not None:
+                notice_text = (
+                    f'<session-reference id="{_escape_attr(matched_id)}"'
+                    f' title="{_escape_attr(matched_title or matched_id)}"/>'
+                )
+            else:
+                try:
+                    target = await fs.resolve(token, resolve_opts)
+                    info = await fs.stat(target) if fs.contains(root, target) else None
+                except Exception:  # noqa: BLE001 - annotation is best-effort
+                    info = None
+                if info is None:
+                    notice_text = (
+                        f'<file-reference path="{_escape_attr(token)}" exists="false"/>'
+                    )
+                else:
+                    attrs = f'path="{_escape_attr(token)}" exists="true"'
+                    ftype = info.get("type") if isinstance(info, dict) else None
+                    size = info.get("size") if isinstance(info, dict) else None
+                    if ftype:
+                        attrs += f' type="{_escape_attr(str(ftype))}"'
+                    if isinstance(size, int):
+                        attrs += f' size_bytes="{size}"'
+                    notice_text = f"<file-reference {attrs}/>"
+            try:
+                inject(
+                    create_user_message(
+                        content=[{"type": "text", "text": prefix + notice_text}],
+                        source={"kind": "ref-tag", "name": token},
+                    )
+                )
+            except Exception:  # noqa: BLE001, S112 - annotation is best-effort
+                continue
 
     async def skills_list(self, _params: dict[str, Any]) -> dict[str, Any]:
         registry = self._skills_registry()

@@ -9,6 +9,8 @@ from magimoire.llm.error import HarnessError
 
 CommandKind = Literal["success", "error"]
 
+CommandPresentation = Literal["headless", "interactive"]
+
 
 class CommandError(HarnessError):
     """Stable failure taxonomy for the command registry."""
@@ -82,6 +84,10 @@ class CommandDefinition:
     definition_id: str | None = None
     input: CommandInputDescriptor | None = None
     record_input: bool = True
+    # ``headless``: dispatched from prompt text, result is text. ``interactive``:
+    # the UI renders a dialog/menu and completes via typed RPC (commands/invoke)
+    # running this same handler. None resolves from the builtin presentation map.
+    presentation: CommandPresentation | None = None
 
 
 @dataclass(frozen=True)
@@ -92,11 +98,13 @@ class CommandDescriptor:
     description: str
     definition_id: str | None = None
     input: CommandInputDescriptor | None = None
+    presentation: CommandPresentation = "headless"
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "name": self.name,
             "description": self.description,
+            "presentation": self.presentation,
             **(
                 {}
                 if self.definition_id is None
@@ -126,5 +134,6 @@ __all__ = [
     "CommandInputDescriptor",
     "CommandInvocation",
     "CommandKind",
+    "CommandPresentation",
     "CommandResult",
 ]

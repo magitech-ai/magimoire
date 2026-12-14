@@ -24,6 +24,7 @@ from magimoire.commands.types import (
     CommandExecution,
     CommandInputDescriptor,
     CommandInvocation,
+    CommandPresentation,
     CommandResult,
 )
 
@@ -36,6 +37,17 @@ BUILTINS = {
     "compact": "@magitech/magimoire-command-compact",
     "permission": "@magitech/magimoire-permission-presets",
     "export": "@magitech/magimoire-session-log-export",
+}
+BUILTIN_PRESENTATION: dict[str, CommandPresentation] = {
+    "compact": "headless",
+    "feedback": "headless",
+    "goal": "interactive",
+    "plan": "interactive",
+    "permission": "interactive",
+    "export": "interactive",
+}
+BUILTIN_PRESENTATION_BY_ID = {
+    BUILTINS[name]: presentation for name, presentation in BUILTIN_PRESENTATION.items()
 }
 TOKEN_ALIASES = {
     "goal": "goal",
@@ -99,6 +111,11 @@ def normalize_definition(definition: CommandDefinition) -> CommandDefinition:
         raise CommandError(
             f'command "{definition.name}" description must be a non-empty string',
             "COMMAND_INVALID_DESCRIPTION",
+        )
+    if definition.presentation not in (None, "headless", "interactive"):
+        raise CommandError(
+            f'command "{definition.name}" presentation must be headless or interactive',
+            "COMMAND_INVALID_PRESENTATION",
         )
     if not callable(definition.handler):
         raise CommandError(
@@ -233,6 +250,10 @@ class CommandsService(Service):
                 description=definition.description,
                 definition_id=definition.definition_id,
                 input=definition.input,
+                presentation=definition.presentation
+                or BUILTIN_PRESENTATION_BY_ID.get(
+                    definition.definition_id or "", "headless"
+                ),
             )
             for definition in sorted(
                 self._definitions.values(), key=lambda item: item.name

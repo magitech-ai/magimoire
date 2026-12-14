@@ -635,6 +635,7 @@ class PermissionPresetService(Service):
                     handler=handler,
                     definition_id="@magitech/magimoire-permission-presets",
                     input=CommandInputDescriptor(hint="<preset>"),
+                    presentation="interactive",
                 )
             ),
         )
