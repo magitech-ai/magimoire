@@ -173,3 +173,299 @@ async def test_annotate_ignores_email_and_duplicates(tmp_path: Path) -> None:
     assert await _annotate(tmp_path, "mail me@example.com") == []
     injected = await _annotate(tmp_path, "@main.py and @main.py again")
     assert len(injected) == 1
+
+
+@pytest.mark.asyncio
+async def test_commands_invoke_rejects_bad_inputs(ctx: Any) -> None:
+    controllers = RemoteControllers(ctx)
+    with pytest.raises(ValueError, match="command name"):
+        await controllers.call(
+            "commands/invoke",
+            {"sessionId": "s", "name": "Bad Name"},
+        )
+    with pytest.raises(ValueError, match="unknown command"):
+        await controllers.call(
+            "commands/invoke",
+            {"sessionId": "s", "name": "no-such-command"},
+        )
+    ctx.commands.register(
+        CommandDefinition(
+            name="goal",
+            description="goal",
+            handler=lambda _inv: CommandResult.success("ok"),
+        )
+    ) if "goal" not in {d.name for d in ctx.commands.descriptors()} else None
+    with pytest.raises(TypeError, match="input must be a string"):
+        await controllers.call(
+            "commands/invoke",
+            {"sessionId": "s", "name": "goal", "input": 42},
+        )
+
+
+@pytest.mark.asyncio
+async def test_commands_invoke_without_registry_raises(tmp_path: Path) -> None:
+    controllers = RemoteControllers(_ctx(tmp_path))
+    with pytest.raises(ValueError, match="command registry"):
+        await controllers.call("commands/invoke", {"sessionId": "s", "name": "goal"})
+
+
+@pytest.mark.asyncio
+async def test_expect_command_miss_raises_instead_of_prompting(ctx: Any) -> None:
+    controllers = RemoteControllers(ctx)
+    with pytest.raises(ValueError, match="did not dispatch"):
+        await controllers._deliver_text(
+            "expect-1",
+            [{"type": "text", "text": "just a prompt"}],
+            {},
+            expect_command=True,
+        )
+
+
+@pytest.mark.asyncio
+async def test_annotate_guards_fail_open(tmp_path: Path) -> None:
+    (tmp_path / "a.py").write_text("x\n", encoding="utf-8")
+    (tmp_path / "b.py").write_text("y\n", encoding="utf-8")
+
+    # Agent without inject: silent no-op.
+    controllers = RemoteControllers(_ctx(tmp_path))
+    await controllers._annotate_ref_tags(
+        SimpleNamespace(), [{"type": "text", "text": "@a.py"}], "s1"
+    )
+
+    # Sessions backend raising: header/id/title paths all degrade, file
+    # annotation still happens against the fs provider cwd.
+    class _BoomSessions:
+        def read(self, _sid: str) -> Any:
+            raise RuntimeError("sessions down")
+
+        def list_sessions(self) -> list[str]:
+            raise RuntimeError("sessions down")
+
+    class _BoomCtx:
+        def __init__(self, inner: Any) -> None:
+            self._inner = inner
+
+        def get(self, name: str, default: Any = None, strict: bool = True) -> Any:
+            if name == "sessions":
+                return _BoomSessions()
+            return self._inner.get(name, default, strict)
+
+    injected: list[dict[str, Any]] = []
+    agent = SimpleNamespace(inject=injected.append)
+    controllers = RemoteControllers(_BoomCtx(_ctx(tmp_path)))
+    await controllers._annotate_ref_tags(
+        agent, [{"type": "text", "text": "@a.py"}], "s1"
+    )
+    assert len(injected) == 1
+
+    # Inject raising on the first token does not lose the second.
+    calls: list[dict[str, Any]] = []
+
+    def _flaky_inject(message: dict[str, Any]) -> None:
+        if not calls:
+            calls.append(message)
+            raise RuntimeError("inject down")
+        calls.append(message)
+
+    controllers = RemoteControllers(_ctx(tmp_path))
+    await controllers._annotate_ref_tags(
+        SimpleNamespace(inject=_flaky_inject),
+        [{"type": "text", "text": "@a.py @b.py"}],
+        "s1",
+    )
+    assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_annotate_without_fs_or_sessions(tmp_path: Path) -> None:
+    (tmp_path / "a.py").write_text("x\n", encoding="utf-8")
+    base = _ctx(tmp_path)
+
+    class _NoSessionsCtx:
+        def get(self, name: str, default: Any = None, strict: bool = True) -> Any:
+            if name == "sessions":
+                return None
+            return base.get(name, default, strict)
+
+    injected: list[dict[str, Any]] = []
+    controllers = RemoteControllers(_NoSessionsCtx())
+    await controllers._annotate_ref_tags(
+        SimpleNamespace(inject=injected.append),
+        [{"type": "text", "text": "@a.py"}],
+        "s1",
+    )
+    assert len(injected) == 1
+
+    class _NoFsCtx:
+        def get(self, name: str, default: Any = None, strict: bool = True) -> Any:
+            if name == "fs":
+                return None
+            return base.get(name, default, strict)
+
+    controllers = RemoteControllers(_NoFsCtx())
+    await controllers._annotate_ref_tags(
+        SimpleNamespace(inject=injected.append),
+        [{"type": "text", "text": "@a.py"}],
+        "s1",
+    )
+    assert len(injected) == 1  # unchanged: no-fs is a no-op
+
+
+@pytest.mark.asyncio
+async def test_invalid_presentation_rejected_at_registration(ctx: Any) -> None:
+    from magimoire.commands.types import CommandError
+
+    with pytest.raises(CommandError, match="presentation"):
+        ctx.commands.register(
+            CommandDefinition(
+                name="bogus-pres",
+                description="bogus",
+                handler=lambda _inv: CommandResult.success("ok"),
+                presentation="diagonal",  # type: ignore[arg-type]
+            )
+        )
+
+
+@pytest.mark.asyncio
+async def test_annotate_fs_and_title_failure_branches(tmp_path: Path) -> None:
+    (tmp_path / "a.py").write_text("x\n", encoding="utf-8")
+    real_ctx = _ctx(tmp_path)
+    real_fs = real_ctx.get("fs")
+
+    class _WrapFs:
+        mode = "ok"
+
+        async def resolve(self, path: str, opts: Any = None) -> Any:
+            if self.mode == "resolve-boom":
+                raise RuntimeError("resolve down")
+            return await real_fs.resolve(path, opts)
+
+        def contains(self, parent: Any, child: Any) -> bool:
+            return real_fs.contains(parent, child)
+
+        async def stat(self, target: Any) -> Any:
+            if self.mode == "stat-boom":
+                raise RuntimeError("stat down")
+            if self.mode == "stat-bare":
+                return {"version": 1}
+            return await real_fs.stat(target)
+
+    class _TitleBoomSessions:
+        def read(self, sid: str) -> Any:
+            if sid == "sx":
+                raise RuntimeError("read down")
+            return SimpleNamespace(header="not-a-dict")
+
+        def list_sessions(self) -> list[str]:
+            return ["sx"]
+
+    wrap = _WrapFs()
+
+    class _WrapCtx:
+        def get(self, name: str, default: Any = None, strict: bool = True) -> Any:
+            if name == "fs":
+                return wrap
+            if name == "sessions":
+                return _TitleBoomSessions()
+            return default
+
+    controllers = RemoteControllers(_WrapCtx())
+    injected: list[dict[str, Any]] = []
+    agent = SimpleNamespace(inject=injected.append)
+
+    # Title scan hits raising read + non-dict header; file still annotates.
+    await controllers._annotate_ref_tags(
+        agent, [{"type": "text", "text": "@a.py"}], "s1"
+    )
+    assert len(injected) == 1
+
+    # stat failure annotates exists=false (fail-open).
+    injected.clear()
+    wrap.mode = "stat-boom"
+    await controllers._annotate_ref_tags(
+        agent, [{"type": "text", "text": "@a.py"}], "s1"
+    )
+    assert len(injected) == 1
+    assert 'exists="false"' in injected[0]["content"][0]["text"]
+
+    # Bare stat dict annotates exists=true without type/size attrs.
+    injected.clear()
+    wrap.mode = "stat-bare"
+    await controllers._annotate_ref_tags(
+        agent, [{"type": "text", "text": "@a.py"}], "s1"
+    )
+    assert len(injected) == 1
+    assert 'exists="true"' in injected[0]["content"][0]["text"]
+
+    # Root resolve failure: annotation skipped entirely.
+    injected.clear()
+    wrap.mode = "resolve-boom"
+    await controllers._annotate_ref_tags(
+        agent, [{"type": "text", "text": "@a.py"}], "s1"
+    )
+    assert injected == []
+
+
+@pytest.mark.asyncio
+async def test_annotate_session_title_fallback(tmp_path: Path) -> None:
+    (tmp_path / "a.py").write_text("x\n", encoding="utf-8")
+    real_ctx = _ctx(tmp_path)
+    real_fs = real_ctx.get("fs")
+
+    # Session.read returns an object with a non-dict header (no .get method).
+    class _NonDictHeaderSessions:
+        def read(self, sid: str) -> Any:
+            return SimpleNamespace(header="not-a-dict")
+
+        def list_sessions(self) -> list[str]:
+            return ["s1"]
+
+    class _NonDictHeaderCtx:
+        def get(self, name: str, default: Any = None, strict: bool = True) -> Any:
+            if name == "fs":
+                return real_fs
+            if name == "sessions":
+                return _NonDictHeaderSessions()
+            return default
+
+    controllers = RemoteControllers(_NonDictHeaderCtx())
+    injected: list[dict[str, Any]] = []
+    agent = SimpleNamespace(inject=injected.append)
+
+    await controllers._annotate_ref_tags(
+        agent, [{"type": "text", "text": "@a.py"}], "s1"
+    )
+    # Should still annotate file since session lookup degrades gracefully
+    assert len(injected) == 1
+    assert 'exists="true"' in injected[0]["content"][0]["text"]
+
+
+@pytest.mark.asyncio
+async def test_session_title_none_returns_empty(tmp_path: Path) -> None:
+    (tmp_path / "a.py").write_text("x\n", encoding="utf-8")
+    real_ctx = _ctx(tmp_path)
+    real_fs = real_ctx.get("fs")
+
+    class _TitleNoneSessions:
+        def read(self, sid: str) -> Any:
+            return SimpleNamespace(header={"title": None})
+
+        def list_sessions(self) -> list[str]:
+            return ["s1"]
+
+    class _TitleNoneCtx:
+        def get(self, name: str, default: Any = None, strict: bool = True) -> Any:
+            if name == "fs":
+                return real_fs
+            if name == "sessions":
+                return _TitleNoneSessions()
+            return default
+
+    controllers = RemoteControllers(_TitleNoneCtx())
+    injected: list[dict[str, Any]] = []
+    agent = SimpleNamespace(inject=injected.append)
+
+    await controllers._annotate_ref_tags(
+        agent, [{"type": "text", "text": "@a.py"}], "s1"
+    )
+    assert len(injected) == 1
