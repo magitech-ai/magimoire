@@ -304,6 +304,9 @@
   name: magimoire.goal.service:GoalService
   config:
     defaultMaxGoalRounds: 256
+- id: goal-command
+  name: magimoire.goal.command:apply
+  config: {}
 - id: goal-round-driver
   name: magimoire.goal.round_driver:GoalRoundDriver
   config: {}

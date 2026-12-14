@@ -507,13 +507,6 @@ class ReplDispatcher:
                 return CommandResult.success("\n".join(rows))
             return CommandResult.error(f"Unknown session subcommand: {subcmd}")
 
-        def goal_command(invocation: Any) -> CommandResult:
-            from magimoire.goal.command import run_goal_command
-
-            return CommandResult.success(
-                run_goal_command(self.ctx, self.session, invocation.raw_input.strip())
-            )
-
         async def compact_command(_invocation: Any) -> CommandResult:
             self.out("Invoking context compaction...")
             compact_res = await self.ctx.waterfall(
@@ -533,7 +526,6 @@ class ReplDispatcher:
         register("model", "View or set active model slug", model_command)
         register("clear", "Clear console screen", clear_command)
         register("session", "List, create or inspect sessions", session_command)
-        register("goal", "Show or manage the session goal", goal_command)
         register("compact", "Trigger context compaction", compact_command)
         self.ctx.effect(lambda: self._dispose_commands, "cli: dispose commands")
 

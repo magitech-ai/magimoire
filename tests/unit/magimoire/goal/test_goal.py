@@ -12,9 +12,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from animas import Context
 
 from magimoire import create_harness
 from magimoire.agent.cancellation import AbortSignal
+from magimoire.goal.command import apply as apply_goal_command
 from magimoire.goal.service import GoalService
 from magimoire.goal.types import (
     GoalBlockReason,
@@ -31,6 +33,12 @@ from magimoire.goal.types import (
 )
 from magimoire.llm.error import HarnessError
 from magimoire.session.events import SessionEvent, ToolCallData
+
+
+def test_goal_command_without_registry_has_noop_disposer() -> None:
+    dispose = apply_goal_command(Context())
+    assert callable(dispose)
+    dispose()
 
 
 async def _boot(tmp_path: Path) -> Any:

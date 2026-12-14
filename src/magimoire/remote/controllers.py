@@ -1709,7 +1709,7 @@ class RemoteControllers:
             notice_text: str | None = None
             matched_id = token if token in session_ids else None
             matched_title = ""
-            if matched_id is None and len(session_ids) <= 100:
+            if matched_id is None:
                 for sid in session_ids:
                     if _session_title(sid) == token:
                         matched_id = sid

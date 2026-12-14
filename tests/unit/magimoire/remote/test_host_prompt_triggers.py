@@ -52,6 +52,7 @@ async def test_commands_list_includes_presentation_and_triggers(ctx: Any) -> Non
     controllers = RemoteControllers(ctx)
     result = await controllers.call("commands/list", {})
     by_name = {c["name"]: c for c in result["commands"]}
+    assert by_name["goal"]["presentation"] == "interactive"
     assert by_name["plan"]["presentation"] == "interactive"
     assert by_name["compact"]["presentation"] == "headless"
     assert by_name["custom"]["presentation"] == "interactive"
@@ -70,15 +71,33 @@ async def test_commands_invoke_runs_registered_handler(ctx: Any) -> None:
         return CommandResult.success("done")
 
     ctx.commands.register(
-        CommandDefinition(name="goal", description="goal", handler=handler)
+        CommandDefinition(name="probe", description="probe", handler=handler)
     )
     controllers = RemoteControllers(ctx)
     result = await controllers.call(
         "commands/invoke",
-        {"sessionId": "inv-1", "name": "goal", "input": "ship it"},
+        {"sessionId": "inv-1", "name": "probe", "input": "ship it"},
     )
     assert result["commandResult"] == "done"
     assert seen == [" ship it"]
+
+
+@pytest.mark.asyncio
+async def test_commands_invoke_runs_base_goal_command(ctx: Any) -> None:
+    controllers = RemoteControllers(ctx)
+    result = await controllers.call(
+        "commands/invoke",
+        {"sessionId": "goal-1", "name": "goal", "input": "ship it"},
+    )
+    assert "Created goal" in result["commandResult"]
+    assert "Objective: ship it" in result["commandResult"]
+
+
+def test_goal_command_requires_live_agent(ctx: Any) -> None:
+    command = ctx.commands._definitions["goal"]
+    result = command.handler(SimpleNamespace(agent=None, raw_input="ship it"))
+    assert result.kind == "error"
+    assert "requires a live agent" in result.text
 
 
 class _FakeSessions:
@@ -165,6 +184,41 @@ async def test_annotate_session_reference_by_id_and_title(tmp_path: Path) -> Non
     by_title = await _annotate(tmp_path, "continue @web-session please")
     assert len(by_title) == 1
     assert by_title[0]["content"][0]["text"].count("<session-reference") == 1
+
+
+@pytest.mark.asyncio
+async def test_annotate_session_title_after_first_hundred(tmp_path: Path) -> None:
+    class _ManySessions:
+        def read(self, session_id: str) -> Any:
+            title = "last-session" if session_id == "s101" else None
+            return SimpleNamespace(header={"title": title})
+
+        def list_sessions(self) -> list[str]:
+            return [f"s{i}" for i in range(1, 102)]
+
+    fs_ctx = _ctx(tmp_path)
+    real_fs = fs_ctx.get("fs")
+
+    class _Ctx:
+        def get(self, name: str, default: Any = None, strict: bool = True) -> Any:
+            if name == "fs":
+                return real_fs
+            if name == "sessions":
+                return _ManySessions()
+            return default
+
+    injected: list[dict[str, Any]] = []
+    controllers = RemoteControllers(_Ctx())
+    await controllers._annotate_ref_tags(
+        SimpleNamespace(inject=injected.append),
+        [{"type": "text", "text": "continue @last-session"}],
+        "s1",
+    )
+    assert len(injected) == 1
+    assert (
+        '<session-reference id="s101" title="last-session"/>'
+        in injected[0]["content"][0]["text"]
+    )
 
 
 @pytest.mark.asyncio

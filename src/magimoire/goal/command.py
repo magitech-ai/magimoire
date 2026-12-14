@@ -13,6 +13,12 @@ from typing import Any
 
 from animas import Context
 
+from magimoire.commands.service import BUILTINS
+from magimoire.commands.types import (
+    CommandDefinition,
+    CommandInputDescriptor,
+    CommandResult,
+)
 from magimoire.goal.service import GoalService
 from magimoire.goal.types import GoalError, GoalRef, GoalView
 
@@ -132,8 +138,41 @@ def run_goal_command(ctx: Context, session: Any, raw_input: str) -> str:
         return f"/goal: {error.message}"
 
 
+def apply(ctx: Context, config: dict[str, Any] | None = None) -> Any:
+    """Register the host-owned ``/goal`` command for prompt and RPC dispatch."""
+    del config
+    commands = ctx.get("commands", None, strict=False)
+    if commands is None:
+        return lambda: None
+
+    def handler(invocation: Any) -> CommandResult:
+        session = getattr(getattr(invocation, "agent", None), "session", None)
+        if session is None:
+            return CommandResult.error(f"/goal requires a live agent. {USAGE}")
+        return CommandResult.success(
+            run_goal_command(ctx, session, invocation.raw_input.strip())
+        )
+
+    return commands.register(
+        CommandDefinition(
+            name="goal",
+            description="Show or manage the session goal",
+            handler=handler,
+            definition_id=BUILTINS["goal"],
+            input=CommandInputDescriptor(
+                hint="<objective|clear|edit <objective>|pause|resume>"
+            ),
+            presentation="interactive",
+        )
+    )
+
+
+apply.inject = ["commands"]  # type: ignore[attr-defined]
+
+
 __all__ = [
     "USAGE",
+    "apply",
     "parse_goal_command",
     "render_goal",
     "run_goal_command",

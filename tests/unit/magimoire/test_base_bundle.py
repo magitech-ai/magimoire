@@ -495,6 +495,11 @@ EXPECTED_ROWS = [
         "config": {"defaultMaxGoalRounds": 256},
     },
     {
+        "id": "goal-command",
+        "name": "magimoire.goal.command:apply",
+        "config": {},
+    },
+    {
         "id": "goal-round-driver",
         "name": "magimoire.goal.round_driver:GoalRoundDriver",
         "config": {},
