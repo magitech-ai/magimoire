@@ -210,31 +210,33 @@ class HttpFetchProvider:
             while True:
                 if signal is not None:
                     signal.throw_if_aborted()
-                response = await client.get(current)
-                if response.status_code in REDIRECT_STATUSES:
-                    if redirected >= self.limits.max_redirects:
-                        raise WebError(
-                            f"exceeded the maximum of {self.limits.max_redirects} redirects",
-                            "WEB_REDIRECT_BLOCKED",
-                        )
-                    location = response.headers.get("location")
-                    if not location:
-                        raise WebError(
-                            f"redirect response (HTTP {response.status_code}) without a Location header",
-                            "WEB_PROVIDER_ERROR",
-                        )
-                    target = validate_fetch_url(urljoin(current, location))
-                    if not is_same_origin(target, current):
-                        raise WebError(
-                            f"cross-origin redirect to {urlparse(target).netloc} is not followed automatically",
-                            "WEB_REDIRECT_BLOCKED",
-                        )
-                    current = target
-                    redirected += 1
-                    continue
-                return self._read_body(response, current)
+                async with client.stream("GET", current) as response:
+                    if response.status_code not in REDIRECT_STATUSES:
+                        return await self._read_body(response, current)
+                    redirect = (response.status_code, response.headers.get("location"))
+                status_code, location = redirect
+                if redirected >= self.limits.max_redirects:
+                    raise WebError(
+                        f"exceeded the maximum of {self.limits.max_redirects} redirects",
+                        "WEB_REDIRECT_BLOCKED",
+                    )
+                if not location:
+                    raise WebError(
+                        f"redirect response (HTTP {status_code}) without a Location header",
+                        "WEB_PROVIDER_ERROR",
+                    )
+                target = validate_fetch_url(urljoin(current, location))
+                if not is_same_origin(target, current):
+                    raise WebError(
+                        f"cross-origin redirect to {urlparse(target).netloc} is not followed automatically",
+                        "WEB_REDIRECT_BLOCKED",
+                    )
+                current = target
+                redirected += 1
 
-    def _read_body(self, response: httpx.Response, final_url: str) -> dict[str, Any]:
+    async def _read_body(
+        self, response: httpx.Response, final_url: str
+    ) -> dict[str, Any]:
         content_type = response.headers.get("content-type")
         kind = classify_content_type(content_type)
         if kind is None:
@@ -243,8 +245,22 @@ class HttpFetchProvider:
                 "WEB_UNSUPPORTED_CONTENT_TYPE",
             )
         decoder = _decoder_for(parse_charset(content_type))
-        raw = response.content[: self.limits.max_response_bytes]
-        truncated = len(response.content) > self.limits.max_response_bytes
+        # Stream up to the byte cap instead of buffering the whole body
+        # first. One extra byte is enough to report truncation, and
+        # leaving the stream context closes the connection.
+        cap = self.limits.max_response_bytes
+        chunks: list[bytes] = []
+        total = 0
+        truncated = False
+        async for chunk in response.aiter_bytes(chunk_size=65_536):
+            room = cap - total
+            if len(chunk) > room:
+                chunks.append(chunk[:room])
+                truncated = True
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        raw = b"".join(chunks)
         text = decoder.decode(raw, final=True)
         if len(text) > self.limits.max_body_chars:
             text = text[: self.limits.max_body_chars]

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -115,12 +117,26 @@ def _response(
     headers = {"content-type": content_type} if content_type is not None else {}
     if location is not None:
         headers["location"] = location
-    return SimpleNamespace(status_code=status, headers=headers, content=body)
+
+    async def aiter_bytes(chunk_size: int = 65_536) -> AsyncIterator[bytes]:
+        del chunk_size
+        yield body
+
+    return SimpleNamespace(
+        status_code=status, headers=headers, content=body, aiter_bytes=aiter_bytes
+    )
 
 
 def _client(responses: list[SimpleNamespace]) -> AsyncMock:
     client = AsyncMock()
-    client.get.side_effect = responses
+    remaining = iter(responses)
+
+    @asynccontextmanager
+    async def stream(method: str, url: str) -> AsyncIterator[SimpleNamespace]:
+        del method, url
+        yield next(remaining)
+
+    client.stream = stream
     client.__aenter__ = AsyncMock(return_value=client)
     client.__aexit__ = AsyncMock(return_value=None)
     return client
@@ -200,6 +216,33 @@ async def test_http_fetch_byte_and_char_caps() -> None:
 
 
 @pytest.mark.asyncio
+async def test_http_fetch_stops_streaming_past_byte_cap() -> None:
+    provider = HttpFetchProvider(HttpFetchLimits(max_response_bytes=4))
+    consumed = 0
+
+    async def aiter_bytes(chunk_size: int = 65_536) -> AsyncIterator[bytes]:
+        nonlocal consumed
+        del chunk_size
+        for chunk in (b"0123", b"4567", b"89ab", b"cdef"):
+            consumed += 1
+            yield chunk
+
+    response = SimpleNamespace(
+        status_code=200,
+        headers={"content-type": "text/plain"},
+        aiter_bytes=aiter_bytes,
+    )
+    client = _client([response])
+    with patch("magimoire.web.service.httpx.AsyncClient", return_value=client):
+        result = await provider.fetch({"url": "https://example.com"})
+    assert result["body"]["content"] == "0123"
+    assert result["truncated"] is True
+    # The chunk that crosses the cap proves truncation. Nothing after
+    # it is read, so a huge body is never fully buffered.
+    assert consumed == 2
+
+
+@pytest.mark.asyncio
 async def test_http_fetch_unsupported_content_type() -> None:
     provider = HttpFetchProvider()
     client = _client([_response(200, None, b"binary")])
@@ -270,11 +313,17 @@ async def test_http_fetch_abort_during_redirect() -> None:
     signal = AbortSignal()
     client = _client([_response(302, None, b"", "/next")])
 
-    async def abort_then_respond(_url: str) -> SimpleNamespace:
-        signal.abort()
-        return _response(302, None, b"", "/next")
+    inner_stream = client.stream
 
-    client.get.side_effect = abort_then_respond
+    @asynccontextmanager
+    async def abort_then_respond(
+        method: str, url: str
+    ) -> AsyncIterator[SimpleNamespace]:
+        signal.abort()
+        async with inner_stream(method, url) as response:
+            yield response
+
+    client.stream = abort_then_respond
     with (
         patch("magimoire.web.service.httpx.AsyncClient", return_value=client),
         pytest.raises(AbortError),
