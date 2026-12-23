@@ -349,6 +349,22 @@ async def test_apply_default_streams(
         for fd in (in_r, in_w, out_r, out_w):
             os.close(fd)
 
+    ctx_err, err_server, _ = await _server(tmp_path / "close-err")
+    stdio_closed: list[bool] = []
+
+    async def _close_stdio() -> None:
+        stdio_closed.append(True)
+
+    async def _broken_transport_close() -> None:
+        raise RuntimeError("transport close failed")
+
+    err_server._stdio_close = _close_stdio
+    err_server.transport.close = _broken_transport_close  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError, match="transport close failed"):
+        await err_server.close()
+    assert stdio_closed == [True]
+    await ctx_err.fiber.dispose()
+
 
 @pytest.mark.asyncio
 async def test_acp_profile_template(

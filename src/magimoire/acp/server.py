@@ -142,10 +142,12 @@ class AcpServer:
         if self._approval_stop is not None:
             self._approval_stop()
             self._approval_stop = None
-        await self.transport.close()
-        if self._stdio_close is not None:
-            stdio_close, self._stdio_close = self._stdio_close, None
-            await stdio_close()
+        try:
+            await self.transport.close()
+        finally:
+            if self._stdio_close is not None:
+                stdio_close, self._stdio_close = self._stdio_close, None
+                await stdio_close()
 
     async def dispatch(self, method: str, params: dict[str, Any]) -> Any:
         handlers = {

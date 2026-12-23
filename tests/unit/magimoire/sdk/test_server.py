@@ -1464,3 +1464,73 @@ async def test_resume_setup_and_subagent_origin_fence(
             "session/resume", {"sessionId": "foreign-child", "permissionMode": "preset"}
         )
     await server.close()
+
+
+@pytest.mark.asyncio
+async def test_close_preserves_inflight_shutdown_response(tmp_path: Path) -> None:
+    """Host-side close() racing an in-flight shutdown request still flushes the reply."""
+    from typing import cast
+
+    from magimoire.sdk.protocol import JsonRpcLineTransport
+
+    class _WireWriter:
+        def __init__(self) -> None:
+            self.chunks: list[bytes] = []
+            self.flushed: list[bytes] = []
+
+        def write(self, data: bytes) -> None:
+            self.chunks.append(data)
+
+        async def drain(self) -> None:
+            self.flushed = list(self.chunks)
+
+        def frames(self) -> list[dict[str, Any]]:
+            raw = b"".join(self.flushed).decode("utf-8")
+            return [json.loads(line) for line in raw.splitlines() if line.strip()]
+
+    # Direction 1: client sends shutdown, read loop enters _handle_shutdown, host closes.
+    ctx1 = await _ctx(tmp_path / "race-client-first")
+    reader1 = asyncio.StreamReader()
+    writer1 = _WireWriter()
+    transport1 = JsonRpcLineTransport(reader1, cast(asyncio.StreamWriter, writer1))
+    server1 = SdkJsonRpcServer(ctx1, transport1)
+    transport1.start()
+    reader1.feed_data(b'{"jsonrpc":"2.0","id":1,"method":"shutdown","params":{}}\n')
+    await asyncio.sleep(0)
+    await server1.close()
+    assert {"jsonrpc": "2.0", "id": 1, "result": {}} in writer1.frames()
+
+    # Direction 2: host begins close() while teardown is paused, client sends shutdown.
+    ctx2 = await _ctx(tmp_path / "race-host-first")
+    reader2 = asyncio.StreamReader()
+    writer2 = _WireWriter()
+    transport2 = JsonRpcLineTransport(reader2, cast(asyncio.StreamWriter, writer2))
+    server2 = SdkJsonRpcServer(ctx2, transport2)
+    release = asyncio.Event()
+    entered = asyncio.Event()
+
+    async def _slow_disposer() -> None:
+        entered.set()
+        await release.wait()
+
+    server2._disposers.append(_slow_disposer)
+    transport2.start()
+    close_task = asyncio.create_task(server2.close())
+    await entered.wait()
+    reader2.feed_data(b'{"jsonrpc":"2.0","id":2,"method":"shutdown","params":{}}\n')
+    await asyncio.sleep(0)
+    release.set()
+    await close_task
+    assert {"jsonrpc": "2.0", "id": 2, "result": {}} in writer2.frames()
+
+    # Direction 3: shutdown bytes buffered and server.close() invoked on the same turn.
+    ctx3 = await _ctx(tmp_path / "race-same-turn")
+    reader3 = asyncio.StreamReader()
+    writer3 = _WireWriter()
+    transport3 = JsonRpcLineTransport(reader3, cast(asyncio.StreamWriter, writer3))
+    server3 = SdkJsonRpcServer(ctx3, transport3)
+    transport3.start()
+    await asyncio.sleep(0)
+    reader3.feed_data(b'{"jsonrpc":"2.0","id":3,"method":"shutdown","params":{}}\n')
+    await server3.close()
+    assert {"jsonrpc": "2.0", "id": 3, "result": {}} in writer3.frames()

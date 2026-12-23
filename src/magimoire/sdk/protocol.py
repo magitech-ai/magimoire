@@ -300,12 +300,13 @@ async def open_stdio_streams() -> tuple[
     in_fd = sys.stdin.buffer.fileno()
     out_fd = sys.stdout.buffer.fileno()
     loop = asyncio.get_running_loop()
-    stdin_pipe = os.fdopen(os.dup(in_fd), "rb", buffering=0)
-    stdout_pipe = os.fdopen(os.dup(out_fd), "wb", buffering=0)
     reader = asyncio.StreamReader()
     protocol = asyncio.StreamReaderProtocol(reader)
+    stdin_pipe = os.fdopen(os.dup(in_fd), "rb", buffering=0)
+    stdout_pipe: Any = None
     read_transport: asyncio.BaseTransport | None = None
     try:
+        stdout_pipe = os.fdopen(os.dup(out_fd), "wb", buffering=0)
         read_transport, _ = await loop.connect_read_pipe(lambda: protocol, stdin_pipe)
         write_transport, write_protocol = await loop.connect_write_pipe(
             asyncio.streams.FlowControlMixin, stdout_pipe
@@ -316,7 +317,8 @@ async def open_stdio_streams() -> tuple[
             await asyncio.sleep(0)
         else:
             stdin_pipe.close()
-        stdout_pipe.close()
+        if stdout_pipe is not None:
+            stdout_pipe.close()
         raise
     writer = asyncio.StreamWriter(write_transport, write_protocol, reader, loop)
 
@@ -341,6 +343,7 @@ class JsonRpcLineTransport:
         self._pending: dict[JsonRpcId, asyncio.Future[Any]] = {}
         self._failure: Exception | None = None
         self._task: asyncio.Task[None] | None = None
+        self._handling: asyncio.Future[None] | None = None
         self._started = False
         self._input_end: Callable[[], None] | None = None
 
@@ -377,6 +380,12 @@ class JsonRpcLineTransport:
         if self._task is not None:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._task
+
+    async def settle_current_frame(self) -> None:
+        """Wait for any already-dispatched incoming frame to finish writing its reply."""
+        await asyncio.sleep(0)
+        if self._handling is not None:
+            await asyncio.shield(self._handling)
 
     async def flush(self) -> None:
         """Order prior frames behind an empty barrier and surface write failures."""
@@ -432,6 +441,7 @@ class JsonRpcLineTransport:
         self._writer.write((line + "\n").encode("utf-8"))
 
     async def _read_loop(self) -> None:
+        loop = asyncio.get_running_loop()
         try:
             while True:
                 raw = await self._reader.readline()
@@ -440,7 +450,15 @@ class JsonRpcLineTransport:
                         self._input_end()
                     self._fail_pending(RuntimeError("JSON-RPC input closed"))
                     return
-                await self._handle_line(raw.decode("utf-8", errors="replace").strip())
+                handling = loop.create_future()
+                self._handling = handling
+                try:
+                    await self._handle_line(
+                        raw.decode("utf-8", errors="replace").strip()
+                    )
+                finally:
+                    self._handling = None
+                    handling.set_result(None)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - transport boundary
