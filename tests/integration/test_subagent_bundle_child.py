@@ -111,3 +111,63 @@ async def test_subagent_turn_on_bundle_child_persists(tmp_path: Path) -> None:
     await child_ctx.sessions.flush()
     assert rec.session_path.exists()
     assert tmp_path / "subsessions" in rec.session_path.parents
+
+
+@pytest.mark.parametrize("wait", [True, False])
+async def test_fork_runs_the_reported_session_with_only_completed_history(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    wait: bool,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from magimoire.session.messages import create_user_message
+    from magimoire.session.store import Session
+
+    monkeypatch.setenv("MAGITECH_SESSIONS_DIR", str(tmp_path))
+    monkeypatch.setenv("MAGITECH_MOCK", "1")
+    ctx = create_harness(tmp_path / "parent")
+    await ctx.flush()
+    parent = ctx.sessions.create("parent")
+    parent.append("turn/start", {"turn": 1})
+    parent.append(
+        "user/message",
+        create_user_message(
+            content=[{"type": "text", "text": "parent marker"}], source={"kind": "user"}
+        ),
+        surface_op="append",
+    )
+    parent.append("turn/end", {"turn": 1, "reason": {"kind": "completed"}})
+    parent.append("turn/start", {"turn": 2})
+    parent.append("tool/call", {"callId": "pending", "name": "subagent_fork"})
+    result = await ctx.subagents.start_activation(
+        SubagentSpec(role="worker", prompt="child prompt", wait=wait),
+        provider="fork",
+        parent_id=parent.id,
+        session=parent,
+    )
+    manager = ctx.subagents._manager_for(ctx)
+    try:
+        await ctx.subagents.wait_for_tree_work(parent)
+        (record,) = manager.list_records()
+        assert record.state == SubagentState.COMPLETED
+        descriptor = next(e for e in parent.events if e.type == "subagent/descriptor")
+        assert (
+            result["sessionId"] == record.session_id == descriptor.payload["sessionId"]
+        )
+        child = Session.load(record.session_path)
+        assert child.id == result["sessionId"]
+        assert child.inherited_event_count == 3
+        assert not any(e.type == "tool/call" for e in child.events)
+        texts = [
+            b["text"]
+            for m in child.derive_messages()
+            for b in m["content"]
+            if b["type"] == "text"
+        ]
+        assert "parent marker" in texts
+        assert "child prompt" in texts
+        assert "Default mock response" in texts
+    finally:
+        await ctx.fiber.dispose()
+    assert record.state == SubagentState.TERMINATED
+    assert not [r for r in caplog.records if "effect unload" in r.getMessage()]

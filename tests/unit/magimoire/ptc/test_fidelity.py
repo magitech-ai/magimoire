@@ -150,6 +150,9 @@ async def test_confined_spawn_and_facts() -> None:
     bare = type("Bare", (), {"get": lambda self, *_a, **_k: None})()
     direct = await PtcRuntime(ctx=bare, worker=WORKER)._spawn(WORKER, None)
     assert direct.confinement["enforcement"] == "none"
+    direct.close()
+    direct.terminate()
+    await direct.wait()
 
 
 @pytest.mark.asyncio

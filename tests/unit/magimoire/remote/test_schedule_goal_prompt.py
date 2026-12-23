@@ -193,6 +193,8 @@ async def test_schedule_validation(ctx: Any) -> None:
 @pytest.mark.asyncio
 async def test_schedule_run_delivers_the_prompt(ctx: Any) -> None:
     """Run-now creates a fresh session for new_once targets and delivers."""
+    ctx.llm.register_adapter(["mock"], MockLlmAdapter())
+    ctx.agentDefaultModel.set("mock", "mock")
     _schedule_ctx(ctx)
     controllers = await _controllers(ctx)
     await controllers.call(
@@ -209,7 +211,7 @@ async def test_schedule_run_delivers_the_prompt(ctx: Any) -> None:
     assert ran["messageId"]
     session = ctx.sessions.read(session_id)
 
-    async def _has_user_message() -> Any:
+    def _has_user_message() -> Any:
         events = (
             [e for e in session.events if e.type == EventType.USER_MESSAGE]
             if session is not None
@@ -217,7 +219,8 @@ async def test_schedule_run_delivers_the_prompt(ctx: Any) -> None:
         )
         return events or None
 
-    await _wait_for(_has_user_message)
+    messages = await _wait_for(_has_user_message)
+    assert any(event.payload["id"] == ran["messageId"] for event in messages)
     assert session is not None
     assert controllers._state.agents[session_id]["agent"] is not None
 

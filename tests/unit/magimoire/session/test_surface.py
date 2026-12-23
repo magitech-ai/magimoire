@@ -234,28 +234,44 @@ def test_fold_tool_result_replace_may_change_only_content() -> None:
     events = [_system(0), _user(1), _tool_result(2, text="3")]
     replacement = _tool_result(3, text="4")
     replacement.payload["message"]["id"] = "t2"
-    replacement.surface_op = {"op": "replace", "startSeq": 2, "endSeq": 2}
-    replacement.source_event_seqs = [2]
+    replacement = replacement.model_copy(
+        update={
+            "surface_op": {"op": "replace", "startSeq": 2, "endSeq": 2},
+            "source_event_seqs": [2],
+        }
+    )
     result = fold_surface([*events, replacement])
     assert result.nodes == [0, 1, 3]
 
     wrong_turn = _tool_result(3, text="4")
     wrong_turn.payload["message"]["id"] = "t2"
-    wrong_turn.payload = {**wrong_turn.payload, "turn": 2}
-    wrong_turn.surface_op = {"op": "replace", "startSeq": 2, "endSeq": 2}
-    wrong_turn.source_event_seqs = [2]
+    wrong_turn.payload["turn"] = 2
+    wrong_turn = wrong_turn.model_copy(
+        update={
+            "surface_op": {"op": "replace", "startSeq": 2, "endSeq": 2},
+            "source_event_seqs": [2],
+        }
+    )
     with pytest.raises(SurfaceError, match="may change only content"):
         fold_surface([*events, wrong_turn])
 
     two_nodes = _tool_result(3, text="4")
-    two_nodes.surface_op = {"op": "replace", "startSeq": 1, "endSeq": 2}
-    two_nodes.source_event_seqs = [1, 2]
+    two_nodes = two_nodes.model_copy(
+        update={
+            "surface_op": {"op": "replace", "startSeq": 1, "endSeq": 2},
+            "source_event_seqs": [1, 2],
+        }
+    )
     with pytest.raises(SurfaceError, match="exactly one current node"):
         fold_surface([*events, two_nodes])
 
     wrong_target = _tool_result(3, text="4")
-    wrong_target.surface_op = {"op": "replace", "startSeq": 1, "endSeq": 1}
-    wrong_target.source_event_seqs = [1]
+    wrong_target = wrong_target.model_copy(
+        update={
+            "surface_op": {"op": "replace", "startSeq": 1, "endSeq": 1},
+            "source_event_seqs": [1],
+        }
+    )
     with pytest.raises(SurfaceError, match="must target a current tool/result"):
         fold_surface([*events, wrong_target])
 
@@ -271,13 +287,21 @@ def test_fold_system_head_protection() -> None:
     with pytest.raises(SurfaceError, match="node 0 holds the system prompt"):
         fold_surface([*events, by_user])
     by_system_two = _system(2)
-    by_system_two.surface_op = {"op": "replace", "startSeq": 0, "endSeq": 1}
-    by_system_two.source_event_seqs = [0, 1]
+    by_system_two = by_system_two.model_copy(
+        update={
+            "surface_op": {"op": "replace", "startSeq": 0, "endSeq": 1},
+            "source_event_seqs": [0, 1],
+        }
+    )
     with pytest.raises(SurfaceError, match="node 0 holds the system prompt"):
         fold_surface([*events, by_system_two])
     by_system = _system(2, "Updated.")
-    by_system.surface_op = {"op": "replace", "startSeq": 0, "endSeq": 0}
-    by_system.source_event_seqs = [0]
+    by_system = by_system.model_copy(
+        update={
+            "surface_op": {"op": "replace", "startSeq": 0, "endSeq": 0},
+            "source_event_seqs": [0],
+        }
+    )
     result = fold_surface([*events, by_system])
     assert result.nodes == [2, 1]
 
@@ -746,8 +770,12 @@ def test_fold_tool_result_rewrite_list_vs_scalar() -> None:
     replacement = _tool_result(3, text="4")
     replacement.payload["message"]["id"] = "t2"
     replacement.payload["message"]["stream"] = []
-    replacement.surface_op = {"op": "replace", "startSeq": 2, "endSeq": 2}
-    replacement.source_event_seqs = [2]
+    replacement = replacement.model_copy(
+        update={
+            "surface_op": {"op": "replace", "startSeq": 2, "endSeq": 2},
+            "source_event_seqs": [2],
+        }
+    )
     with pytest.raises(SurfaceError, match="may change only content"):
         fold_surface([*events, replacement])
 

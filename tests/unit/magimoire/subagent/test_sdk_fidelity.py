@@ -124,7 +124,8 @@ def test_subagent_end_event_on_terminal_transition(tmp_path: Any) -> None:
     assert len(end) == 1
     assert end[0].payload["provider"] == "spawn"
     assert end[0].payload["parentSessionId"] == "sdk-events"
-    assert end[0].payload["childSessionId"] == "sub-1"
+    assert end[0].payload["agentId"] == "sub-1"
+    assert end[0].payload["childSessionId"] == "child-session"
     assert end[0].payload["status"] == "completed"
     service._sync_states()
     assert len([event for event in session.events if event.type == "subagent/end"]) == 1

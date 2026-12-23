@@ -192,8 +192,12 @@ class Session:
         inherited_event_count: int | None = None,
         event_state: str = "snapshot",
     ) -> None:
+        # Import after the session module loads. The LLM package registers
+        # retry projections that import Session.
+        from magimoire.llm.values import FrozenList
+
         self.session_id = session_id
-        self.events: list[SessionEvent] = []
+        self._events: list[SessionEvent] = FrozenList()
         self._surface_manager = SurfaceManager(self.events)
         # Incremental request-fold watermarks: each fold consumes only
         # events appended since its last read, starting from 0 so a
@@ -286,7 +290,7 @@ class Session:
                     raise ValueError(
                         f"invalid seed event at index {index}: {error}"
                     ) from error
-                self.events.append(candidate)
+                self._store_event(candidate)
         self.first_live_seq = len(self.events)
         if inherited > len(self.events):
             raise ValueError("session inherited event count exceeds its event log")
@@ -335,6 +339,20 @@ class Session:
                 not self.events or self.events[-1].type != "session/end-seed"
             ):
                 self._commit_marker({})
+
+    @property
+    def events(self) -> list[SessionEvent]:
+        """Live read-only log. Only the session can extend its validated prefix."""
+        return self._events
+
+    def _store_event(self, event: SessionEvent) -> None:
+        from magimoire.llm.values import deep_freeze
+
+        # Pydantic freezes field assignment, but its JSON containers remain
+        # mutable. Seal them at ownership transfer, including restored events.
+        for field in ("payload", "surface_op", "source_event_seqs"):
+            object.__setattr__(event, field, deep_freeze(getattr(event, field)))
+        list.append(self._events, event)
 
     @property
     def header(self) -> dict[str, Any]:
@@ -414,7 +432,7 @@ class Session:
             seq=len(self.events),
         )
         self._surface_manager.validate_next(candidate)
-        self.events.append(candidate)
+        self._store_event(candidate)
 
     def _publication_entry(self) -> _StoreAttachment | None:
         """Require announced membership for store-owned sessions."""
@@ -589,7 +607,7 @@ class Session:
             entry.appending = True
         self._appending = True
         try:
-            self.events.append(candidate)
+            self._store_event(candidate)
             if self._publish_hook is not None:
                 self._publish_hook(candidate)
         finally:

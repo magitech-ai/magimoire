@@ -180,7 +180,8 @@ def test_sandbox_service() -> None:
     ):
         with pytest.raises(SandboxError):
             SandboxService(ctx, config)
-    service = apply(ctx)
+    apply(ctx)
+    service = ctx.sandbox
     assert isinstance(service, SandboxService)
     assert service.bwrap_path is not None
 

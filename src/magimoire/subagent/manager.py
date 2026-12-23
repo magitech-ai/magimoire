@@ -11,7 +11,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from animas import Context, Service
+from animas import Context
 
 from magimoire import check_bundle_entries, create_harness
 from magimoire.agent.cancellation import AbortSignal
@@ -20,6 +20,9 @@ from magimoire.llm.message import create_user_message
 from magimoire.llm.slug import resolve_route_async
 from magimoire.profiles.launcher import default_sessions_dir
 from magimoire.scope import create_scope
+from magimoire.session.events import SessionEvent
+from magimoire.session.format import CURRENT_FORMAT_VERSION
+from magimoire.session.persistence_jsonl import generation_filename, session_dir
 from magimoire.subagent.types import (
     RESEARCH_PRESET_TOOLS,
     SubagentRecord,
@@ -56,11 +59,11 @@ def _make_abort_forwarder(
     return _forward
 
 
-class SubagentManager(Service):
+class SubagentManager:
     """Manages conversational subagent lifecycles and workspace isolation."""
 
     def __init__(self, ctx: Context, config: dict[str, Any] | None = None) -> None:
-        super().__init__(ctx, "_subagentWorker")
+        self.ctx = ctx
         cfg = config or {}
         self.subsessions_dir = cfg.get("subsessions_dir") or (
             default_sessions_dir() / "subsessions"
@@ -90,6 +93,7 @@ class SubagentManager(Service):
         specs: Sequence[SubagentSpec],
         *,
         parent_signal: AbortSignal | None = None,
+        seed: list[SessionEvent] | None = None,
     ) -> list[SubagentRecord]:
         """Spawns and executes subagents according to given specifications."""
         records: list[SubagentRecord] = []
@@ -117,10 +121,12 @@ class SubagentManager(Service):
             await child_ctx.flush()
             check_bundle_entries(child_ctx)
 
-            child_sessions = child_ctx.sessions
             session_id = f"session-{subagent_id}"
-            child_sessions.create(session_id)
-            session_path = child_sessions.session_path(session_id)
+            # Reserve the identity before background dispatch. AgentLoop owns
+            # the only session and write handle, including the fork prefix.
+            session_path = session_dir(
+                self.subsessions_dir, None, session_id
+            ) / generation_filename(CURRENT_FORMAT_VERSION)
 
             # Copy the parent's providers through the public seams.
             self._copy_providers(child_ctx)
@@ -162,12 +168,15 @@ class SubagentManager(Service):
             if spec.wait:
                 waiting_coroutines.append((subagent_id, prompt))
             else:
-                task = asyncio.create_task(self._run_child(subagent_id, prompt))
+                task = asyncio.create_task(self._run_child(subagent_id, prompt, seed))
                 self._tasks[subagent_id] = task
 
         if waiting_coroutines:
             await asyncio.gather(
-                *[self._run_child(sid, prompt) for sid, prompt in waiting_coroutines]
+                *[
+                    self._run_child(sid, prompt, seed)
+                    for sid, prompt in waiting_coroutines
+                ]
             )
 
         return records
@@ -309,7 +318,9 @@ class SubagentManager(Service):
 
         return parent_ws
 
-    async def _run_child(self, subagent_id: str, prompt: str) -> None:
+    async def _run_child(
+        self, subagent_id: str, prompt: str, seed: list[SessionEvent] | None = None
+    ) -> None:
         """Executes a single conversational turn in the child subagent loop."""
         record = self._records[subagent_id]
         child_ctx = self._child_contexts[subagent_id]
@@ -329,8 +340,14 @@ class SubagentManager(Service):
                     child_ctx, record.model_id
                 )
                 options: dict[str, Any] = {
+                    "sessionId": record.session_id,
                     "agentOptions": {"provider": provider, "model": model_name},
+                    "meta": {"origin": "subagent"},
                 }
+                if seed is not None:
+                    options["seed"] = seed
+                    options["inheritedEventCount"] = len(seed)
+                    options["meta"]["isSeeded"] = True
                 if signal is not None:  # pragma: no branch - optional parent signal
                     options["signal"] = signal
                 handle = await child_ctx.agents.create(options)
@@ -339,7 +356,6 @@ class SubagentManager(Service):
                 self._restrict_child_tools(child_ctx, agent, subagent_id)
                 self._child_agents[subagent_id] = agent
                 session = agent.session
-                record.session_id = session.id
             else:
                 session = agent.session
 
@@ -351,6 +367,7 @@ class SubagentManager(Service):
                 )
             )
             await agent.when_idle()
+            await child_ctx.sessions.flush()
             outcome = summarize_headless_outcome(session, first_seq)
             res = outcome.text
             record.state = SubagentState.COMPLETED
@@ -434,9 +451,9 @@ class SubagentManager(Service):
         if record is not None:
             record.state = SubagentState.TERMINATED
             record.state_detail = "Terminated"
-            # A terminated subagent never runs again: close its session
-            # first so the write handle is released and flushed.
-            self._child_contexts[subagent_id].sessions.close(record.session_id)
+            # Disposing the owning fiber tears down the agent and its writer.
+            child_ctx = self._child_contexts[subagent_id]
+            await child_ctx.fiber.dispose()
 
     async def shutdown(self) -> None:
         """Terminates all active subagents and releases allocated resources."""

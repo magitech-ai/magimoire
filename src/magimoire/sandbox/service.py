@@ -167,9 +167,9 @@ class SandboxService(Service):
         )
 
 
-def apply(ctx: Context, config: Mapping[str, Any] | None = None) -> SandboxService:
+def apply(ctx: Context, config: Mapping[str, Any] | None = None) -> None:
     """Mount ``ctx.sandbox``."""
-    return SandboxService(ctx, config)
+    SandboxService(ctx, config)
 
 
 apply.inject = []  # type: ignore[attr-defined]

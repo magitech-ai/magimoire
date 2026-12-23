@@ -3024,3 +3024,40 @@ def test_tracker_disposer_works_without_unregister_api(tmp_path: Path) -> None:
     finally:
         # Already disposed; the second call proves idempotency here too.
         dispose()
+
+
+@pytest.mark.parametrize("target", ["s-1", None])
+def test_flush_waits_for_inflight_timer_batch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str | None
+) -> None:
+    """Both a single-session and a workspace drain include outstanding timer writes."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    persistence, handle, tracker, path = _tracker_setup(tmp_path)
+    entered, release, draining = threading.Event(), threading.Event(), threading.Event()
+    append = handle.append
+
+    def held_append(batch: list[SessionEvent]) -> None:
+        entered.set()
+        assert release.wait(5)
+        append(batch)
+
+    def flush() -> list[int]:
+        draining.set()
+        tracker.drain_live(target)
+        persistence.flush()
+        return _stored_seqs(path)
+
+    monkeypatch.setattr(handle, "append", held_append)
+    tracker.enqueue_live(_fake_session("s-1"), _turn_events()[0])
+    assert entered.wait(5)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(flush)
+        try:
+            assert draining.wait(5)
+            with pytest.raises(TimeoutError):
+                future.result(timeout=0.1)
+        finally:
+            release.set()
+        assert future.result(timeout=5) == [0]
+    handle.close()

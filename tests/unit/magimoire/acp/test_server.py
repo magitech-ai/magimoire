@@ -320,21 +320,34 @@ async def test_acp_defensive_branches(
 async def test_apply_default_streams(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import gc
+    import os
+
     ctx = create_harness(storage_dir=tmp_path)
     await ctx.flush()
 
-    def _open(mode: str) -> Any:
-        return open("/dev/null", mode)
-
-    with _open("rb") as stdin_file, _open("wb") as stdout_file:
-        monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=stdin_file))
-        monkeypatch.setattr(sys, "stdout", SimpleNamespace(buffer=stdout_file))
-        monkeypatch.setattr(sys, "argv", ["magi"])
-        await acp_apply(ctx)
-        server = ctx.get("acpServer", None, strict=False)
-        assert server is not None
-        if server._event_stop is not None:
-            server._event_stop()
+    in_r, in_w = os.pipe()
+    out_r, out_w = os.pipe()
+    try:
+        with (
+            os.fdopen(in_r, "rb", closefd=False) as stdin_file,
+            os.fdopen(out_w, "wb", closefd=False) as stdout_file,
+        ):
+            monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=stdin_file))
+            monkeypatch.setattr(sys, "stdout", SimpleNamespace(buffer=stdout_file))
+            monkeypatch.setattr(sys, "argv", ["magi"])
+            await acp_apply(ctx)
+            server = ctx.get("acpServer", None, strict=False)
+            assert server is not None
+            await server.close()
+            await ctx.fiber.dispose()
+            assert os.fstat(in_r).st_ino > 0
+            assert os.fstat(out_w).st_ino > 0
+            del server, ctx
+        gc.collect()
+    finally:
+        for fd in (in_r, in_w, out_r, out_w):
+            os.close(fd)
 
 
 @pytest.mark.asyncio

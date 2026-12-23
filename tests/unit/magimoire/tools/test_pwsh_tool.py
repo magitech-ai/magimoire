@@ -281,23 +281,29 @@ async def test_pwsh_abort_and_kill_oserror(monkeypatch: Any) -> None:
 
     assert "aborted" in (await run_late()).lower()
 
-    class KillFails:
-        def kill(self) -> None:
-            raise OSError("gone")
-
-        async def wait(self) -> int:
-            return -1
+    import contextlib
+    import gc
 
     real_create = asyncio.create_subprocess_exec
 
     async def fake_create(*args: Any, **kwargs: Any) -> Any:
         process = await real_create(*args, **kwargs)
-        process.kill = KillFails().kill
+        real_kill = process.kill
+
+        def kill_already_gone() -> None:
+            with contextlib.suppress(OSError):
+                real_kill()
+            raise OSError("gone")
+
+        process.kill = kill_already_gone
         return process
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_create)
+    baseline_tasks = set(asyncio.all_tasks())
     out = await handle_pwsh({"command": "Start-Sleep -Seconds 2", "timeoutMs": 30})
     assert "timed out" in out
+    assert set(asyncio.all_tasks()) - baseline_tasks == set()
+    gc.collect()
 
 
 @pytest.mark.asyncio
@@ -349,21 +355,23 @@ async def test_pwsh_bare_ctx_and_quiet_signal() -> None:
 @pytest.mark.asyncio
 async def test_pwsh_abort_kill_oserror_and_denial_marker(monkeypatch: Any) -> None:
     import asyncio
+    import contextlib
+    import gc
 
     from magimoire.tools.pwsh_tool import handle_pwsh
-
-    class FailingKill:
-        def kill(self) -> None:
-            raise OSError("gone")
-
-        async def wait(self) -> int:
-            return -1
 
     real_create = asyncio.create_subprocess_exec
 
     async def fake_create(*args: Any, **kwargs: Any) -> Any:
         process = await real_create(*args, **kwargs)
-        process.kill = FailingKill().kill
+        real_kill = process.kill
+
+        def kill_already_gone() -> None:
+            with contextlib.suppress(OSError):
+                real_kill()
+            raise OSError("gone")
+
+        process.kill = kill_already_gone
         return process
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_create)
@@ -387,7 +395,10 @@ async def test_pwsh_abort_kill_oserror_and_denial_marker(monkeypatch: Any) -> No
             signal.callback()
         return await task
 
+    baseline_tasks = set(asyncio.all_tasks())
     assert "aborted" in (await run()).lower()
+    assert set(asyncio.all_tasks()) - baseline_tasks == set()
+    gc.collect()
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", real_create)
 

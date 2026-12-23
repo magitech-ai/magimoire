@@ -312,9 +312,9 @@ class ActionCardsService(Service):
             self._inflight.pop(key, None)
 
 
-def apply(ctx: Context, config: Mapping[str, Any] | None = None) -> ActionCardsService:
+def apply(ctx: Context, config: Mapping[str, Any] | None = None) -> None:
     """Mount ``ctx.actionCards``."""
-    return ActionCardsService(ctx, config)
+    ActionCardsService(ctx, config)
 
 
 apply.inject = ["sessionProjections", "systemPrompt"]  # type: ignore[attr-defined]

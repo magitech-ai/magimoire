@@ -332,7 +332,7 @@ class ReactLoopAgent:
         """Resolve once any running turn or maintenance work settles."""
         while self._activity_done is not None:
             current = self._activity_done
-            await current
+            await asyncio.shield(current)
             if current is self._activity_done:
                 break
 

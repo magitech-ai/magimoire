@@ -22,6 +22,7 @@ from zoneinfo import ZoneInfo
 
 from animas import Context, Service
 
+from magimoire.cli import summarize_headless_outcome
 from magimoire.llm.message import create_user_message
 
 __all__ = [
@@ -673,13 +674,23 @@ class ScheduleService(Service):
         else:
             handle = await agents.create({"sessionId": session_id})
         try:
-            handle["agent"].followup(
+            agent = handle["agent"]
+            first_seq = agent.session.seq
+            agent.followup(
                 create_user_message(
                     content=[{"type": "text", "text": task["prompt"]}],
                     source={"kind": "schedule", "taskId": task["id"]},
                 )
             )
-            await handle["agent"].when_idle()
+            await agent.when_idle()
+            # Idle includes blocked, cancelled and failed turns. Only count the
+            # outcome of this delivery, excluding earlier work on resume.
+            outcome = summarize_headless_outcome(agent.session, first_seq)
+            reason = outcome.reason or {"kind": "incomplete"}
+            if reason["kind"] != "completed":
+                error = reason.get("error")
+                detail = error.get("message") if isinstance(error, dict) else error
+                raise RuntimeError(f"scheduled turn failed: {detail or reason['kind']}")
         finally:
             dispose = handle["dispose"]
             res = dispose()

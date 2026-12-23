@@ -23,7 +23,7 @@ from typing import Any, Protocol, cast
 from urllib.parse import urljoin, urlparse
 
 import httpx
-from animas import Context, Service
+from animas import Context, Disposer, Service
 
 from magimoire.llm.error import HarnessError
 
@@ -315,7 +315,7 @@ class WebService(Service):
 
         return dispose
 
-    def register_fetch_provider(self, provider: WebFetchProvider) -> Any:
+    def register_fetch_provider(self, provider: WebFetchProvider) -> Disposer:
         """Register a fetch provider; reject duplicate ids."""
         if provider.id in self._fetch_providers:
             raise WebError(
@@ -454,11 +454,10 @@ class WebService(Service):
         return cast(dict[str, Any], await provider.fetch(request, signal))
 
 
-def apply(ctx: Context, config: dict[str, Any] | None = None) -> WebService:
+def apply(ctx: Context, config: dict[str, Any] | None = None) -> Disposer:
     """Mount ``ctx.web`` and register the anonymous HTTP fetch provider."""
     service = WebService(ctx, config)
-    service.register_fetch_provider(HttpFetchProvider())
-    return service
+    return service.register_fetch_provider(HttpFetchProvider())
 
 
 apply.inject = []  # type: ignore[attr-defined]

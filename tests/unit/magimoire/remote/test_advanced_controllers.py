@@ -13,7 +13,6 @@ import pytest
 
 from magimoire import create_harness
 from magimoire.remote.dispatch import RemoteDispatch
-from magimoire.session.events import SessionEvent
 
 FIXTURE = Path(__file__).parents[3] / "fixtures" / "remote" / "advanced.json"
 
@@ -45,15 +44,7 @@ async def test_session_fork_and_history(controllers: RemoteDispatch) -> None:
     session = controllers._ctx.sessions.read("source")
     assert session is not None
     for index in range(3):
-        session.events.append(
-            SessionEvent(
-                id=f"e{index}",
-                session_id="source",
-                type="job/registered",
-                payload={"jobId": f"j{index}", "index": index},
-                seq=index,
-            )
-        )
+        session.append("job/registered", {"jobId": f"j{index}", "index": index})
 
     with pytest.raises(PermissionError, match="owner principal"):
         await controllers.call("session/fork", {"sessionId": "source"})
@@ -352,15 +343,7 @@ async def test_workspace_confinement_and_event_log(tmp_path: Path) -> None:
         )
     session = harness.sessions.read("confined")
     assert session is not None
-    session.events.append(
-        SessionEvent(
-            id="legacy-1",
-            session_id="confined",
-            type="workspace/changes",
-            payload={"path": "a.txt", "kind": "created"},
-            seq=0,
-        )
-    )
+    session.append("workspace/changes", {"path": "a.txt", "kind": "created"})
     legacy = await controllers.call(
         "workspace/changes/events", {**owner, "sessionId": "confined"}
     )

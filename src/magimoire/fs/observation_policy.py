@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
-from functools import partial
 from typing import Any, cast
 from weakref import ReferenceType, ref
 
@@ -103,16 +102,11 @@ class ObservedStateGate:
         if by_target is None:
             by_target = {}
             store = self._observed
-            store[key] = (
-                ref(
-                    owner,
-                    cast(
-                        Callable[[ReferenceType[Any]], Any],
-                        partial(store.pop, key, None),
-                    ),
-                ),
-                by_target,
-            )
+
+            def _evict(_dead: ReferenceType[object]) -> None:
+                store.pop(key, None)
+
+            store[key] = (ref(owner, _evict), by_target)
         by_target[target["targetKey"]] = observation
 
 

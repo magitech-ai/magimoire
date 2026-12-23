@@ -347,6 +347,8 @@ class CommandsService(Service):
             return await output
         cancelled = cancellation_of(signal)
         if cancelled is not None:
+            if inspect.iscoroutine(output):
+                output.close()
             raise cancelled
         loop = asyncio.get_running_loop()
         aborted: asyncio.Future[None] = loop.create_future()
