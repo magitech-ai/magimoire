@@ -964,6 +964,7 @@ class SdkJsonRpcServer:
                 return {}
 
             self._shutdown_task = asyncio.create_task(_shutdown())
+            self._shutdown_task.add_done_callback(lambda task: task.exception())
         return await asyncio.shield(self._shutdown_task)
 
     async def _drain_inflight(self) -> None:
@@ -1047,18 +1048,22 @@ class SdkJsonRpcServer:
         try:
             await self.dispose_and_exit()
         finally:
-            settle = getattr(self.transport, "settle_current_frame", None)
-            if callable(settle):
-                await settle()
-            if self._shutdown_task is not None:
-                with contextlib.suppress(BaseException):
-                    await self.transport.flush()
-            close_transport = getattr(self.transport, "close", None)
-            if callable(close_transport):
-                await close_transport()
-            if self._stdio_close is not None:
-                stdio_close, self._stdio_close = self._stdio_close, None
-                await stdio_close()
+            try:
+                settle = getattr(self.transport, "settle_current_frame", None)
+                if callable(settle):
+                    await settle("shutdown")
+                if self._shutdown_task is not None:
+                    with contextlib.suppress(Exception):
+                        await self.transport.flush()
+            finally:
+                try:
+                    close_transport = getattr(self.transport, "close", None)
+                    if callable(close_transport):
+                        await close_transport()
+                finally:
+                    if self._stdio_close is not None:
+                        stdio_close, self._stdio_close = self._stdio_close, None
+                        await stdio_close()
 
 
 name = "sdk-jsonrpc-server"

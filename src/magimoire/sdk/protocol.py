@@ -344,6 +344,7 @@ class JsonRpcLineTransport:
         self._failure: Exception | None = None
         self._task: asyncio.Task[None] | None = None
         self._handling: asyncio.Future[None] | None = None
+        self._handling_method: str | None = None
         self._started = False
         self._input_end: Callable[[], None] | None = None
 
@@ -381,10 +382,10 @@ class JsonRpcLineTransport:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._task
 
-    async def settle_current_frame(self) -> None:
-        """Wait for any already-dispatched incoming frame to finish writing its reply."""
+    async def settle_current_frame(self, method: str) -> None:
+        """Wait for an already-dispatched request matching *method* to write its reply."""
         await asyncio.sleep(0)
-        if self._handling is not None:
+        if self._handling is not None and self._handling_method == method:
             await asyncio.shield(self._handling)
 
     async def flush(self) -> None:
@@ -458,6 +459,7 @@ class JsonRpcLineTransport:
                     )
                 finally:
                     self._handling = None
+                    self._handling_method = None
                     handling.set_result(None)
         except asyncio.CancelledError:
             raise
@@ -476,6 +478,7 @@ class JsonRpcLineTransport:
         frame_id, method = frame.get("id"), frame.get("method")
         if _valid_id(frame_id) and isinstance(method, str):
             identifier = cast(JsonRpcId, frame_id)
+            self._handling_method = method
             await self._handle_request(
                 identifier, method, _object_params(frame.get("params"))
             )
