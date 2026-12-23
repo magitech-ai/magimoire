@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-__version__ = "0.4.14"
+__version__ = "0.4.15"
 
 import asyncio
 import os
