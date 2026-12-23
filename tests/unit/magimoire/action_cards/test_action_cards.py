@@ -526,7 +526,8 @@ async def test_action_cards_edge_cases_and_refusals(tmp_path: Path) -> None:
     min_ctx = Context()
     min_ctx.use(SessionProjectionRegistry)
     await min_ctx.flush()
-    min_svc = apply_action_cards(min_ctx)
+    apply_action_cards(min_ctx)
+    min_svc = min_ctx.actionCards
 
     # Exercise writes=True without sandboxPolicy on ctx
     # Create a matching session on min_ctx via SessionService? Easier: fake agent with session from ctx

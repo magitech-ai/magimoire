@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -97,7 +98,9 @@ def test_redact_mapping_and_stats_helpers(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_session_stats_inspector_and_controller_seams(tmp_path: Path) -> None:
+async def test_session_stats_inspector_and_controller_seams(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     ctx = create_harness(storage_dir=tmp_path / "sessions")
     await ctx.flush()
     controllers = RemoteDispatch(ctx)
@@ -144,9 +147,12 @@ async def test_session_stats_inspector_and_controller_seams(tmp_path: Path) -> N
         {"provider": "openrouter", "model": "gpt-5", "contextWindow": 128000},
     )
     t0 = 1000.0
-    ev1 = session.append("step/start", {"turn": 1, "step": 1})
-    ev1.timestamp = t0
-    ev_att = session.append(
+    clock = SimpleNamespace(time=lambda: now)
+    monkeypatch.setattr("magimoire.session.store.time", clock)
+    now = t0
+    session.append("step/start", {"turn": 1, "step": 1})
+    now = t0 + 0.2
+    session.append(
         "assistant/attempt",
         {
             "turn": 1,
@@ -160,8 +166,8 @@ async def test_session_stats_inspector_and_controller_seams(tmp_path: Path) -> N
             ],
         },
     )
-    ev_att.timestamp = t0 + 0.2
-    ev_msg = session.append(
+    now = t0 + 1.2
+    session.append(
         "assistant/message",
         {
             "turn": 1,
@@ -184,10 +190,10 @@ async def test_session_stats_inspector_and_controller_seams(tmp_path: Path) -> N
         },
         surface_op="append",
     )
-    ev_msg.timestamp = t0 + 1.2
-    ev_tc = session.append("tool/call", {"callId": "call-1", "name": "bash"})
-    ev_tc.timestamp = t0 + 1.3
-    ev_tr = session.append(
+    now = t0 + 1.3
+    session.append("tool/call", {"callId": "call-1", "name": "bash"})
+    now = t0 + 1.8
+    session.append(
         "tool/result",
         {
             "turn": 1,
@@ -203,9 +209,8 @@ async def test_session_stats_inspector_and_controller_seams(tmp_path: Path) -> N
         },
         surface_op="append",
     )
-    ev_tr.timestamp = t0 + 1.8
-    ev_se = session.append("step/end", {"turn": 1, "step": 1})
-    ev_se.timestamp = t0 + 1.9
+    now = t0 + 1.9
+    session.append("step/end", {"turn": 1, "step": 1})
     session.append(
         "compaction/summary",
         {
@@ -268,10 +273,11 @@ async def test_session_stats_inspector_and_controller_seams(tmp_path: Path) -> N
 
     # Direct helper checks (cost as float, limit slice, zero denom, step-2 fallback ttft, edge inputs)
     session.append("request/context", {"provider": "openrouter", "model": "gpt-5"})
-    s2 = session.append("step/start", {"turn": 2, "step": 1})
-    s2.timestamp = t0 + 2.0
+    now = t0 + 2.0
+    session.append("step/start", {"turn": 2, "step": 1})
     # Second assistant/attempt exercises first_token_ms already populated branch
-    att2 = session.append(
+    now = t0 + 2.1
+    session.append(
         "assistant/attempt",
         {
             "turn": 2,
@@ -285,9 +291,9 @@ async def test_session_stats_inspector_and_controller_seams(tmp_path: Path) -> N
             ],
         },
     )
-    att2.timestamp = t0 + 2.1
     session.append("assistant/attempt", {"turn": 2, "step": 1, "stream": []})
-    m2 = session.append(
+    now = t0 + 2.5
+    session.append(
         "assistant/message",
         {
             "turn": 2,
@@ -303,10 +309,10 @@ async def test_session_stats_inspector_and_controller_seams(tmp_path: Path) -> N
         },
         surface_op="append",
     )
-    m2.timestamp = t0 + 2.5
-    s2_2 = session.append("step/start", {"turn": 2, "step": 2})
-    s2_2.timestamp = t0 + 2.6
-    m2_2 = session.append(
+    now = t0 + 2.6
+    session.append("step/start", {"turn": 2, "step": 2})
+    now = t0 + 2.7
+    session.append(
         "assistant/message",
         {
             "turn": 2,
@@ -328,12 +334,10 @@ async def test_session_stats_inspector_and_controller_seams(tmp_path: Path) -> N
         },
         surface_op="append",
     )
-    m2_2.timestamp = t0 + 2.7
     # Edge events on Session directly (no step/start, bad turn/step, unknown tool callId, etc.)
     from magimoire.session.events import SessionEvent
-    from magimoire.session.store import Session as RawSession
 
-    raw_s = RawSession("raw-edge")
+    raw_s = SimpleNamespace(events=[], id="raw-edge")
     raw_s.events.extend(
         [
             SessionEvent(

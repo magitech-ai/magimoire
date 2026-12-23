@@ -9,7 +9,7 @@ import contextlib
 import json
 import sys
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, cast
 
@@ -18,7 +18,7 @@ from magimoire.acp.mcp import mount_servers
 from magimoire.acp.protocol import CONFIG_OPTIONS, capabilities
 from magimoire.acp.startup import AcpStartup, apply_startup
 from magimoire.llm.message import create_user_message
-from magimoire.sdk.protocol import JsonRpcLineTransport
+from magimoire.sdk.protocol import JsonRpcLineTransport, open_stdio_streams
 from magimoire.session.events import EventType
 
 
@@ -61,7 +61,10 @@ class AcpServer:
         self._event_stop = ctx.on("session/event", self._on_session_event)
         transport.on_input_end(self._on_stdin_end)
         self._eof_task: asyncio.Task[None] | None = None
-        self._approval_stop = ctx.on("approval/request", self._on_approval_request)
+        self._approval_stop: Callable[[], None] | None = ctx.on(
+            "approval/request", self._on_approval_request
+        )
+        self._stdio_close: Callable[[], Awaitable[None]] | None = None
 
     async def _on_approval_request(
         self, payload: dict[str, Any], next_fn: Callable[..., Any] | None = None
@@ -130,6 +133,19 @@ class AcpServer:
         """Close every owned session in insertion order."""
         for session_id in list(self.sessions):
             await self.session_close({"sessionId": session_id})
+
+    async def close(self) -> None:
+        """Detach harness listeners and stop owned stdio transport resources."""
+        if self._event_stop is not None:
+            self._event_stop()
+            self._event_stop = None
+        if self._approval_stop is not None:
+            self._approval_stop()
+            self._approval_stop = None
+        await self.transport.close()
+        if self._stdio_close is not None:
+            stdio_close, self._stdio_close = self._stdio_close, None
+            await stdio_close()
 
     async def dispatch(self, method: str, params: dict[str, Any]) -> Any:
         handlers = {
@@ -659,16 +675,9 @@ async def apply(
         list(sys.argv[1:]) if input is None or output is None else [],
     )
     startup = apply_startup(ctx, cfg)
+    stdio_close: Callable[[], Awaitable[None]] | None = None
     if input is None or output is None:
-        loop = asyncio.get_running_loop()
-        reader = asyncio.StreamReader()
-        protocol = asyncio.StreamReaderProtocol(reader)
-        await loop.connect_read_pipe(lambda: protocol, sys.stdin.buffer)
-        write_transport, write_protocol = await loop.connect_write_pipe(
-            asyncio.streams.FlowControlMixin, sys.stdout.buffer
-        )
-        input = reader
-        output = asyncio.StreamWriter(write_transport, write_protocol, reader, loop)
+        input, output, stdio_close = await open_stdio_streams()
     transport = JsonRpcLineTransport(input, output)
     server = AcpServer(
         ctx,
@@ -677,7 +686,8 @@ async def apply(
         startup=startup,
         exit=cfg.get("exit") or sys.exit,
     )
+    server._stdio_close = stdio_close
     transport.start()
     server_disposer = ctx.reflect.provide("acpServer", server)
     ctx.effect(lambda: server_disposer, label='ctx.reflect.provide("acpServer")')
-    ctx.effect(lambda: server._event_stop, "acp server: close")
+    ctx.effect(lambda: server.close, "acp server: close")

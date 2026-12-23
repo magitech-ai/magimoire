@@ -173,7 +173,6 @@ async def test_job_methods(ctx: Any, monkeypatch: pytest.MonkeyPatch) -> None:
         await controllers.call("job/list")
 
 
-@pytest.mark.asyncio
 def test_dispatch_resolve_legacy_fake_context() -> None:
     """Plain fakes without ``strict`` support fall back to attribute access."""
 

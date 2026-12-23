@@ -228,13 +228,12 @@ def apply(ctx: Context, config: dict[str, Any] | None = None) -> Any:
     pruner = ToolResultPruner(ctx, config)
     compaction = ctx.get("compaction", None, strict=False)
     if compaction is None:  # pragma: no cover - base bundle mounts compaction first
-        return pruner
+        return None
 
     def _run(session: Any, **_kwargs: Any) -> dict[str, Any]:
         return pruner.prune_session(session)
 
-    disposer = compaction.register_pruner("tool-result", _run)
-    return pruner, disposer
+    return compaction.register_pruner("tool-result", _run)
 
 
 __all__ = [

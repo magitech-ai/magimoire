@@ -1178,31 +1178,13 @@ async def test_cli_headless_subcommand_exit_codes_and_output(
     assert "followup boom" in capsys.readouterr().err
 
     # Also test turn/end error whose error payload is non-dict (defensive branch).
-    from magimoire.session.events import SessionEvent
-
     fake_sess_non_dict = fake_ctx.sessions.create("non-dict-err")
 
     def _emit_non_dict_turn() -> None:
-        fake_sess_non_dict.events.extend(
-            [
-                SessionEvent(
-                    id="t1",
-                    session_id="non-dict-err",
-                    type=EventType.TURN_START,
-                    timestamp=0.0,
-                    payload={"turn": 1},
-                ),
-                SessionEvent(
-                    id="t2",
-                    session_id="non-dict-err",
-                    type=EventType.TURN_END,
-                    timestamp=0.0,
-                    payload={
-                        "turn": 1,
-                        "reason": {"kind": "error", "error": "plain-str"},
-                    },
-                ),
-            ]
+        fake_sess_non_dict.append("turn/start", {"turn": 1})
+        fake_sess_non_dict.append(
+            "turn/end",
+            {"turn": 1, "reason": {"kind": "error", "error": "plain-str"}},
         )
 
     fake_agent3 = _FakeAgent(fake_sess_non_dict, _emit_non_dict_turn)
@@ -1212,6 +1194,8 @@ async def test_cli_headless_subcommand_exit_codes_and_output(
 
     fake_ctx.agents.create = _fake_create3  # type: ignore[method-assign]
     assert await _run_headless(fake_ctx, "hi") == 1
+
+    assert capsys.readouterr().err == ""
 
     # Cover default provider "mock" fallback when neither adapter nor --model/--profile exist,
     # and _drain_and_flush when sessionTitle is absent.

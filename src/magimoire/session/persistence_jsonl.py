@@ -1682,7 +1682,8 @@ class JsonlLiveTracker:
         self._buffers: dict[str, list[SessionEvent]] = {}
         self._timers: dict[str, threading.Timer] = {}
         self._paused: set[str] = set()
-        self._lock = threading.Lock()
+        self._writing: set[str] = set()
+        self._lock = threading.Condition()
         self._installed = False
         self._install_token: object | None = None
 
@@ -1790,7 +1791,7 @@ class JsonlLiveTracker:
         """
         with self._lock:
             if session_id is None:
-                targets = [sid for sid, batch in self._buffers.items() if batch]
+                targets = [*self._buffers, *self._writing.difference(self._buffers)]
             else:
                 targets = [session_id]
         for target in targets:
@@ -1806,6 +1807,9 @@ class JsonlLiveTracker:
         the call succeeds silently: there is nowhere to write it yet.
         """
         with self._lock:
+            # A timer may have taken the batch without entering handle.append
+            # yet. Wait for that write (or its requeue) before looking for work.
+            self._lock.wait_for(lambda: session_id not in self._writing)
             batch = self._buffers.get(session_id)
             if not batch:
                 self._cancel_timer_locked(session_id)
@@ -1815,6 +1819,7 @@ class JsonlLiveTracker:
                 return
             self._paused.discard(session_id)
             self._cancel_timer_locked(session_id)
+            self._writing.add(session_id)
             pending = self._buffers.pop(session_id)
         try:
             handle.append(pending)
@@ -1823,6 +1828,10 @@ class JsonlLiveTracker:
                 self._buffers[session_id] = pending + self._buffers.get(session_id, [])
                 self._paused.add(session_id)
             raise
+        finally:
+            with self._lock:
+                self._writing.remove(session_id)
+                self._lock.notify_all()
 
     def _on_flush(self, session: Any) -> None:
         """Drain one session, then flush its write handle.

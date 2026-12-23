@@ -399,16 +399,67 @@ async def test_sdk_profile_apply(
     assert server.max_tokens_as_success is True
     await server.close()
 
-    # Default stdio branch with devnull-backed fakes.
-    with _devnull("rb") as devnull_in, _devnull("wb") as devnull_out:
-        monkeypatch.setattr(sys, "stdin", _StreamStub(devnull_in))
-        monkeypatch.setattr(sys, "stdout", _StreamStub(devnull_out))
-        ctx2 = create_harness(storage_dir=tmp_path / "harness2")
-        await ctx2.flush()
-        await sdk_apply(ctx2)
-        server2 = ctx2.get("sdkServer", None, strict=False)
-        assert server2 is not None
-        await server2.close()
+    # Default stdio branch: pseudofile fails fast without leaking half-initialized
+    # transports; regular-file stdio rolls back cleanly; pipe stdio closes internal
+    # transports on server.close() without closing caller descriptors.
+    import gc
+    import io
+    import os
+
+    pseudo_ctx = create_harness(storage_dir=tmp_path / "harness-pseudo")
+    await pseudo_ctx.flush()
+    monkeypatch.setattr(sys, "stdin", _StreamStub(io.BytesIO()))
+    with pytest.raises(io.UnsupportedOperation):
+        await sdk_apply(pseudo_ctx)
+    gc.collect()
+
+    regular_in = tmp_path / "regular-in.txt"
+    regular_in.write_bytes(b"")
+    regular_out = tmp_path / "regular-out.txt"
+    with regular_in.open("rb") as reg_in, regular_out.open("wb") as reg_out:
+        monkeypatch.setattr(sys, "stdin", _StreamStub(reg_in))
+        monkeypatch.setattr(sys, "stdout", _StreamStub(reg_out))
+        reg_ctx = create_harness(storage_dir=tmp_path / "harness-reg-in")
+        await reg_ctx.flush()
+        with pytest.raises(ValueError, match="Pipe transport"):
+            await sdk_apply(reg_ctx)
+    gc.collect()
+
+    in_r, in_w = os.pipe()
+    out_r, out_w = os.pipe()
+    try:
+        with (
+            os.fdopen(in_r, "rb", closefd=False) as pipe_in,
+            regular_out.open("wb") as reg_out,
+        ):
+            monkeypatch.setattr(sys, "stdin", _StreamStub(pipe_in))
+            monkeypatch.setattr(sys, "stdout", _StreamStub(reg_out))
+            half_ctx = create_harness(storage_dir=tmp_path / "harness-half")
+            await half_ctx.flush()
+            with pytest.raises(ValueError, match="Pipe transport"):
+                await sdk_apply(half_ctx)
+        gc.collect()
+
+        with (
+            os.fdopen(in_r, "rb", closefd=False) as pipe_in,
+            os.fdopen(out_w, "wb", closefd=False) as pipe_out,
+        ):
+            monkeypatch.setattr(sys, "stdin", _StreamStub(pipe_in))
+            monkeypatch.setattr(sys, "stdout", _StreamStub(pipe_out))
+            ctx2 = create_harness(storage_dir=tmp_path / "harness2")
+            await ctx2.flush()
+            await sdk_apply(ctx2)
+            server2 = ctx2.get("sdkServer", None, strict=False)
+            assert server2 is not None
+            await server2.close()
+            await ctx2.fiber.dispose()
+            assert os.fstat(in_r).st_ino > 0
+            assert os.fstat(out_w).st_ino > 0
+            del server2, ctx2
+        gc.collect()
+    finally:
+        for fd in (in_r, in_w, out_r, out_w):
+            os.close(fd)
 
 
 class _WriterStub:
@@ -420,10 +471,6 @@ class _WriterStub:
 
     async def drain(self) -> None:
         return None
-
-
-def _devnull(mode: str) -> Any:
-    return open("/dev/null", mode)
 
 
 class _StreamStub:

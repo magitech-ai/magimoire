@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 from animas import Context
+from pydantic import ValidationError
 
 from magimoire.session._projection_cache import (
     SessionProjectionCacheService,
@@ -589,7 +590,7 @@ def test_derive_messages_compaction_summary_is_log_only() -> None:
             surface_op="append",
         ),
     ]
-    events[4].source_event_seqs = [0, 3, 1, 2]
+    events[4] = events[4].model_copy(update={"source_event_seqs": [0, 3, 1, 2]})
 
     msgs = derive_messages(events)
     assert len(msgs) == 3
@@ -1794,7 +1795,7 @@ def test_session_seeded_constructor_rules() -> None:
         Session.create("s", seed=bad_seq, header=seeded_header, inherited_event_count=1)
     # Seed data must be lossless JSON.
     bad_data = [_user_event(0)]
-    bad_data[0].payload = {"x": {1, 2}}
+    bad_data[0] = bad_data[0].model_copy(update={"payload": {"x": {1, 2}}})
     with pytest.raises(ValueError, match="lossless"):
         Session.create(
             "s", seed=bad_data, header=seeded_header, inherited_event_count=1
@@ -2394,7 +2395,7 @@ def test_session_from_restore_rejects_bad_state_and_data() -> None:
     with pytest.raises(ValueError, match="unknown restore event state"):
         Session.from_restore("s", [], header, 0, "frozen")
     bad_seed = [_user_event(0)]
-    bad_seed[0].payload = {"x": {1, 2}}
+    bad_seed[0] = bad_seed[0].model_copy(update={"payload": {"x": {1, 2}}})
     with pytest.raises(ValueError, match="losslessly"):
         Session.from_restore("s", bad_seed, header, 0, "detached")
 
@@ -3160,3 +3161,38 @@ def test_session_event_at_and_snapshot_events() -> None:
     assert session.snapshot_events(0, 1) == [e0]
     snap.pop()
     assert len(session.events) == 2
+
+
+def test_committed_history_is_immutable_across_projection_and_replay() -> None:
+    session = Session.create("immutable")
+    event = session.append(
+        "user/message", _user_payload("original"), surface_op="append"
+    )
+    expected = session.derive_messages()
+    with pytest.raises(TypeError):
+        event.payload["content"][0]["text"] = "edited"
+    with pytest.raises(TypeError):
+        session.events.clear()
+    with pytest.raises(ValidationError, match="frozen_instance"):
+        session.event_at(0).payload = {}
+    with pytest.raises(ValidationError, match="frozen_instance"):
+        del event.type
+    assert session.derive_messages() == derive_messages(session.events) == expected
+    restored = Session.from_restore(
+        "immutable", session.snapshot_events(), dict(session.header), 0, "shared-frozen"
+    )
+    with pytest.raises(TypeError):
+        restored.events[0].payload["content"].clear()
+    assert restored.derive_messages() == expected
+
+    rewrite = session.append(
+        "user/message",
+        _user_payload("replacement"),
+        surface_op={"op": "replace", "startSeq": 0, "endSeq": 0},
+        source_event_seqs=[0],
+    )
+    with pytest.raises(TypeError):
+        rewrite.surface_op["startSeq"] = 1
+    with pytest.raises(TypeError):
+        rewrite.source_event_seqs.clear()
+    assert session.derive_messages() == derive_messages(session.events)

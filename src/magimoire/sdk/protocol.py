@@ -10,6 +10,8 @@ optional ``data``. Transport lifecycle never destroys caller-owned streams.
 import asyncio
 import contextlib
 import json
+import os
+import sys
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from types import MappingProxyType
@@ -287,6 +289,43 @@ def _abort_error(reason: Any) -> AbortError:
     if isinstance(reason, BaseException):
         return AbortError(str(reason))
     return AbortError(f"JSON-RPC request aborted: {reason}")
+
+
+async def open_stdio_streams() -> tuple[
+    asyncio.StreamReader,
+    asyncio.StreamWriter,
+    Callable[[], Awaitable[None]],
+]:
+    """Bind duplicated stdin/stdout descriptors to async streams with a closer."""
+    in_fd = sys.stdin.buffer.fileno()
+    out_fd = sys.stdout.buffer.fileno()
+    loop = asyncio.get_running_loop()
+    stdin_pipe = os.fdopen(os.dup(in_fd), "rb", buffering=0)
+    stdout_pipe = os.fdopen(os.dup(out_fd), "wb", buffering=0)
+    reader = asyncio.StreamReader()
+    protocol = asyncio.StreamReaderProtocol(reader)
+    read_transport: asyncio.BaseTransport | None = None
+    try:
+        read_transport, _ = await loop.connect_read_pipe(lambda: protocol, stdin_pipe)
+        write_transport, write_protocol = await loop.connect_write_pipe(
+            asyncio.streams.FlowControlMixin, stdout_pipe
+        )
+    except BaseException:
+        if read_transport is not None:
+            read_transport.close()
+            await asyncio.sleep(0)
+        else:
+            stdin_pipe.close()
+        stdout_pipe.close()
+        raise
+    writer = asyncio.StreamWriter(write_transport, write_protocol, reader, loop)
+
+    async def _close() -> None:
+        read_transport.close()
+        writer.close()
+        await asyncio.sleep(0)
+
+    return reader, writer, _close
 
 
 class JsonRpcLineTransport:

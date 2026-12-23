@@ -56,6 +56,7 @@ async def handle_pwsh(
 ) -> str:
     """Execute one PowerShell command and render its result."""
     import asyncio
+    import contextlib
     import math
     import signal as signal_mod
     import uuid
@@ -133,6 +134,18 @@ async def handle_pwsh(
             wait_for.add(aborted)
         else:
             dispose = None
+
+        async def _stop_process() -> None:
+            communicate.cancel()
+            with contextlib.suppress(OSError):
+                process.kill()
+            with contextlib.suppress(OSError):
+                await process.wait()
+            with contextlib.suppress(asyncio.CancelledError, OSError):
+                await communicate
+            process._transport.close()  # type: ignore[attr-defined]
+            await asyncio.sleep(0)
+
         try:
             done, _pending = await asyncio.wait(
                 wait_for,
@@ -140,20 +153,10 @@ async def handle_pwsh(
                 return_when=asyncio.FIRST_COMPLETED,
             )
             if "aborted" in locals() and aborted in done:
-                communicate.cancel()
-                try:
-                    process.kill()
-                    await process.wait()
-                except OSError:
-                    pass
+                await _stop_process()
                 return "Command aborted."
             if communicate not in done:
-                communicate.cancel()
-                try:
-                    process.kill()
-                    await process.wait()
-                except OSError:
-                    pass
+                await _stop_process()
                 return f"[timed out after {int(timeout_seconds * 1000)}ms]"
             stdout_bytes, stderr_bytes = communicate.result()
         finally:

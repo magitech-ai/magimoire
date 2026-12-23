@@ -3,8 +3,8 @@
 Ports dsh's ``@deepseek-ai/dsh-subagent`` at
 ``packages/subagent/subagent/src/index.ts``: a provider-backed delegation seam
 with a live child registry, lineage, capacity, naming, messaging, and
-interruption. Child creation is delegated to a registered provider; the
-in-process spawn/fork providers live in this repository (base bundle rows
+interruption. A registered provider prepares the initial history for the manager-owned
+child. The in-process spawn/fork providers live here (base bundle rows
 ``subagent-spawn-in-process`` and ``subagent-fork-in-process``).
 
 Lineage facts are logged as ``subagent/catalog`` and ``subagent/descriptor``
@@ -42,7 +42,7 @@ class SubagentError(HarnessError):
 
 @dataclass(frozen=True)
 class SubagentProvider:
-    """A named backend able to start one delegated child."""
+    """Prepare child inputs and activation metadata before manager dispatch."""
 
     name: str
     start: Callable[..., Awaitable[dict[str, Any]]]
@@ -140,7 +140,9 @@ class SubagentService(Service):
 
     def _manager_for(self, ctx: Context) -> SubagentManager:
         if self._manager is None:
-            self._manager = SubagentManager(ctx)
+            manager = SubagentManager(ctx)
+            self.ctx.effect(lambda: manager.shutdown, label="subagents.shutdown")
+            self._manager = manager
         return self._manager
 
     async def start_activation(
@@ -185,7 +187,10 @@ class SubagentService(Service):
             )
 
         manager = self._manager_for(self.ctx)
-        records = await manager.invoke([spec], parent_signal=signal)
+        result = dict(await backend.start(spec, self.ctx, session=session))
+        records = await manager.invoke(
+            [spec], parent_signal=signal, seed=result.pop("seed", None)
+        )
         record = records[0]
         # The manager owns the child id namespace; reuse it so messaging and
         # interruption reach the actual child.
@@ -231,14 +236,13 @@ class SubagentService(Service):
                     ],
                 },
             )
-        result = await backend.start(spec, self.ctx, session=session)
         return {
+            **result,
             "kind": "activation",
             "id": child_id,
             "name": name,
             "sessionId": record.session_id,
             "provider": provider,
-            **result,
         }
 
     def _running_members(self) -> list[_Member]:
@@ -274,7 +278,7 @@ class SubagentService(Service):
                         "provider": member.provider,
                         "agentId": member.child_id,
                         "parentSessionId": member.parent_session_id,
-                        "childSessionId": member.child_id,
+                        "childSessionId": member.session_id,
                         "status": "completed"
                         if member.state == "completed"
                         else "failed",
@@ -340,6 +344,11 @@ class SubagentService(Service):
         agents = self.ctx.get("agents", None, strict=False)
         waits: list[Any] = []
         for member in children:
+            # In-process children run in their own registries. The manager
+            # task covers startup as well as the full first turn.
+            if self._manager is not None and member.child_id in self._manager._tasks:
+                waits.append(asyncio.shield(self._manager._tasks[member.child_id]))
+                continue
             child = agents.get(member.child_id) if agents is not None else None
             when_idle = getattr(child, "when_idle", None)
             if callable(when_idle):

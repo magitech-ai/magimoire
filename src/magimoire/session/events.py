@@ -217,7 +217,7 @@ class ToolResultData(BaseModel):
     error: dict[str, Any] | None = None
 
 
-class SessionEvent(BaseModel):
+class SessionEvent(BaseModel, frozen=True):
     """One committed entry in a session log.
 
     ``type`` is a plain string (not the enum) so an unknown event carried

@@ -113,3 +113,23 @@ async def test_observation_policy_gates_writes_edits_and_deletes() -> None:
         )
         == "uncond"
     )
+
+
+def test_observation_policy_evicts_garbage_collected_sessions_cleanly() -> None:
+    """Garbage-collecting an observed session evicts its bucket without TypeError."""
+    import gc
+
+    from magimoire.fs.observation_policy import ObservedStateGate
+
+    gate = ObservedStateGate()
+    target: FsTarget = {"targetKey": "/repo/b.txt", "displayPath": "/repo/b.txt"}
+
+    def _observe_ephemeral() -> None:
+        session = _FakeSession("ephemeral")
+        actor: dict[str, Any] = {"agent": _FakeAgent(session)}
+        gate.observe(target, {"kind": "present", "version": "v1"}, actor)
+        assert len(gate._observed) == 1
+
+    _observe_ephemeral()
+    gc.collect()
+    assert gate._observed == {}

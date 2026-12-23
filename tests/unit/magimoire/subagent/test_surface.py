@@ -250,7 +250,7 @@ def test_provider_factories() -> None:
 
 
 @pytest.mark.asyncio
-async def test_provider_start_creates_child_context(tmp_path: Any) -> None:
+async def test_spawn_provider_requests_fresh_history(tmp_path: Any) -> None:
     from magimoire import create_harness
 
     parent = create_harness(storage_dir=tmp_path / "parent")
@@ -259,7 +259,7 @@ async def test_provider_start_creates_child_context(tmp_path: Any) -> None:
         SubagentSpec(role="worker", prompt="go"), parent
     )
     assert result["mode"] == "spawn"
-    assert result["sessionId"]
+    assert "seed" not in result
 
 
 @pytest.mark.asyncio
@@ -554,29 +554,17 @@ async def test_fork_replays_only_balanced_prefix(tmp_path: Any) -> None:
     )
     parent.session = session
 
-    captured: list[Any] = []
-
-    def _factory(storage_dir: Any = None, **kwargs: Any) -> Any:
-        child = real_create(storage_dir=tmp_path / "fork-child")
-        captured.append(child)
-        return child
-
-    from unittest.mock import patch
-
-    with patch("magimoire.subagent.providers.create_harness", side_effect=_factory):
-        await providers.start_fork(SubagentSpec(role="worker", prompt="go"), parent)
-    assert captured
-    await captured[0].flush()
-    child_session = captured[0].sessions.list_sessions()[-1]
-    child = captured[0].sessions.read(child_session)
-    assert child is not None
-    assert [event.type for event in child.events] == [
+    result = await providers.start_fork(
+        SubagentSpec(role="worker", prompt="go"), parent
+    )
+    seed = result["seed"]
+    assert [event.type for event in seed] == [
         "turn/start",
         "user/message",
         "assistant/message",
         "turn/end",
     ]
-    assert is_tool_pairing_balanced(child.events, len(child.events) - 1)
+    assert is_tool_pairing_balanced(seed, len(seed) - 1)
 
 
 @pytest.mark.asyncio

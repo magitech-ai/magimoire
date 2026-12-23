@@ -14,7 +14,6 @@ import contextlib
 import inspect
 import os
 import re
-import sys
 import time
 import uuid
 import zoneinfo
@@ -28,7 +27,7 @@ from magimoire.commands.service import BUILTINS, resolve_command
 from magimoire.context.user_questions import Answer, UserQuestionError
 from magimoire.llm.message import create_user_message
 from magimoire.sdk.process_events import RuntimeObservation, RuntimeObserver
-from magimoire.sdk.protocol import JsonRpcLineTransport
+from magimoire.sdk.protocol import JsonRpcLineTransport, open_stdio_streams
 from magimoire.sdk.query_activity import QueryActivity
 from magimoire.session.events import EventType
 from magimoire.subagent.service import SubagentError
@@ -376,6 +375,7 @@ class SdkJsonRpcServer:
         self._disposers: list[Callable[[], Any]] = []
         self._exit_task: asyncio.Future[None] | None = None
         self._event_stop: Callable[[], None] | None = None
+        self._stdio_close: Callable[[], Awaitable[None]] | None = None
         self._lifetime = AbortSignal()
         self.observation = RuntimeObservation()
         self._lifetime.on_abort(lambda: self.observation.note("lifetime aborted"))
@@ -1048,7 +1048,15 @@ class SdkJsonRpcServer:
     async def close(self) -> None:
         """Stop serving without exiting the process."""
         self.shutting_down = True
-        await self.dispose_and_exit()
+        try:
+            await self.dispose_and_exit()
+        finally:
+            close_transport = getattr(self.transport, "close", None)
+            if callable(close_transport):
+                await close_transport()
+            if self._stdio_close is not None:
+                stdio_close, self._stdio_close = self._stdio_close, None
+                await stdio_close()
 
 
 name = "sdk-jsonrpc-server"
@@ -1063,22 +1071,16 @@ async def apply(
 ) -> None:
     """Mount the SDK JSON-RPC server on caller-owned stdio streams."""
     config = config or {}
+    stdio_close: Callable[[], Awaitable[None]] | None = None
     if input is None or output is None:
-        loop = asyncio.get_running_loop()
-        reader = asyncio.StreamReader()
-        protocol = asyncio.StreamReaderProtocol(reader)
-        await loop.connect_read_pipe(lambda: protocol, sys.stdin.buffer)
-        write_transport, write_protocol = await loop.connect_write_pipe(
-            asyncio.streams.FlowControlMixin, sys.stdout.buffer
-        )
-        input = reader
-        output = asyncio.StreamWriter(write_transport, write_protocol, reader, loop)
+        input, output, stdio_close = await open_stdio_streams()
     transport = JsonRpcLineTransport(input, output)
     server = SdkJsonRpcServer(
         ctx,
         transport,
         max_tokens_as_success=bool(config.get("maxTokensAsSuccess", False)),
     )
+    server._stdio_close = stdio_close
     observer = RuntimeObserver(server.observation)
     observer.install()
     transport.on_input_end(observer.observe_stdin_end)

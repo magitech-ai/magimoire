@@ -99,6 +99,8 @@ class _DirectProcess:
 
     async def wait(self) -> None:
         await self._process.wait()
+        self._process._transport.close()  # type: ignore[attr-defined]
+        await asyncio.sleep(0)
 
     def close(self) -> None:
         self._stdin.close()

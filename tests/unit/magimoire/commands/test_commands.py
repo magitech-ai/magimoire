@@ -472,6 +472,9 @@ async def test_remaining_attachment_and_abort_branches() -> None:
 
 @pytest.mark.asyncio
 async def test_with_abort_direct() -> None:
+    import asyncio
+    import gc
+
     from magimoire.commands.service import CommandsService
 
     async def value() -> str:
@@ -482,6 +485,11 @@ async def test_with_abort_direct() -> None:
     aborted.abort()
     with pytest.raises(RuntimeError):
         await CommandsService._with_abort(value(), aborted)
+    fut: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+    fut.set_result("ok")
+    with pytest.raises(RuntimeError):
+        await CommandsService._with_abort(fut, aborted)
+    gc.collect()
 
 
 @pytest.mark.asyncio

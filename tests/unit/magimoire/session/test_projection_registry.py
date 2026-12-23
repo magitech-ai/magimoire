@@ -881,7 +881,7 @@ def test_drive_stall_leaves_cell_behind() -> None:
     assert registry._cached_snapshot(session)["as_of_seq"] == 0
     # Forge a gap: the log's second event claims a later seq.
     forged = _event("approval/policy", {"policy": "x"}, 5, 2000)
-    session.events.append(forged)
+    list.append(session.events, forged)  # Intentionally bypass the read-only log.
     # rc.13 emit propagates listener errors; the stalled cell stays put.
     with pytest.raises(ValueError, match="cannot advance"):
         ctx.emit("session/event", session, forged)

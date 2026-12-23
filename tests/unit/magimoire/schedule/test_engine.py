@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -593,9 +593,15 @@ async def test_schedule_persistence_timing_and_execution_loop(tmp_path: Any) -> 
         }
     )
 
+    from magimoire.session.store import Session
+
     class _SyncAgent:
+        session = Session.create("sync-task")
+        reason: ClassVar[dict[str, str]] = {"kind": "completed"}
+
         def followup(self, _m: Any) -> None:
-            return None
+            self.session.append("turn/start", {"turn": 1})
+            self.session.append("turn/end", {"turn": 1, "reason": self.reason})
 
         async def when_idle(self) -> None:
             return None
@@ -606,11 +612,17 @@ async def test_schedule_persistence_timing_and_execution_loop(tmp_path: Any) -> 
     sync_ctx.agents.create = _sync_create  # type: ignore[method-assign]
     assert (await sync_sched.run_now("sync-task"))["status"] == "ok"
 
+    _SyncAgent.reason = {"kind": "error", "error": "provider offline"}
+    assert "provider offline" in (await sync_sched.run_now("sync-task"))["error"]
+    _SyncAgent.reason = {"kind": "blocked"}
+    assert "blocked" in (await sync_sched.run_now("sync-task"))["error"]
+
     # Default executor with AgentRegistry (session target create + resume)
     ctx_agent = create_harness(storage_dir=tmp_path / "agent_sess")
     await ctx_agent.flush()
 
     ctx_agent.llm.register_adapter(["mock"], MockLlmAdapter())
+    ctx_agent.agentDefaultModel.set("mock", "mock")
     sched_agent = ctx_agent.schedule
     sched_agent.schedule_create(
         {
@@ -752,3 +764,29 @@ async def test_sdk_profile_boot_has_schedule(tmp_path: Any) -> None:
     app = create_harness(storage_dir=tmp_path / "app", profile=sdk)
     await app.flush()
     assert app.get("schedule", None, strict=False) is not None
+
+
+async def test_schedule_records_turn_failure_and_success(tmp_path: Any) -> None:
+    from magimoire import create_harness
+    from magimoire.llm.service import MockLlmAdapter
+
+    ctx = create_harness(storage_dir=tmp_path)
+    await ctx.flush()
+    ctx.llm.register_adapter(["mock"], MockLlmAdapter())
+    schedule = ctx.schedule
+    for name in ("unconfigured", "configured"):
+        schedule.schedule_create(
+            {
+                "name": name,
+                "instruction": "hello",
+                "timing": {"kind": "after", "after_seconds": 3600},
+            }
+        )
+    failure = await schedule.run_now("unconfigured")
+    assert failure["status"] == "error"
+    assert "no provider/model" in failure["error"]
+    records = schedule.schedule_view("unconfigured")["delivery_history"]["records"]
+    assert records[-1]["status"] == "error"
+    assert records[-1]["error"] == failure["error"]
+    ctx.agentDefaultModel.set("mock", "mock")
+    assert (await schedule.run_now("configured"))["status"] == "ok"
