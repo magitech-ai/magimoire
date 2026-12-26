@@ -427,7 +427,36 @@ async def test_sdk_profile_apply(
 
     in_r, in_w = os.pipe()
     out_r, out_w = os.pipe()
+    bad_r, bad_w = os.pipe()
+    os.close(bad_r)
+    os.close(bad_w)
     try:
+
+        class _BadFileno:
+            def fileno(self) -> int:
+                return bad_w
+
+        opened_pipes: list[Any] = []
+        real_fdopen = os.fdopen
+
+        def _track_fdopen(*args: Any, **kwargs: Any) -> Any:
+            pipe = real_fdopen(*args, **kwargs)
+            opened_pipes.append(pipe)
+            return pipe
+
+        with os.fdopen(in_r, "rb", closefd=False) as pipe_in:
+            monkeypatch.setattr(os, "fdopen", _track_fdopen)
+            monkeypatch.setattr(sys, "stdin", _StreamStub(pipe_in))
+            monkeypatch.setattr(sys, "stdout", _StreamStub(_BadFileno()))
+            dup_ctx = create_harness(storage_dir=tmp_path / "harness-bad-dup")
+            await dup_ctx.flush()
+            with pytest.raises(OSError):
+                await sdk_apply(dup_ctx)
+            monkeypatch.setattr(os, "fdopen", real_fdopen)
+            assert opened_pipes and all(pipe.closed for pipe in opened_pipes)
+            del dup_ctx
+        gc.collect()
+
         with (
             os.fdopen(in_r, "rb", closefd=False) as pipe_in,
             regular_out.open("wb") as reg_out,

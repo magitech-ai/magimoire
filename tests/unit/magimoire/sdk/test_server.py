@@ -1464,3 +1464,178 @@ async def test_resume_setup_and_subagent_origin_fence(
             "session/resume", {"sessionId": "foreign-child", "permissionMode": "preset"}
         )
     await server.close()
+
+
+@pytest.mark.asyncio
+async def test_close_preserves_inflight_shutdown_response(tmp_path: Path) -> None:
+    """Host-side close() racing an in-flight shutdown request still flushes the reply."""
+    from typing import cast
+
+    from magimoire.sdk.protocol import JsonRpcLineTransport
+
+    class _WireWriter:
+        def __init__(self) -> None:
+            self.chunks: list[bytes] = []
+            self.flushed: list[bytes] = []
+
+        def write(self, data: bytes) -> None:
+            self.chunks.append(data)
+
+        async def drain(self) -> None:
+            self.flushed = list(self.chunks)
+
+        def frames(self) -> list[dict[str, Any]]:
+            raw = b"".join(self.flushed).decode("utf-8")
+            return [json.loads(line) for line in raw.splitlines() if line.strip()]
+
+    # Direction 1: client sends shutdown, read loop enters _handle_shutdown, host closes.
+    ctx1 = await _ctx(tmp_path / "race-client-first")
+    reader1 = asyncio.StreamReader()
+    writer1 = _WireWriter()
+    transport1 = JsonRpcLineTransport(reader1, cast(asyncio.StreamWriter, writer1))
+    server1 = SdkJsonRpcServer(ctx1, transport1)
+    transport1.start()
+    reader1.feed_data(b'{"jsonrpc":"2.0","id":1,"method":"shutdown","params":{}}\n')
+    await asyncio.sleep(0)
+    await server1.close()
+    assert {"jsonrpc": "2.0", "id": 1, "result": {}} in writer1.frames()
+
+    # Direction 2: host begins close() while teardown is paused, client sends shutdown.
+    ctx2 = await _ctx(tmp_path / "race-host-first")
+    reader2 = asyncio.StreamReader()
+    writer2 = _WireWriter()
+    transport2 = JsonRpcLineTransport(reader2, cast(asyncio.StreamWriter, writer2))
+    server2 = SdkJsonRpcServer(ctx2, transport2)
+    release = asyncio.Event()
+    entered = asyncio.Event()
+
+    async def _slow_disposer() -> None:
+        entered.set()
+        await release.wait()
+
+    server2._disposers.append(_slow_disposer)
+    transport2.start()
+    close_task = asyncio.create_task(server2.close())
+    await entered.wait()
+    reader2.feed_data(b'{"jsonrpc":"2.0","id":2,"method":"shutdown","params":{}}\n')
+    await asyncio.sleep(0)
+    release.set()
+    await close_task
+    assert {"jsonrpc": "2.0", "id": 2, "result": {}} in writer2.frames()
+
+    # Direction 3: shutdown bytes buffered and server.close() invoked on the same turn.
+    ctx3 = await _ctx(tmp_path / "race-same-turn")
+    reader3 = asyncio.StreamReader()
+    writer3 = _WireWriter()
+    transport3 = JsonRpcLineTransport(reader3, cast(asyncio.StreamWriter, writer3))
+    server3 = SdkJsonRpcServer(ctx3, transport3)
+    transport3.start()
+    await asyncio.sleep(0)
+    reader3.feed_data(b'{"jsonrpc":"2.0","id":3,"method":"shutdown","params":{}}\n')
+    await server3.close()
+    assert {"jsonrpc": "2.0", "id": 3, "result": {}} in writer3.frames()
+
+
+@pytest.mark.asyncio
+async def test_close_cancels_hung_non_shutdown_request_and_runs_finalizers(
+    tmp_path: Path,
+) -> None:
+    """close() does not deadlock on hung non-shutdown frames and runs all finalizers."""
+    from typing import cast
+
+    from magimoire.sdk.protocol import JsonRpcLineTransport
+
+    class _NoopWriter:
+        def write(self, _data: bytes) -> None:
+            return None
+
+        async def drain(self) -> None:
+            return None
+
+    # 1. Hung non-shutdown frame (e.g. initialize) is cancelled rather than settled.
+    ctx1 = await _ctx(tmp_path / "hung-init")
+    reader1 = asyncio.StreamReader()
+    transport1 = JsonRpcLineTransport(
+        reader1, cast(asyncio.StreamWriter, _NoopWriter())
+    )
+    server1 = SdkJsonRpcServer(ctx1, transport1)
+    entered_init = asyncio.Event()
+    never = asyncio.Event()
+
+    async def _hung_init(_params: dict[str, Any]) -> dict[str, Any]:
+        entered_init.set()
+        await never.wait()
+        return {}
+
+    server1._handle_initialize = _hung_init  # type: ignore[method-assign]
+    stdio_closed_1: list[bool] = []
+
+    async def _stdio_1() -> None:
+        stdio_closed_1.append(True)
+
+    server1._stdio_close = _stdio_1
+    transport1.start()
+    reader1.feed_data(
+        b'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"cwd":"."}}\n'
+    )
+    await entered_init.wait()
+    await asyncio.wait_for(server1.close(), timeout=0.5)
+    assert stdio_closed_1 == [True]
+
+    # 2. Raising settle_current_frame / transport.close still runs downstream finalizers.
+    ctx2 = await _ctx(tmp_path / "finalizer-chain")
+    events: list[str] = []
+
+    class _FailingCloseTransport(_Transport):
+        async def settle_current_frame(self, method: str | None = None) -> None:
+            events.append(f"settle:{method}")
+            raise RuntimeError("settle boom")
+
+        async def close(self) -> None:
+            events.append("transport.close")
+            raise RuntimeError("transport boom")
+
+    server2 = SdkJsonRpcServer(ctx2, _FailingCloseTransport())
+
+    async def _stdio_2() -> None:
+        events.append("stdio.close")
+
+    server2._stdio_close = _stdio_2
+    with pytest.raises(RuntimeError, match="transport boom"):
+        await server2.close()
+    assert events == ["settle:shutdown", "transport.close", "stdio.close"]
+
+    # 3. Cancelled _handle_shutdown waiter before failing teardown logs no loop errors.
+    ctx3 = await _ctx(tmp_path / "unretrieved-shutdown")
+    loop = asyncio.get_running_loop()
+    loop_errors: list[dict[str, Any]] = []
+    prior_handler = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, context: loop_errors.append(context))
+    try:
+        gate = asyncio.Event()
+        started = asyncio.Event()
+
+        async def _failing_disposer() -> None:
+            started.set()
+            await gate.wait()
+            raise RuntimeError("teardown boom")
+
+        server3 = SdkJsonRpcServer(ctx3, _Transport())
+        server3._disposers.append(_failing_disposer)
+        waiter = asyncio.create_task(server3.handle_request("shutdown", {}))
+        await started.wait()
+        waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+        gate.set()
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert server3._shutdown_task is not None
+        await ctx3.fiber.dispose()
+        del server3, ctx3, waiter
+        import gc
+
+        gc.collect()
+        assert loop_errors == []
+    finally:
+        loop.set_exception_handler(prior_handler)

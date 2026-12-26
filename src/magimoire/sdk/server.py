@@ -384,7 +384,7 @@ class SdkJsonRpcServer:
         self._command_tasks: set[asyncio.Task[Any]] = set()
         self._query_activities: set[QueryActivity] = set()
         self._cwd_overrides: dict[str, str] = {}
-        self._shutdown_task: asyncio.Future[dict[str, Any]] | None = None
+        self._shutdown_task: asyncio.Task[dict[str, Any]] | None = None
         self._install_bridges()
 
     def _install_bridges(self) -> None:
@@ -958,17 +958,14 @@ class SdkJsonRpcServer:
         if self._shutdown_task is None:
             self.observation.begin_unload("shutdown")
             self.shutting_down = True
-            self._shutdown_task = asyncio.get_running_loop().create_future()
 
-            async def _shutdown() -> None:
-                try:
-                    await self.dispose_and_exit()
-                    self._shutdown_task.set_result({})  # type: ignore[union-attr]
-                except BaseException as exc:  # noqa: BLE001 - propagate exactly once
-                    self._shutdown_task.set_exception(exc)  # type: ignore[union-attr]
+            async def _shutdown() -> dict[str, Any]:
+                await self.dispose_and_exit()
+                return {}
 
-            asyncio.create_task(_shutdown())
-        return await self._shutdown_task
+            self._shutdown_task = asyncio.create_task(_shutdown())
+            self._shutdown_task.add_done_callback(lambda task: task.exception())
+        return await asyncio.shield(self._shutdown_task)
 
     async def _drain_inflight(self) -> None:
         """Await in-flight session creations, command tasks and descendants."""
@@ -1051,12 +1048,22 @@ class SdkJsonRpcServer:
         try:
             await self.dispose_and_exit()
         finally:
-            close_transport = getattr(self.transport, "close", None)
-            if callable(close_transport):
-                await close_transport()
-            if self._stdio_close is not None:
-                stdio_close, self._stdio_close = self._stdio_close, None
-                await stdio_close()
+            try:
+                settle = getattr(self.transport, "settle_current_frame", None)
+                if callable(settle):
+                    await settle("shutdown")
+                if self._shutdown_task is not None:
+                    with contextlib.suppress(Exception):
+                        await self.transport.flush()
+            finally:
+                try:
+                    close_transport = getattr(self.transport, "close", None)
+                    if callable(close_transport):
+                        await close_transport()
+                finally:
+                    if self._stdio_close is not None:
+                        stdio_close, self._stdio_close = self._stdio_close, None
+                        await stdio_close()
 
 
 name = "sdk-jsonrpc-server"
